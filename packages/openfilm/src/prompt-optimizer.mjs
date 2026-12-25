@@ -9,13 +9,13 @@
  *  - 和 ffmpeg / 音频引擎一样走本地 HTTP，接口是标准 OpenAI 那套 `/v1/chat/completions`。
  *
  * 装了没装、装到哪儿了、跑起来没有，都只说事实：
- *   state()    → { platform, server, model, ready, running, phase, done, total, error }
- *   install()  → 开始下载（llama.cpp 的 Windows 包 + 权重），立刻返回，进度看 state()
- *   optimize() → 一句话 → 一条更好的提示词；没有模型/没下完就如实回 reason，不假装
- *   stop()     → 把子进程关掉（空闲十分钟自己也会关）
+ *   promptState()   → { platform, server, model, ready, running, phase, done, total, error }
+ *   promptInstall() → 开始下载（llama.cpp 的 Windows 包 + 权重），立刻返回，进度看 promptState()
+ *   promptChat()    → OpenAI 兼容 messages → 本机千问回答；没有模型/没下完/被取消都如实回 reason
+ *   stop()          → 把子进程关掉（空闲十分钟自己也会关）
  *
- * 下载线路（这台机器上实测）：GitHub 本体时通时不通，权重走 hf-mirror，二进制走 gh-proxy 转发；
- * 两条都可以用环境变量换成自己的（HHAI_LLAMA_URL / HHAI_PROMPT_MODEL_URL）。
+ * 下载线路：权重走 hf-mirror（可用 HHAI_PROMPT_MODEL_URL 覆盖），二进制走 gh-proxy 转发；
+ * 镜像只是传输通道，落盘前一律强制精确字节数 + 钉死的官方 SHA-256 校验。
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { copyFile, cp, link, mkdir, rename, rm, stat } from 'node:fs/promises';
@@ -677,7 +677,7 @@ async function freePort() {
   throw new Error('no free port');
 }
 
-/** 正在启动的那一份共享 Promise：并发的 warm / optimize 只起一个 llama-server。 */
+/** 正在启动的那一份共享 Promise：并发的 promptChat / start 只起一个 llama-server。 */
 /** @type {Promise<{ child: import('node:child_process').ChildProcess, port: number, log: string, ready: Promise<unknown> }> | null} */
 let starting = null;
 
@@ -898,10 +898,24 @@ const KIND_PROMPTS = Object.freeze({
  */
 export function systemPromptFor(kind) {
   const spec = KIND_PROMPTS[String(kind ?? '')] ?? KIND_PROMPTS.auto;
-  return [BASE_RULES, spec.detail, spec.example, '长度控制在 40–120 个汉字（英文 30–80 词）。'].join('\n');
+  return [BASE_RULES, `${spec.label}方向：${spec.detail}`, `重点：${spec.focus}。`, spec.example, '长度控制在 40–120 个汉字（英文 30–80 词）。'].join('\n');
 }
 
-/** 同样一套分类给服务端提示词助手（AI 页）用的一句话要求。
+/** 合并多个 AbortSignal（任一触发即触发），Node 18+ 通用。 @param {(AbortSignal | undefined)[]} signals */
+export function combineSignals(signals) {
+  const list = signals.filter(Boolean);
+  if (!list.length) return undefined;
+  if (list.length === 1) return list[0];
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);
+  const ctrl = new AbortController();
+  for (const s of list) {
+    if (s.aborted) { ctrl.abort(s.reason); break; }
+    s.addEventListener('abort', () => ctrl.abort(s.reason), { once: true });
+  }
+  return ctrl.signal;
+}
+
+/** 一句话版要求（兼容保留）；正式链路请用 systemPromptFor（带示例、语言与长度约束）。
  * @param {string} [kind]
  */
 export function instructionFor(kind) {
@@ -931,10 +945,13 @@ export async function promptChat(request) {
   if (!messages.length) return { ok: false, text: '', reason: 'empty' };
   const state = await promptState();
   if (!state.server || !state.model) return { ok: false, text: '', reason: 'not-installed' };
+  const callerSignal = request?.signal;
+  const signal = combineSignals([callerSignal, AbortSignal.timeout(120_000)]);
   let entry;
   try {
-    entry = await start({ signal: request?.signal });
+    entry = await start({ signal: callerSignal });
   } catch (error) {
+    if (callerSignal?.aborted) return { ok: false, text: '', reason: 'cancelled', detail: 'cancelled by caller' };
     return { ok: false, text: '', reason: 'start-failed', detail: error instanceof Error ? error.message : String(error) };
   }
   touchIdle();
@@ -942,7 +959,7 @@ export async function promptChat(request) {
     const response = await fetch(`http://127.0.0.1:${entry.port}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(120_000),
+      signal,
       body: JSON.stringify({
         model: 'local',
         messages,
@@ -958,6 +975,7 @@ export async function promptChat(request) {
     const out = cleanPromptOutput(body?.choices?.[0]?.message?.content ?? '');
     return out ? { ok: true, text: out, reason: '' } : { ok: false, text: '', reason: 'empty-answer' };
   } catch (error) {
+    if (callerSignal?.aborted) return { ok: false, text: '', reason: 'cancelled', detail: 'cancelled by caller' };
     return { ok: false, text: '', reason: 'failed', detail: error instanceof Error ? error.message : String(error) };
   }
 }

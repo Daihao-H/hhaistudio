@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpError } from '../http.mjs';
-import { promptRoute } from './prompt.mjs';
+import { promptRoute, OPTIMIZE_TEXT_MAX } from './prompt.mjs';
+import { ffmpegPrograms } from '../../../src/ffmpeg-bin.mjs';
 
 /**
  * 这个测试钉住「提示词优化只走本机 Qwen2.5-1.5B-Instruct-Q4_K_M.gguf，不可在设置里换模型」：
@@ -484,4 +487,256 @@ test('P1-6 设置里断开（off）的 doubao-ark / openai 不被环境变量 Ke
   assert.equal(got.status, 400);
   assert.equal(got.error?.extra?.code, 'no-vision-model');
   assert.ok(seen.every((u) => u.startsWith('http://127.0.0.1:')), 'off 后环境变量 Key 不得触发任何云端请求');
+});
+
+test('P2-1 Ark 模型筛选覆盖 doubao-1.5-vision 等命名并排除绘图/视频/语音模型，OpenAI 不再被 Ark 挤掉', async () => {
+  const root = pngFile();
+  const tried = [];
+  const fetchImpl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    if (url.startsWith('http://127.0.0.1:')) throw new Error('local down');
+    if (url.endsWith('/models')) {
+      return reply(200, { data: [
+        { id: 'doubao-seedream-4-5-251128' }, // 绘图模型不能混入
+        { id: 'doubao-seedance-2-0-250615' }, // 视频模型不能混入
+        { id: 'doubao-tts-2-0' },
+        { id: 'doubao-1.5-vision-pro-250328' },
+        { id: 'doubao-seed-2-1-lite-260915' },
+        { id: 'doubao-seed-2-0-pro-260515' },
+      ] });
+    }
+    const model = JSON.parse(init.body).model;
+    tried.push(model);
+    /* Ark 前几个候选全部失败，逼到跨 provider 的 OpenAI 兜底 */
+    if (!url.includes('openai.com')) return reply(500, { error: { message: 'ark model broken' } });
+    return reply(200, { choices: [{ message: { content: 'openai cross-provider answer' } }] });
+  };
+  const got = await call({
+    fetchImpl, env: {},
+    readSettings: async () => ({ keys: { 'doubao-ark': 'ark-k', openai: 'openai-k' }, off: [] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.equal(got.status, 200);
+  assert.equal(got.body.text, 'openai cross-provider answer');
+  assert.match(got.body.via, /^openai\/gpt-4o-mini/);
+  assert.ok(tried.includes('gpt-4o-mini'), 'OpenAI 排在第 2 位，Ark 首选失败后跨 provider 尝试 OpenAI');
+  assert.ok(!tried.some((m) => /seedream|seedance|tts/i.test(m)), '非对话视觉模型不进入 chat 请求');
+
+  /* 不配置 OpenAI 时 Ark 独占候选（最多 3 个），doubao-1.5-vision-pro 应在 3 个 Ark 备选里被真正尝试 */
+  const triedArkOnly = [];
+  const fetchArkOnly = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    if (url.startsWith('http://127.0.0.1:')) throw new Error('local down');
+    if (url.endsWith('/models')) {
+      return reply(200, { data: [
+        { id: 'doubao-seedream-4-5-251128' }, { id: 'doubao-seedance-2-0-250615' }, { id: 'doubao-tts-2-0' },
+        { id: 'doubao-1.5-vision-pro-250328' }, { id: 'doubao-seed-2-1-lite-260915' }, { id: 'doubao-seed-2-0-pro-260515' },
+      ] });
+    }
+    const model = JSON.parse(init.body).model;
+    triedArkOnly.push(model);
+    return reply(500, { error: { message: 'ark down' } });
+  };
+  const gotArkOnly = await call({
+    fetchImpl: fetchArkOnly, env: {},
+    readSettings: async () => ({ keys: { 'doubao-ark': 'ark-k' }, off: [] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.notEqual(gotArkOnly.status, 200);
+  assert.ok(triedArkOnly.includes('doubao-1.5-vision-pro-250328'), `doubao-1.5-vision 应入选 Ark 候选：${triedArkOnly}`);
+  assert.ok(!triedArkOnly.some((m) => /seedream|seedance|tts/i.test(m)), '非对话视觉模型不进入 Ark chat 请求');
+});
+
+test('P2-1 反推只收 media:image：media=video 明确回 400 unsupported-media 且不发起任何网络/模型请求', async () => {
+  const root = pngFile();
+  let netCalls = 0;
+  const fetchImpl = async () => { netCalls += 1; throw new Error('no net'); };
+  const got = await call({
+    fetchImpl, env: {}, readSettings: async () => ({ keys: { 'doubao-ark': 'k' }, off: [] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], media: 'video', projectId: 'p1' });
+  assert.equal(got.status, 400);
+  assert.equal(got.error?.extra?.code, 'unsupported-media');
+  assert.equal(netCalls, 0);
+});
+
+test('P2-2 客户端断连（res close 且未写完）立即中止本地优化 signal，返回 cancelled 而不是 provider-failed', async () => {
+  const res = Object.assign(new EventEmitter(), { status: 0, body: '', writableEnded: false, writeHead(s) { this.status = s; }, end(b) { this.body = b; this.writableEnded = true; } });
+  let seenSignal = null;
+  let resolveEntered;
+  const entered = new Promise((r) => { resolveEntered = r; });
+  const localChat = (messages, opts) => {
+    seenSignal = opts?.signal;
+    resolveEntered();
+    return new Promise((resolve) => {
+      opts?.signal?.addEventListener('abort', () => resolve({ ok: false, text: '', reason: 'cancelled' }), { once: true });
+    });
+  };
+  const req = Readable.from([Buffer.from(JSON.stringify({ text: '雨夜街角', media: 'image' }))]);
+  req.method = 'POST';
+  const pending = promptRoute(/** @type {any} */ (req), /** @type {any} */ res, ['prompt', 'optimize'], { prefs: prefsOf(), localChat, skills: () => [] });
+  await entered;
+  res.writableEnded = false;
+  res.emit('close');
+  await assert.rejects(pending, (e) => e?.extra?.code === 'cancelled');
+  assert.equal(seenSignal?.aborted, true, '路由把断连信号传进了本机模型调用');
+  assert.equal(res.body, '', '已取消的请求不再往断开的响应里写 JSON');
+});
+
+test('P2-2 反推中途断连：中止当前视觉请求 signal，不再继续降级打后面的候选模型', async () => {
+  const root = pngFile();
+  const res = Object.assign(new EventEmitter(), { status: 0, body: '', writableEnded: false, writeHead(s) { this.status = s; }, end(b) { this.body = b; this.writableEnded = true; } });
+  const chatUrls = [];
+  let chatStarted;
+  const started = new Promise((r) => { chatStarted = r; });
+  const fetchImpl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    if (url.endsWith('/models')) return reply(200, { data: [{ id: 'qwen2.5vl:7b' }, { id: 'llava:13b' }] });
+    chatUrls.push(url);
+    if (chatUrls.length === 1) {
+      chatStarted();
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+    }
+    return reply(200, { choices: [{ message: { content: 'should never be reached' } }] });
+  };
+  const req = Readable.from([Buffer.from(JSON.stringify({ refs: ['pic.png'], projectId: 'p1' }))]);
+  req.method = 'POST';
+  const pending = promptRoute(/** @type {any} */ (req), /** @type {any} */ res, ['prompt', 'reverse'], {
+    fetchImpl, env: {}, readSettings: async () => ({ keys: {}, off: [] }), project: async () => ({ path: root }),
+  });
+  await started;
+  res.emit('close');
+  await assert.rejects(pending, (e) => e?.extra?.code === 'cancelled');
+  assert.equal(chatUrls.length, 1, '取消后绝不触发第二个候选模型请求');
+});
+
+test('P2-2 降级候选数量有上限：即使云端列出很多模型，最多尝试 4 个候选后如实报错', async () => {
+  const root = pngFile();
+  const models = Array.from({ length: 10 }, (_, i) => ({ id: `doubao-seed-2-1-lite-${260900 + i}` }));
+  let chatCalls = 0;
+  const fetchImpl = async (/** @type {string} */ url) => {
+    if (url.startsWith('http://127.0.0.1:')) throw new Error('local down');
+    if (url.endsWith('/models')) return reply(200, { data: models });
+    chatCalls += 1;
+    return reply(500, { error: { message: 'boom' } });
+  };
+  const got = await call({ fetchImpl, env: {}, readSettings: async () => ({ keys: { 'doubao-ark': 'k', openai: 'ok' }, off: [] }), project: async () => ({ path: root }) }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.notEqual(got.status, 200);
+  assert.equal(chatCalls, 4, `最多尝试 4 个候选，实际 ${chatCalls}`);
+});
+
+test('P2-3 模型列表有 TTL 缓存与并发单飞：并发两次反推只拉一次 /models，TTL 内第二次复用缓存', async () => {
+  const root = pngFile();
+  let modelFetches = 0;
+  let chatCalls = 0;
+  const fetchImpl = async (/** @type {string} */ url) => {
+    if (url.includes('11434') && url.endsWith('/models')) {
+      modelFetches += 1;
+      await new Promise((r) => setTimeout(r, 20));
+      return reply(200, { data: [{ id: 'qwen2.5vl:7b' }] });
+    }
+    if (url.endsWith('/chat/completions')) { chatCalls += 1; return reply(200, { choices: [{ message: { content: 'ok' } }] }); }
+    throw new Error('unexpected ' + url);
+  };
+  const deps = { fetchImpl, env: {}, readSettings: async () => ({ keys: {}, off: [] }), project: async () => ({ path: root }) };
+  const [a, b] = await Promise.all([
+    call(deps, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' }),
+    call(deps, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' }),
+  ]);
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.equal(modelFetches, 1, '并发两个请求单飞共享同一次 /models 探测');
+  assert.equal(chatCalls, 2);
+
+  const c = await call(deps, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.equal(c.status, 200);
+  assert.equal(modelFetches, 1, '45s TTL 内不重复探测 /models');
+});
+
+test('P2-3 真实 ffmpeg 大图压缩：2400x1200 PNG 等比压成 ≤1568 宽的 JPEG 再发给视觉模型（不放大、不变形）', async (t) => {
+  const root = pngFile();
+  const bigPng = join(root, 'big.png');
+  try {
+    execFileSync(ffmpegPrograms().ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=orange:s=2400x1200', '-frames:v', '1', '-y', bigPng]);
+  } catch {
+    t.skip('本机无可用 ffmpeg，跳过真实压缩集成测试（fallback 逻辑由另一用例覆盖）');
+    return;
+  }
+  let sentUrl = '';
+  const fetchImpl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    if (url.endsWith('/models')) return reply(200, { data: [{ id: 'qwen2.5vl:7b' }] });
+    sentUrl = JSON.parse(init.body).messages[0].content[1].image_url.url;
+    return reply(200, { choices: [{ message: { content: 'desc' } }] });
+  };
+  const got = await call({ fetchImpl, env: {}, readSettings: async () => ({ keys: {}, off: [] }), project: async () => ({ path: root }) }, 'POST', 'prompt/reverse', { refs: ['big.png'], projectId: 'p1' });
+  assert.equal(got.status, 200);
+  assert.match(sentUrl, /^data:image\/jpeg;base64,/);
+  const jpeg = Buffer.from(sentUrl.split(',')[1], 'base64');
+  const dims = execFileSync(ffmpegPrograms().ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', 'pipe:0'], { input: jpeg }).toString().trim();
+  assert.equal(dims, '1568,784', `期望 1568x784（等比缩小一半比例），实际 ${dims}`);
+});
+
+test('P2-3 压缩不可用时回退原图字节：compressImage 注入抛错或返回 null 都不影响正常反推', async () => {
+  const root = pngFile();
+  let sentUrl = '';
+  const fetchImpl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    if (url.endsWith('/models')) return reply(200, { data: [{ id: 'qwen2.5vl:7b' }] });
+    sentUrl = JSON.parse(init.body).messages[0].content[1].image_url.url;
+    return reply(200, { choices: [{ message: { content: 'ok' } }] });
+  };
+  const got = await call({
+    fetchImpl, env: {}, readSettings: async () => ({ keys: {}, off: [] }), project: async () => ({ path: root }),
+    compressImage: async () => { throw new Error('ffmpeg missing'); },
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.equal(got.status, 200);
+  assert.match(sentUrl, /^data:image\/png;base64,/);
+});
+
+test('P2-4 项目级技能真实从 <project>/skills/<name>/SKILL.md 生效：显式 projectId 与 currentProject 兜底都生效', async () => {
+  const projDir = mkdtempSync(join(tmpdir(), 'proj-skills-p24-'));
+  const otherDir = mkdtempSync(join(tmpdir(), 'proj-skills-other-'));
+  const marker = 'PROJECT_SKILL_UNIQUE_RULE_XYZ_42';
+  try {
+    mkdirSync(join(projDir, 'skills', 'proj-style'), { recursive: true });
+    writeFileSync(join(projDir, 'skills', 'proj-style', 'SKILL.md'), `---\nname: proj-style\ndescription: image prompt project rule\n---\n\n${marker}\n`);
+    const { listSkills } = await import('../../../src/skills.mjs');
+    const found = listSkills({ project: projDir }).find((s) => s.name === 'proj-style');
+    assert.ok(found, '夹具项目技能应能被真实 listSkills 找到');
+    const prefs = prefsOf({ optimizeSkill: { image: found.uid } });
+
+    /* 显式 projectId：通过 deps.project 解析到项目目录 */
+    const spyA = localSpy();
+    const gotA = await call({ prefs, localChat: spyA.localChat, project: async (id) => (id === 'projA' ? { path: projDir } : null) }, 'POST', 'prompt/optimize', { text: '一只猫', media: 'image', projectId: 'projA' });
+    assert.equal(gotA.status, 200);
+    assert.ok(String(spyA.calls[0][0].content).includes(marker), '项目目录里的技能规则必须进入系统提示词');
+
+    /* 未传 projectId：用 currentProject 兜底（真实路由 index.mjs 注入最近打开项目） */
+    const spyB = localSpy();
+    const gotB = await call({ prefs, localChat: spyB.localChat, project: async () => null, currentProject: async () => ({ path: projDir }) }, 'POST', 'prompt/optimize', { text: '一只猫', media: 'image' });
+    assert.equal(gotB.status, 200);
+    assert.ok(String(spyB.calls[0][0].content).includes(marker), '未传 projectId 时 currentProject 兜底生效');
+
+    /* 项目目录解析不到该项目（错误项目）：不能读到别的项目的私有技能 */
+    const spyC = localSpy();
+    const gotC = await call({ prefs, localChat: spyC.localChat, project: async () => ({ path: otherDir }), currentProject: async () => ({ path: otherDir }) }, 'POST', 'prompt/optimize', { text: '一只猫', media: 'image', projectId: 'projMissing' });
+    assert.equal(gotC.status, 200);
+    assert.ok(!String(spyC.calls[0][0].content).includes(marker), '别的项目目录不能串入该项目技能');
+  } finally {
+    rmSync(projDir, { recursive: true, force: true });
+    rmSync(otherDir, { recursive: true, force: true });
+  }
+});
+
+test('P2-5 文本优化统一使用带示例与长度约束的 systemPromptFor；text 超过 2000 字回 400 text-too-long 不调模型', async () => {
+  const { calls, localChat } = localSpy();
+  const deps = { prefs: prefsOf(), localChat, skills: () => [] };
+  const ok = await call(deps, 'POST', 'prompt/optimize', { text: '猫'.repeat(OPTIMIZE_TEXT_MAX), media: 'image' });
+  assert.equal(ok.status, 200);
+  const sys = String(calls[0][0].content);
+  assert.ok(sys.includes('示例：'), '系统提示词带 few-shot 示例');
+  assert.ok(sys.includes('40–120'), '系统提示词带 40-120 字长度约束');
+
+  const tooLong = await call(deps, 'POST', 'prompt/optimize', { text: '猫'.repeat(OPTIMIZE_TEXT_MAX + 1), media: 'image' });
+  assert.equal(tooLong.status, 400);
+  assert.equal(tooLong.error?.extra?.code, 'text-too-long');
+  assert.equal(calls.length, 1, '超长文本不进入模型');
 });

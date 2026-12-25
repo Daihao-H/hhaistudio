@@ -276,7 +276,7 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
 
           <div className="mt-3 flex items-center justify-between gap-2">
             <label className={LABEL} htmlFor="online-music-prompt">{cover ? t('audioWork.online.coverStyle') : t('audioWork.online.prompt')}</label>
-            <PromptOptimizeButton text={prompt} media="music" onApply={setPrompt} />
+            <PromptOptimizeButton text={prompt} media="music" projectId={projectId} onApply={setPrompt} />
           </div>
           <textarea id="online-music-prompt" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
             placeholder={t('audioWork.online.promptHint')} className={`${FIELD} mt-1 min-h-[84px] resize-none leading-relaxed`} />

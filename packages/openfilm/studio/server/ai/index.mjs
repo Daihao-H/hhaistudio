@@ -16,7 +16,7 @@
  * The prompt assistant and the skills are routes of this module too (方案一 组 E), in their own files:
  *
  *   POST /api/ai/prompt/optimize  { text, media, tone? }  → { text, via } (always local Qwen2.5-1.5B)
- *   POST /api/ai/prompt/reverse   { refs, media?, projectId? } → { text, via } (vision model: local VLM first, else configured key)
+ *   POST /api/ai/prompt/reverse   { refs, media?: 'image', projectId? } → { text, via } (vision model: local VLM first, else configured keys)
  *   GET  /api/ai/skills · PUT /api/ai/skills/optimize   → { skills, optimizeSkill }
  *
  * The dependency check and the repair plan are routes of this module too (方案一 组 D), in their own file:
@@ -87,6 +87,7 @@ import { AI_PLATFORMS, MEDIA_FOLDER, TERMINAL_STATES, canMove, mossStateToAI } f
 import { workflowsRoute } from './workflows.mjs';
 import { promptRoute } from './prompt.mjs';
 import { skillsRoute } from './skills.mjs';
+import { readState } from '../projects.mjs';
 import { depsRoute } from './repair.mjs';
 import { cutsRoute } from './cuts.mjs';
 
@@ -361,8 +362,14 @@ export function createAI({ emit, project, workflow, describe, submit, cancel, no
     /* the workflow catalog (方案一 组 A): what is neither a prepare nor a task is the catalog's */
     if (rest[0] === 'workflows') return workflowsRoute(req, res, rest, { project });
     /* the prompt assistant and the skills (方案一 组 E): their own files, their own deps */
-    if (rest[0] === 'prompt') return promptRoute(req, res, rest, { project });
-    if (rest[0] === 'skills') return skillsRoute(req, res, rest, { project });
+    /* 项目级技能（<项目>/skills/）依赖当前项目路径：显式 projectId 走 project(id)，未传时回退最近打开的项目 */
+    const currentProject = async () => {
+      const state = await readState().catch(() => /** @type {any} */ ({ recent: [] }));
+      const first = state?.recent?.[0];
+      return first?.path ? { id: first.id, path: first.path } : null;
+    };
+    if (rest[0] === 'prompt') return promptRoute(req, res, rest, { project, currentProject });
+    if (rest[0] === 'skills') return skillsRoute(req, res, rest, { project, currentProject });
     /* the dependency check and the repair plan (方案一 组 D) */
     if (rest[0] === 'deps') return depsRoute(req, res, rest, { project });
     /* the smart cut (方案一 组 F) */

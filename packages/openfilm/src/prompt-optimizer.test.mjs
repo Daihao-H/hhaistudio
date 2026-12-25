@@ -567,3 +567,57 @@ test('P1-4 下载完整性：固定不可变 revision 与真实 SHA-256 常量�
     assert.equal(readFileSync(dest).toString(), good.toString());
   } finally { globalThis.fetch = oldFetch; clean(dir); }
 });
+
+test('P2-2 promptChat 推理请求合并调用方 signal：HTTP 断连取消会中止 chat/completions fetch 并返回 reason=cancelled', async () => {
+  const { promptChat, combineSignals } = await import('./prompt-optimizer.mjs');
+  const home = tmp('of-chat-home');
+  const assets = tmp('of-chat-assets');
+  makeAssets(assets);
+  try {
+    await withEnv({ OPENFILM_HOME: home, HHAI_PROMPT_HOME: assets, HHAI_PROMPT_MODEL: undefined, HHAI_LLAMA_SERVER: undefined, PATH: home }, async () => {
+      await stop();
+      const fakeSpawn = () => Object.assign(new EventEmitter(), {
+        stdout: new EventEmitter(), stderr: new EventEmitter(), killed: false,
+        kill() { this.killed = true; },
+      });
+      const fakeFetch = /** @type {typeof fetch} */ (/** @type {any} */ (async () => ({ ok: true, json: async () => ({ status: 'ok' }) })));
+      await start({ deps: { spawn: /** @type {any} */ (fakeSpawn), fetch: fakeFetch, freePort: async () => 18993, pollMs: 5, timeoutMs: 2000 } });
+
+      const oldFetch = globalThis.fetch;
+      let capturedSignal = null;
+      try {
+        /* 1. 调用方中途取消：fetch 的 signal 必须随之 abort，promptChat 返回 cancelled 而不是 failed */
+        globalThis.fetch = /** @type {typeof fetch} */ (/** @type {any} */ (async (_url, init) => {
+          capturedSignal = init.signal;
+          return new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(new Error('aborted by caller')), { once: true });
+          });
+        }));
+        const ac = new AbortController();
+        const pending = promptChat({ messages: [{ role: 'user', content: 'hi' }], signal: ac.signal });
+        await new Promise((r) => setTimeout(r, 10));
+        ac.abort();
+        const out = await pending;
+        assert.equal(out.reason, 'cancelled', JSON.stringify(out));
+        assert.equal(capturedSignal?.aborted, true, '传给 llama-server 的 fetch signal 已被调用方取消联动触发');
+
+        /* 2. 不取消时正常解析回答 */
+        globalThis.fetch = /** @type {typeof fetch} */ (/** @type {any} */ (async (_url, init) => {
+          assert.ok(init.signal && !init.signal.aborted);
+          return new Response(JSON.stringify({ choices: [{ message: { content: '雨夜霓虹街头' } }] }), { status: 200 });
+        }));
+        const okOut = await promptChat({ messages: [{ role: 'user', content: 'hi' }] });
+        assert.equal(okOut.ok, true);
+        assert.equal(okOut.text, '雨夜霓虹街头');
+      } finally { globalThis.fetch = oldFetch; }
+
+      /* combineSignals 纯函数：任一触发即触发 */
+      const a = new AbortController();
+      const b = new AbortController();
+      const merged = combineSignals([a.signal, b.signal]);
+      assert.equal(merged.aborted, false);
+      b.abort();
+      assert.equal(merged.aborted, true);
+    });
+  } finally { await stop(); clean(home); clean(assets); }
+});

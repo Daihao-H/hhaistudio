@@ -928,12 +928,12 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
     `ai/tasks/${encodeURIComponent(taskId)}/retry`, { method: 'POST', json: body },
   ),
   /* ── 提示词优化（studio/server/ai/prompt.mjs）：固定走本机 Qwen2.5-1.5B-Instruct-Q4_K_M.gguf，不可在设置里改模型 ── */
-  aiPromptOptimize: (body: { text: string; media: MediaKind | 'music' | 'sfx' | 'auto'; tone?: string }) => call<{ text: string; via: string }>(
-    'ai/prompt/optimize', { method: 'POST', json: body },
+  aiPromptOptimize: (body: { text: string; media: MediaKind | 'music' | 'sfx' | 'auto'; tone?: string; projectId?: string }, opts?: { signal?: AbortSignal }) => call<{ text: string; via: string }>(
+    'ai/prompt/optimize', { method: 'POST', json: body, signal: opts?.signal },
   ),
-  /** 看图反推提示词：走视觉模型通道（本机开源视觉服务优先，其次已配 Key 的视觉服务），与本机文本 1.5B 优化互不干扰 */
-  aiPromptReverse: (body: { refs: string[]; media?: 'image' | 'video'; projectId?: string; model?: string }) => call<{ text: string; via: string }>(
-    'ai/prompt/reverse', { method: 'POST', json: body },
+  /** 看图反推提示词（仅图片）：走视觉模型通道（本机开源视觉服务优先，其次已配 Key 的视觉服务）；支持 AbortSignal 取消 */
+  aiPromptReverse: (body: { refs: string[]; media?: 'image'; projectId?: string; model?: string }, opts?: { signal?: AbortSignal }) => call<{ text: string; via: string }>(
+    'ai/prompt/reverse', { method: 'POST', json: body, signal: opts?.signal },
   ),
   /* ── the dependency check and the repair plan (方案一 组 D; studio/server/ai/repair.mjs) ── */
   /** what a workflow needs that this computer has not got: the report, and where the models are fetched by hand */

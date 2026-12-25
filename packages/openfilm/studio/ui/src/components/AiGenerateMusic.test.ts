@@ -55,7 +55,7 @@ test('每条各自出结果：成功、失败、取消、重试都按行来，�
 test('风格框挂单键提示词助手，歌词框没有；两级撤销都在', () => {
   assert.ok(styleAt > 0 && lyricsAt > 0 && sparkleAt > lyricsAt, '助手在风格框旁（歌词框之后）');
   assert.match(panel, /<SparkleMenu single busy=\{optimizing\}/);
-  assert.match(panel, /api\.aiPromptOptimize\(\{ text: style, media: 'music' \}\)/);
+  assert.match(panel, /api\.aiPromptOptimize\(\{ text: style, media: 'music', \.\.\.\(projectId \? \{ projectId \} : \{\}\) \}\)/);
   assert.match(panel, /setStyleHistory\(\(history\) => \[\.\.\.history, answer\.text\]\)/);
   assert.match(panel, /data-ai-style-undo=""/);
   assert.match(panel, /data-ai-style-restore=""/);

@@ -359,7 +359,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
     setOptimizing(true);
     setNotice(null);
     try {
-      const answer = await api.aiPromptOptimize({ text: style, media: 'music' });
+      const answer = await api.aiPromptOptimize({ text: style, media: 'music', ...(projectId ? { projectId } : {}) });
       if (typeof answer?.text !== 'string' || !answer.text.trim()) throw new Error('empty');
       setStyleOriginal((original) => original ?? style);
       setStyleHistory((history) => [...history, answer.text]);
@@ -608,7 +608,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
         <>
           <div className="mt-3 flex items-center justify-between gap-2">
             <label className={LABEL} htmlFor="ai-audio-prompt">{t('aiAudio.prompt')}</label>
-            <PromptOptimizeButton text={prompt} media="sfx" onApply={(next) => setPrompt(next)} />
+            <PromptOptimizeButton text={prompt} media="sfx" projectId={projectId} onApply={(next) => setPrompt(next)} />
           </div>
           <textarea id="ai-audio-prompt" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
             placeholder={t('aiAudio.promptHint')} className={`${FIELD} mt-1 min-h-[84px] flex-1 resize-none leading-relaxed`} />

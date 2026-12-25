@@ -28,6 +28,7 @@ import { SeedAudioPanel, type SeedAudioMade } from '../library/seed-audio/SeedAu
 import { PromptOptimizeButton } from '../PromptOptimizeButton';
 import { ReversePromptButton, useReversePrompt } from '../ReversePromptButton';
 import { promptMediaForMake } from '@/lib/prompt-kind';
+import { imageInputPaths, pickImageRef } from '@/lib/prompt-assist';
 import { WRITING_ATTACHMENT_ACCEPT, WRITING_ATTACHMENT_LIMIT, writingAttachmentKind } from '../../../../../src/canvas-attachments.mjs';
 
 const MOD = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
@@ -138,17 +139,21 @@ function ReverseImageAction({ id, file, projectId }: { id: string; file: Workspa
       <div data-reverse-card="" className={`w-[320px] p-3 ${CARD}`} onKeyDown={(e) => e.stopPropagation()}>
         <div className="text-[12px] font-medium text-[var(--cv-ink)]">{t('promptOptimizer.result')}</div>
         {reverse.busy ? (
-          <div className="mt-2 flex items-center gap-2 text-[12px] text-[var(--cv-ink-2)]"><Loader2 size={14} className="animate-spin" />{t('promptOptimizer.running')}</div>
+          <div className="mt-2 flex items-center justify-between gap-2 text-[12px] text-[var(--cv-ink-2)]">
+            <span className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />{t('promptOptimizer.running')}</span>
+            <button type="button" data-reverse-cancel="" onClick={() => reverse.cancel()} className={CHIP}>{t('canvas.actions.cancel')}</button>
+          </div>
         ) : reverse.problem ? (
           <div className="mt-2 space-y-2">
-            <p data-reverse-problem="" className="text-[12px] leading-relaxed text-red-400">{reverse.problem}</p>
-            <button type="button" onClick={() => void reverse.run(file.path, projectId)} className={CHIP}>{t('promptOptimizer.run')}</button>
+            <p data-reverse-problem="" title={reverse.problemDetail || undefined} className="text-[12px] leading-relaxed text-red-400">{reverse.problem}</p>
+            <button type="button" data-reverse-retry="" onClick={() => void reverse.run(file.path, projectId)} className={CHIP}>{t('canvas.actions.reverseRetry')}</button>
           </div>
         ) : reverse.result ? (
           <>
             <div data-reverse-result="" className="mt-1.5 max-h-[160px] overflow-y-auto whitespace-pre-wrap text-[12.5px] leading-relaxed text-[var(--cv-ink)]">{reverse.result}</div>
             {reverse.via ? <div className="mt-1 truncate text-[11px] text-[var(--cv-ink-3)]">{reverse.via}</div> : null}
             <div className="mt-2.5 flex items-center justify-end gap-1.5">
+              <button type="button" data-reverse-rerun="" onClick={() => void reverse.run(file.path, projectId)} className={CHIP}>{t('canvas.actions.reverseRetry')}</button>
               <button type="button" onClick={copy} className={CHIP}>{copied ? t('promptOptimizer.copied') : t('promptOptimizer.copy')}</button>
               <button type="button" data-reverse-to-make="" onClick={() => { board.spawn(id, 'image', { prompt: reverse.result }); setOpen(false); }}
                 className="flex h-6 items-center gap-1 rounded-[8px] bg-[var(--cv-ink)] px-2.5 text-[12px] text-[var(--cv-float)] transition hover:opacity-90">
@@ -207,8 +212,8 @@ export function ActionBar({ id, file }: { id: string; file: WorkspaceResource | 
             <Popover open={edge} onOpenChange={setEdge} placement="bottom" align="start"
               trigger={<button type="button" className={btn} onClick={() => setEdge((v) => !v)}><Eraser size={14} />{t('canvas.actions.cutout')}<ChevronDown size={12} /></button>}>
               <div className={`w-[168px] p-1 ${CARD}`}>
-                <div className="px-2 py-1 text-[11px] text-[var(--cv-ink)] opacity-60">边缘</div>
-                {([[0, '无羽化'], [0.005, '细'], [0.02, '柔'], [0.05, '很柔']] as const).map(([soft, name]) => (
+                <div className="px-2 py-1 text-[11px] text-[var(--cv-ink)] opacity-60">{t('canvas.actions.feather')}</div>
+                {([[0, t('canvas.actions.featherNone')], [0.005, t('canvas.actions.featherFine')], [0.02, t('canvas.actions.featherSoft')], [0.05, t('canvas.actions.featherVerySoft')]] as const).map(([soft, name]) => (
                   <button key={name} type="button" className={`${btn} w-full justify-between`} onClick={() => cutWith(soft)}>
                     <span>{name}</span>
                     {Math.abs(feather - soft) < 1e-6 ? <Check size={13} /> : null}
@@ -667,8 +672,10 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
           <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2" data-canvas-prompt-optimize={optimizeMedia}>
             {optimizeMedia === 'image' ? (
               <ReversePromptButton
-                imageRef={inputs.find((input) => input.path && input.media === 'image')?.path ?? null}
+                imageRef={pickImageRef(imageInputPaths(inputs))}
+                imageChoices={imageInputPaths(inputs)}
                 projectId={board.projectId}
+                text={prompt.props.value}
                 onApply={(next) => prompt.set(next)}
                 variant="canvas"
               />
@@ -676,6 +683,7 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
             <PromptOptimizeButton
               text={prompt.props.value}
               media={optimizeMedia}
+              projectId={board.projectId}
               onApply={(next) => prompt.set(next)}
               variant="canvas"
             />

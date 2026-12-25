@@ -996,6 +996,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
             <AiGeneratePanel
               verb={domain === 'music' ? 'music' : 'sfx'}
               folder={folder ?? undefined}
+              projectId={projectId}
               onAdd={onAdd ? (path, durationMs, origin) => onAdd(path, durationMs, origin ?? recallAudioOrigin(path)) : undefined}
               onGenerated={(path, origin) => { rememberAudioOrigin(path, origin); setMade((n) => n + 1); }}
               initialPrompt={panelPrefill ?? undefined}

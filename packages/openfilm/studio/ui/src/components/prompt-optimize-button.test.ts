@@ -22,12 +22,14 @@ test('promptMediaForMake：四类生成节点各有方向，台词与 Seed Audio
   assert.equal(promptMediaForMake('unknown'), null);
 });
 
-test('共享按钮：走 api.aiPromptOptimize，失败按 ai.sparkle 如实说明，可撤销', () => {
+test('共享按钮：走 api.aiPromptOptimize 并透传 signal/projectId，错误按 promptErrorInfo(code) 本地化，可撤销', () => {
   const src = read('./PromptOptimizeButton.tsx');
-  assert.match(src, /api\.aiPromptOptimize\(\{ text: ask, media,/);
+  assert.match(src, /api\.aiPromptOptimize\(/);
+  assert.match(src, /\{ text: ask, media,/);
+  assert.match(src, /signal: ctrl\.signal/);
+  assert.match(src, /promptErrorInfo\(e\)/);
+  assert.match(src, /t\(info\.i18nKey\)/);
   assert.doesNotMatch(src, /studioHost\?\.promptOptimizer|optimizer\.optimize/);
-  assert.match(src, /aiAssistantError\(e\)/);
-  assert.match(src, /t\(`ai\.sparkle\.\$\{key\}`\)/);
   assert.match(src, /data-prompt-optimize-run=""/);
   assert.match(src, /data-prompt-optimize-undo=""/);
   assert.match(src, /onApply\(before\)/);
@@ -45,9 +47,9 @@ test('画布面板：图片/视频/音乐/音效输入框上方嵌入对应类�
 
 test('音效生成、音乐生成与在线音乐面板各自用对 media', () => {
   const sfx = read('./library/sfx/AiGeneratePanel.tsx');
-  assert.match(sfx, /verb === 'sfx' \? \([\s\S]{0,400}<PromptOptimizeButton text=\{prompt\} media="sfx" onApply=\{\(next\) => setPrompt\(next\)\} \/>/);
-  assert.match(sfx, /api\.aiPromptOptimize\(\{ text: style, media: 'music' \}\)/);
+  assert.match(sfx, /verb === 'sfx' \? \([\s\S]{0,400}<PromptOptimizeButton text=\{prompt\} media="sfx"[^>]*onApply=\{\(next\) => setPrompt\(next\)\} \/>/);
+  assert.match(sfx, /api\.aiPromptOptimize\(\{ text: style, media: 'music'/);
 
   const online = read('./library/audio/OnlineMusicPanel.tsx');
-  assert.match(online, /<PromptOptimizeButton text=\{prompt\} media="music" onApply=\{setPrompt\} \/>/);
+  assert.match(online, /<PromptOptimizeButton text=\{prompt\} media="music"[^>]*onApply=\{setPrompt\} \/>/);
 });
