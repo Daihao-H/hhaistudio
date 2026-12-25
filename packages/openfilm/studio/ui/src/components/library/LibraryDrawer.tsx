@@ -34,14 +34,14 @@ import { arrangedCategories } from '@/lib/library-categories';
 import { PLAIN } from './OnPicture';
 import { isClipMotion } from '@/lib/clip-presets';
 import { useLibraryArrangement } from './arrangement';
-import { AudioWorkbench, type AudioMade, type AudioWorkbenchInitial } from './audio/AudioWorkbench';
+import { AudioWorkbench, type AudioMade } from './audio/AudioWorkbench';
 import { ChartTemplateList } from './chart/ChartTemplateList';
 import type { AuditionSource } from '@/lib/audition-source';
 import type { AudioPreviewItem } from './audio/AudioPreview';
 import { MossImagePanel } from '../image/MossImagePanel';
 import { SeedAudioPanel, type SeedAudioMade } from './seed-audio/SeedAudioPanel';
 import type { SeedAudioInitial, SeedAudioPlacement, SeedAudioTimelineSource } from '@/lib/seed-audio';
-import type { AudioJumpRequest } from '@/lib/audio-node/audio-jump';
+import { audioRequestCategory, type AudioExternalRequest } from '@/lib/audio-node/audio-jump';
 import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
 
 type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | 'image' | 'seed-audio' | 'prompt' | LibraryCategory;
@@ -108,9 +108,9 @@ export interface LibraryActions {
 export type SkillsRequest = { name?: string; n: number };
 
 /** A clip's menu asking for the music workbench: its mode and reference, and `n` to tell one request from the next. */
-export type MusicWorkbenchRequest = AudioWorkbenchInitial & { n: number };
+export type { AudioExternalRequest };
 
-export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, canPreviewVisual, audition, onAudition, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, audioJump, onMusicMade, onSeedAudioMade, seedAudioSources = [], under = 0, stacked = false, shown: isShown = true, initialCategory }: {
+export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, canPreviewVisual, audition, onAudition, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, audioRequest, onMusicMade, onSeedAudioMade, seedAudioSources = [], under = 0, stacked = false, shown: isShown = true, initialCategory }: {
   media: React.ReactNode;
   /** the project's own media, or Saved */
   mediaScope: 'project' | 'saved';
@@ -137,10 +137,8 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
       is offered without it */
   projectFolder?: string | null;
   showSkills?: SkillsRequest | null;
-  /** a clip's menu asking for the music workbench (followed once, by its `n`) */
-  initial?: MusicWorkbenchRequest | null;
-  /** 时间线/音频页统一跳转到本抽屉唯一生成工作台并预填参数的请求（按 `n` 消费一次，不再弹第二套面板） */
-  audioJump?: AudioJumpRequest | null;
+  /** 外部进入本抽屉音频工作台的唯一请求通道（mode / prefill 判别联合，按 `n` 消费一次，不再弹第二套面板） */
+  audioRequest?: AudioExternalRequest | null;
   /** what a music run made, so a continuation can fill in behind its clip */
   onMusicMade?: (made: AudioMade) => void;
   /** what a Seed Audio run made, so the page can follow it up */
@@ -272,46 +270,40 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
     if (mediaRequest != null && cat !== 'media') show('media');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaRequest]);
-  /* a clip's menu asked for the music workbench: opened once by its `n`, and the initial kept only until the workbench
-     has taken it — a drawer closed and opened again does not apply the same request twice */
-  const startSeen = React.useRef(0);
-  const [workbenchStart, setWorkbenchStart] = React.useState<AudioWorkbenchInitial | null>(null);
+  /* 单一外部音频请求入口（mode / prefill）：按统一递增 `n` 消费一次并切到目标分类，
+     子面板 effect 先消费完参数这里再清掉；抽屉关闭重开或同序号重渲染都不会重复应用。 */
+  const reqSeen = React.useRef(0);
+  const [pending, setPending] = React.useState<AudioExternalRequest | null>(null);
   React.useEffect(() => {
-    if (!initial || initial.n === startSeen.current) return;
-    startSeen.current = initial.n;
-    const { domain, mode, source, sourceName, stylePrompt } = initial;
-    setWorkbenchStart({ domain, mode, source, ...(sourceName ? { sourceName } : {}), ...(stylePrompt ? { stylePrompt } : {}) });
-    if (cat !== 'music') show('music');
+    if (!audioRequest || audioRequest.n <= reqSeen.current) return;
+    reqSeen.current = audioRequest.n;
+    setPending(audioRequest);
+    const targetCat = audioRequestCategory(audioRequest);
+    if (cat !== targetCat) show(targetCat);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial?.n]);
+  }, [audioRequest?.n]);
   React.useEffect(() => {
-    if (workbenchStart && cat === 'music') setWorkbenchStart(null);
-  }, [workbenchStart, cat]);
-  /* 外部音频入口合一：按 `n` 跳到唯一工作台并把预填参数交给它，子面板 effect 先消费完这里再清掉 */
-  const audioStartSeen = React.useRef(0);
-  const [audioStart, setAudioStart] = React.useState<AudioJumpRequest | null>(null);
-  React.useEffect(() => {
-    if (!audioJump || audioJump.n === audioStartSeen.current) return;
-    audioStartSeen.current = audioJump.n;
-    setAudioStart(audioJump);
-    if (cat !== audioJump.target) show(audioJump.target);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audioJump?.n]);
-  React.useEffect(() => {
-    if (audioStart && cat === audioStart.target) setAudioStart(null);
-  }, [audioStart, cat]);
-  const audioPrefill = audioStart && (audioStart.prompt != null || audioStart.voiceId != null)
-    ? { prompt: audioStart.prompt ?? '', n: audioStart.n, ...(audioStart.voiceId ? { voiceId: audioStart.voiceId } : {}) }
-    : undefined;
-  const seedAudioInitial: SeedAudioInitial | undefined = audioStart?.target === 'seed-audio'
+    if (pending && cat === audioRequestCategory(pending)) setPending(null);
+  }, [pending, cat]);
+  const workbenchInitial = pending?.kind === 'mode'
     ? {
-      mode: audioStart.seedMode ?? 'text',
-      ...(audioStart.prompt != null ? { text: audioStart.prompt } : {}),
-      ...(audioStart.video ? { video: audioStart.video } : {}),
-      ...(audioStart.videoUrl ? { videoUrl: audioStart.videoUrl } : {}),
-      ...(audioStart.refAudio ? { refAudio: audioStart.refAudio } : {}),
-      ...(audioStart.targetLanguage ? { targetLanguage: audioStart.targetLanguage } : {}),
-      n: audioStart.n,
+      domain: pending.domain, mode: pending.mode, source: pending.source,
+      ...(pending.sourceName ? { sourceName: pending.sourceName } : {}),
+      ...(pending.stylePrompt ? { stylePrompt: pending.stylePrompt } : {}),
+    }
+    : undefined;
+  const audioPrefill = pending?.kind === 'prefill' && (pending.prompt != null || pending.voiceId != null)
+    ? { prompt: pending.prompt ?? '', n: pending.n, ...(pending.voiceId ? { voiceId: pending.voiceId } : {}) }
+    : undefined;
+  const seedAudioInitial: SeedAudioInitial | undefined = pending?.kind === 'prefill' && pending.target === 'seed-audio'
+    ? {
+      mode: pending.seedMode ?? 'text',
+      ...(pending.prompt != null ? { text: pending.prompt } : {}),
+      ...(pending.video ? { video: pending.video } : {}),
+      ...(pending.videoUrl ? { videoUrl: pending.videoUrl } : {}),
+      ...(pending.refAudio ? { refAudio: pending.refAudio } : {}),
+      ...(pending.targetLanguage ? { targetLanguage: pending.targetLanguage } : {}),
+      n: pending.n,
     }
     : undefined;
   const fold = () => { SHOWN.folded = !folded; setFolded(!folded); };
@@ -636,7 +628,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
             /* 图片、音乐、音效、配音都是工作台：没有另一半栏 */
             : cat === 'image' ? <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+12px)] pt-2.5"><MossImagePanel folder={projectFolder} projectId={projectId} onAdd={(path) => addMade(path)} onOpenSettings={() => onServices('local')} /></div>
             : cat === 'seed-audio' ? <SeedAudioPanel folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onSeedAudioMade} onOpenSettings={onServices} stacked={stacked} timelineSources={seedAudioSources} initial={seedAudioInitial} />
-            : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} onMade={onMusicMade} initial={workbenchStart ?? undefined} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
+            : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} onMade={onMusicMade} initial={workbenchInitial} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'sfx' ? <AudioWorkbench domain="sfx" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'captions' ? <CaptionsPane actions={captions} />

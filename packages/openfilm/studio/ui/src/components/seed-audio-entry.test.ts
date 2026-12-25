@@ -54,9 +54,9 @@ test('no second Seed Audio popup panel is mounted; every entry jumps to the one 
   assert.match(projectView, /data-audio-node-generate/);
   assert.match(projectView, /onClick=\{openAudioPageSeedAudio\}/);
   assert.match(projectView, /audioPageSeedAudioJumpIntent\(\)/);
-  /* 请求经 LibraryDrawer 的 audioJump 通道分发预填 */
-  assert.match(projectView, /audioJump=\{audioJump\}/);
-  assert.match(libraryDrawer, /show\(audioJump\.target\)/);
+  /* 请求经 LibraryDrawer 的统一 audioRequest 判别联合通道分发预填 */
+  assert.match(projectView, /audioRequest=\{audioRequest\}/);
+  assert.match(libraryDrawer, /audioRequestCategory\(audioRequest\)/);
   assert.match(libraryDrawer, /initial=\{seedAudioInitial\}/);
 });
 

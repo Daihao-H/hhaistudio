@@ -34,6 +34,32 @@ export interface AudioJumpRequest {
 /** 不带序号的一次跳转意图，序号由 `ProjectView` 统一递增分配。 */
 export type AudioJumpIntent = Omit<AudioJumpRequest, 'n'>;
 
+/** 音乐复刻 / 续写 / 翻新请求（纯数据结构，与 AudioWorkbenchInitial 对应但可在纯 node 测试中引用）。 */
+export interface AudioModeJumpRequest {
+  kind: 'mode';
+  domain: 'music';
+  mode: 'remix' | 'continue' | 'refresh';
+  source: string;
+  sourceName?: string;
+  stylePrompt?: string;
+  n: number;
+}
+
+export type AudioPrefillJumpRequest = AudioJumpRequest & { kind: 'prefill' };
+
+/**
+ * 进入素材库音频工作台的**唯一外部请求通道**（判别联合 + 单一递增序号）：
+ *  - `mode`：右键「复刻 / 续写 / 翻新」带源音频进入音乐工作台特定模式；
+ *  - `prefill`：时间线/音频页/双击片段跳转唯一生成面板并预填提示词、脚本或来源参数。
+ * 取代过去 `musicAsk` 与 `audioJump` 两套并行 state / 序号 / effect，杜绝两条通道互相覆盖或重复消费。
+ */
+export type AudioExternalRequest = AudioModeJumpRequest | AudioPrefillJumpRequest;
+
+/** 一次外部音频请求该落到抽屉的哪个分类页签。 */
+export function audioRequestCategory(request: AudioExternalRequest): 'music' | 'sfx' | 'voice' | 'seed-audio' {
+  return request.kind === 'mode' ? 'music' : request.target;
+}
+
 /** 老片段没记录配音源视频时，由调用方按片段位置从时间线上挑一个上下文画面。 */
 export interface AudioJumpContext {
   videoPath?: string;

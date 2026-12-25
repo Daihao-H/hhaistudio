@@ -46,7 +46,7 @@ export const MUSIC_AUTO_FALLBACK_SECONDS = 0;
 export const MUSIC_COUNT_CHOICES = [1, 2, 4] as const;
 export const MUSIC_COUNT_DEFAULT = 2;
 
-/** 兼容旧调用方：这两个名字原本在 audio-gen-provider.ts 里。 */
+/** 边界别名（与 MIN/MAX 同值）。 */
 export const MUSIC_MIN_SEC = MUSIC_DURATION_MIN;
 export const MUSIC_MAX_SEC = MUSIC_DURATION_MAX;
 

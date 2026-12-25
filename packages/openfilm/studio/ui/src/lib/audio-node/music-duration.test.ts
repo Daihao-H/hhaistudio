@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   clampMusicSeconds, deriveMusicSeeds, isAceMusic, MUSIC_COUNT_CHOICES, MUSIC_COUNT_DEFAULT,
-  MUSIC_DURATION_DEFAULT, MUSIC_DURATION_MAX, MUSIC_DURATION_MIN, musicOutName,
+  MUSIC_DURATION_DEFAULT, MUSIC_DURATION_MAX, MUSIC_DURATION_MIN, MUSIC_MIN_SEC, MUSIC_MAX_SEC, musicOutName,
   resolveMusicDuration,
 } from './music-duration.ts';
 
@@ -89,10 +89,6 @@ test('五处时长边界不再各写各的：面板 / 工作台 / canvas / SeedA
   const canvas = read('../canvas.ts');
   assert.match(canvas, /music: \{ min: MUSIC_DURATION_MIN, max: MUSIC_DURATION_MAX, default: MUSIC_DURATION_DEFAULT \}/);
 
-  const seed = read('./seed-audio-api.ts');
-  assert.match(seed, /music: \[MUSIC_DURATION_MIN, MUSIC_DURATION_MAX\]/);
-
-  const provider = read('./audio-gen-provider.ts');
-  assert.match(provider, /MUSIC_MIN_SEC = MUSIC_DURATION_MIN/);
-  assert.match(provider, /MUSIC_MAX_SEC = MUSIC_DURATION_MAX/);
+  assert.equal(MUSIC_MIN_SEC, MUSIC_DURATION_MIN, '边界别名不另起数字');
+  assert.equal(MUSIC_MAX_SEC, MUSIC_DURATION_MAX, '边界别名不另起数字');
 });

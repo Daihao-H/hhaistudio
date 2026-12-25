@@ -57,14 +57,14 @@ import { placeMedia, type SourceRange } from '@/lib/media-place';
 import type { PlacementPreview } from '@/lib/timeline/placement-ops';
 import { NO_SOURCE_PATCH, patchRoleOf, patchTargetOf, type PatchTrack, type SourcePatch } from '@/lib/source-patch';
 import { BUILT_IN, TEXT_COMPONENT, builtInItem, cutTrack, cutsOf, defaultTextWords, fromLibrary, isLibraryClip, isTextClip, libraryItemOfClip, libraryBox, libraryDragItem, libraryUrl, nameOf, onCut, pageUrl, placedGroup, useLibraryIndex, withLook, withRootVars, type LibraryItem } from '@/lib/library';
-import { LibraryDrawer, type LibraryActions, type MusicWorkbenchRequest, type SkillsRequest } from '@/components/library/LibraryDrawer';
+import { LibraryDrawer, type LibraryActions, type SkillsRequest } from '@/components/library/LibraryDrawer';
 import { VideoSfxPanelHost } from '@/components/audio-node/VideoSfxPanelHost.tsx';
 import { useVideoSfxPanel } from '@/lib/audio-node/video-sfx-panel-store.ts';
 import type { VideoSfxAnchor } from '@/lib/audio-node/video-sfx-panel-store.ts';
 import type { VideoSfxFacts } from '@/lib/audio-node/video-sfx-range.ts';
 import { audioMetaAttrs, type AudioOrigin } from '@/lib/audio-node/audio-node-meta';
 import { audioMetaFor, withAudioMetaOps } from '@/lib/audio-node/audio-gen-place';
-import { audioClipJumpIntent, audioPageSeedAudioJumpIntent, contextVideoForAudioClip, timelineSfxJumpIntent, type AudioJumpRequest } from '@/lib/audio-node/audio-jump.ts';
+import { audioClipJumpIntent, audioPageSeedAudioJumpIntent, contextVideoForAudioClip, timelineSfxJumpIntent, type AudioExternalRequest, type AudioJumpIntent } from '@/lib/audio-node/audio-jump.ts';
 import { SfxMatchPopover } from '@/components/library/SfxMatchPopover';
 import type { AudioMade } from '@/components/library/audio/AudioWorkbench';
 import { fileUrl, libraryPage, matchSfx, type SfxAsset } from '@/components/library/sfx/lib/api';
@@ -3357,15 +3357,13 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
      is picked and brought in as the media pane's Import does (pickReplacement, below) */
   const pickReplacementRef = React.useRef<(family: ReplaceFamily) => Promise<string | null>>(async () => null);
   const pickReplacement = React.useCallback((family: ReplaceFamily) => pickReplacementRef.current(family), []);
-  /* R5：时间轴音频片段右键 → AI 音乐复刻/续写。请求留在这里（source 与回填信息），素材库打开 music 页签后消费一次；
-     续写生成成功时回填：源片段右侧首尾相接处、同轨道，一个 edit 即一次撤销。复刻只留在音乐列表，不回填。 */
-  const [musicAsk, setMusicAsk] = React.useState<MusicWorkbenchRequest | null>(null);
-  /* Seed Audio / AI 音频入口合一：不再弹第二套生成弹窗，统一预填参数并打开素材库对应唯一工作台 */
-  const [audioJump, setAudioJump] = React.useState<AudioJumpRequest | null>(null);
-  const audioJumpSeq = React.useRef(0);
-  const askAudioJump = React.useCallback((intent: Omit<AudioJumpRequest, 'n'>) => {
-    audioJumpSeq.current += 1;
-    setAudioJump({ ...intent, n: audioJumpSeq.current });
+  /* 外部音频跳转单一请求通道：音乐复刻/续写（kind:'mode'）与预填跳转（kind:'prefill'）共用同一递增序号与 state；
+     续写生成成功时按 continueFill 回填到源片段右侧同轨道（一个 edit 一次撤销），复刻只留在音乐列表不回填。 */
+  const [audioRequest, setAudioRequest] = React.useState<AudioExternalRequest | null>(null);
+  const audioRequestSeq = React.useRef(0);
+  const askAudioJump = React.useCallback((intent: AudioJumpIntent) => {
+    audioRequestSeq.current += 1;
+    setAudioRequest({ ...intent, kind: 'prefill', n: audioRequestSeq.current });
   }, []);
   const openAudioPageSeedAudio = React.useCallback(() => askAudioJump(audioPageSeedAudioJumpIntent()), [askAudioJump]);
   const openTimelineSfx = React.useCallback(() => askAudioJump(timelineSfxJumpIntent()), [askAudioJump]);
@@ -3373,16 +3371,15 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     const videoPath = contextVideoForAudioClip(timelineTracks, clipId);
     askAudioJump(audioClipJumpIntent(origin, videoPath ? { videoPath } : {}));
   }, [askAudioJump, timelineTracks]);
-  const musicSeq = React.useRef(0);
   const continueFill = React.useRef<MusicWorkbenchAsk['fill'] | null>(null);
   const askMusic = React.useCallback((ask: MusicWorkbenchAsk) => {
     continueFill.current = ask.mode === 'continue' ? ask.fill ?? null : null;
-    musicSeq.current += 1;
-    setMusicAsk({
-      domain: 'music', mode: ask.mode, source: ask.source,
+    audioRequestSeq.current += 1;
+    setAudioRequest({
+      kind: 'mode', domain: 'music', mode: ask.mode, source: ask.source,
       ...(ask.sourceName ? { sourceName: ask.sourceName } : {}),
       ...(ask.stylePrompt ? { stylePrompt: ask.stylePrompt } : {}),
-      n: musicSeq.current,
+      n: audioRequestSeq.current,
     });
   }, []);
   const seedAudioSources = React.useMemo(() => timelineTracks.flatMap((track) => track.blocks
@@ -4118,22 +4115,14 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
      there — doing so would put a second copy back into the main window and keep its column */
   const libraryOpen = satellitePanel === 'library' ? true : independentLibrary ? assetsPaneOpen : Boolean(hostAssets?.open);
   const openLibrary = (open: boolean) => { updateWorkspace({ assets: open }); hostAssets?.setOpen(open); };
-  /* a clip's menu asked for the music workbench: the drawer opens on it, and the request is cleared once it is open —
-     the child has already taken it by its `n`, so closing and opening the drawer again does not apply it twice */
+  /* 单一外部音频请求：抽屉打开后按 `n` 消费一次即清掉，抽屉重开不会重复应用旧请求 */
   React.useEffect(() => {
-    if (musicAsk) openLibrary(true);
+    if (audioRequest) openLibrary(true);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [musicAsk]);
+  }, [audioRequest]);
   React.useEffect(() => {
-    if (musicAsk && libraryOpen) setMusicAsk(null);
-  }, [musicAsk, libraryOpen]);
-  React.useEffect(() => {
-    if (audioJump) openLibrary(true);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audioJump]);
-  React.useEffect(() => {
-    if (audioJump && libraryOpen) setAudioJump(null);
-  }, [audioJump, libraryOpen]);
+    if (audioRequest && libraryOpen) setAudioRequest(null);
+  }, [audioRequest, libraryOpen]);
   const insetStyle = ({ inset }: typeof dockGeometry): React.CSSProperties => ({ marginLeft: inset.left, marginRight: inset.right, marginBottom: inset.bottom });
   const layersRoom = rowWidth - (inspectorShown ? inspectorShownWidth : 0) - MIN_VIEWER - 16;
   const layersShownWidth = editFree?.panels.layers?.width ?? (rowWidth ? Math.min(layersWidth, layersRoom) : layersWidth);
@@ -7685,7 +7674,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
             }}
             speak={speakVoice}
             onServices={(card) => { if (card) askSettingsCard(card); setSettingsOpen('models'); }} projectId={projectId} projectFolder={loaded?.project?.path ?? null} showSkills={skillsShown}
-            initial={musicAsk} audioJump={audioJump} onMusicMade={onMusicMade} seedAudioSources={seedAudioSources} initialCategory={workspacePage === 'audio' ? 'sfx' : undefined} />
+            audioRequest={audioRequest} onMusicMade={onMusicMade} seedAudioSources={seedAudioSources} initialCategory={workspacePage === 'audio' ? 'sfx' : undefined} />
       </WorkspaceLibraryPane>
       {freeGeometry && workspacePrefs.tree ? <WorkspaceSeams tree={workspacePrefs.tree} frames={freeGeometry} editing={Boolean(layoutDraft.draft)} onChange={tree => updateWorkspace({ tree })} onCheckpoint={layoutDraft.draft ? layoutDraft.checkpoint : undefined} /> : null}
       {layoutDraft.draft && freeGeometry ? <WorkspaceEditor value={layoutDraft.draft} frames={freeGeometry} hasChat={Boolean(hostPanel)} onChange={layoutDraft.change}
@@ -7760,6 +7749,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
         onImportFile={paletteImportFile} onChooseFolder={paletteChooseFolder} onImportFolder={paletteImportFolder} />
       {/* 提示词优化弹窗：工具菜单与命令面板共用这一处；固定走服务端本机 Qwen2.5-1.5B 优化链路 */}
       <PromptOptimizer open={promptOpen} onClose={() => setPromptOpen(false)}
+        projectId={projectId}
         optimizer={studioHost?.promptOptimizer ?? null} />
       <GainCurveDialog open={Boolean(curveChoice)} clipCount={curveChoice?.curvedCount ?? 0}
         onShift={() => { if (curveChoice) void runLowerGain(curveChoice.blocks, curveChoice.source, 'shift', curveChoice.baseRev); }}

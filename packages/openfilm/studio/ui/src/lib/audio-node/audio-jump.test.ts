@@ -1,16 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  audioClipJumpIntent, audioPageSeedAudioJumpIntent, contextVideoForAudioClip, dubScriptFromSegments,
-  timelineSfxJumpIntent, workbenchPrefillTarget,
+  audioClipJumpIntent, audioPageSeedAudioJumpIntent, audioRequestCategory, contextVideoForAudioClip, dubScriptFromSegments,
+  timelineSfxJumpIntent, workbenchPrefillTarget, type AudioExternalRequest,
 } from './audio-jump.ts';
-import { originOf } from './seed-audio-request.ts';
-import { emptyForms } from './seed-audio-panel-store.ts';
-import { audioMetaAttrs, parseAudioMeta } from './audio-node-meta.ts';
+import { audioMetaAttrs, parseAudioMeta, type AudioOrigin } from './audio-node-meta.ts';
 import { audioMetaFor, withAudioMetaOps } from './audio-gen-place.ts';
 import { workbenchAudioOrigin, seedAudioOriginOf, rememberAudioOrigin, recallAudioOrigin } from './audio-origin.ts';
 import { applySeedAudioInitial, emptySeedAudioForm, seedAudioReady } from '../seed-audio.ts';
 import type { Op } from '../../api.ts';
+
+test('single external audio request channel: discriminated union routes mode vs prefill to one category with shared seq', () => {
+  let seq = 0;
+  const makePrefill = (intent: Parameters<typeof audioClipJumpIntent>[0]): AudioExternalRequest => {
+    seq += 1;
+    const jump = audioClipJumpIntent(intent);
+    return { ...jump, kind: 'prefill', n: seq };
+  };
+  const modeReq: AudioExternalRequest = { kind: 'mode', domain: 'music', mode: 'continue', source: 'a.wav', n: ++seq };
+  const sfxReq = makePrefill({ mode: 'generate', model: 'm', params: { prompt: '雨声' }, prompt: '雨声' });
+  const voiceReq = makePrefill({ mode: 'tts', model: 'm', prompt: '你好' });
+  const dubReq = makePrefill(null);
+  assert.ok(modeReq.n < sfxReq.n && sfxReq.n < voiceReq.n && voiceReq.n < dubReq.n, 'mode 与 prefill 共用一个单调递增序号，互不撞号');
+  assert.equal(audioRequestCategory(modeReq), 'music');
+  assert.equal(audioRequestCategory(sfxReq), 'sfx');
+  assert.equal(audioRequestCategory(voiceReq), 'voice');
+  assert.equal(audioRequestCategory(dubReq), 'sfx');
+});
 
 test('timeline 「AI 音效」 goes to the single sfx workbench, not a popup panel', () => {
   assert.deepEqual(timelineSfxJumpIntent(), { target: 'sfx' });
@@ -20,18 +36,18 @@ test('audio page 「AI 音频生成」 opens the single Seed Audio workbench on 
   assert.deepEqual(audioPageSeedAudioJumpIntent(), { target: 'seed-audio', seedMode: 'text' });
 });
 
-test('real originOf() records from the legacy panel round-trip through data-audio and prefill the right target', () => {
-  const forms = emptyForms();
-  forms.generate.prompt = '金属碰撞声';
-  forms.tts.text = '你好世界';
-  forms.tts.voiceId = 'voice-7';
-  forms.dub.voiceId = 'voice-9';
-  forms.dub.segments = [{ text: '重来一次', start: 0, end: 2.5 }, { text: '第二句', start: 2.7, end: 5.65 }];
-  forms.music = { ...forms.music, genre: '轻快钢琴', mood: '温暖', bpm: 96, key: 'C major', structure: ['intro', 'chorus'] };
+test('legacy literal origin records round-trip through data-audio and prefill the right target', () => {
+  /* 直接写字段字面量而不是调用旧 builder，钉死旧版本真正写进 data-audio 的 JSON 结构（防 builder 与 reader 一起漂移假绿） */
+  const legacy: Record<'generate' | 'tts' | 'music' | 'dub', AudioOrigin> = {
+    generate: { mode: 'generate', model: 'doubao-seed-audio-1-5', prompt: '金属碰撞声', params: { prompt: '金属碰撞声', negativePrompt: '', duration: 5, loop: false, clarity: 'standard' } },
+    tts: { mode: 'tts', model: 'doubao-seed-audio-1-5', prompt: '你好世界', voiceId: 'voice-7', params: { text: '你好世界', voiceId: 'voice-7', speed: 1, pitch: 0, pauseStrength: 1, autoCaptions: false } },
+    music: { mode: 'music', model: 'doubao-seed-audio-1-5', params: { genre: '轻快钢琴', mood: '温暖', bpm: 96, key: 'C major', duration: 30, withDrums: true, withVocals: false, structure: ['intro', 'chorus'], autoMix: true } },
+    dub: { mode: 'dub', model: 'doubao-seed-audio-1-5', voiceId: 'voice-9', params: { segments: [{ text: '重来一次', start: 0, end: 2.5 }, { text: '第二句', start: 2.7, end: 5.65 }], voiceId: 'voice-9', align: true, source: 'selection', segmentation: 'subtitle', original: 'keep' } },
+  };
 
   /* write as clip ops, read back through the clip attribute parser — exactly what the timeline hands double-click */
-  const roundTrip = (mode: Parameters<typeof originOf>[0]) => {
-    const origin = originOf(mode, forms, 'doubao-seed-audio-1-5');
+  const roundTrip = (mode: keyof typeof legacy) => {
+    const origin = legacy[mode];
     const ops = withAudioMetaOps([{ op: 'insert', clip: { src: 'a.wav', attrs: { 'data-link': 'L1' } } } as unknown as Op], audioMetaFor('audio-test', origin));
     const clip = (ops[0] as Extract<Op, { op: 'insert' }>).clip!;
     assert.equal(clip.attrs?.['data-link'], 'L1');
@@ -64,9 +80,8 @@ test('real originOf() records from the legacy panel round-trip through data-audi
 });
 
 test('dub without any timeline video is honest about missing video rather than inventing one', () => {
-  const forms = emptyForms();
-  forms.dub.segments = [{ text: '只剩台词', start: 1, end: 3 }];
-  const jump = audioClipJumpIntent(originOf('dub', forms, 'm'));
+  const legacyDub: AudioOrigin = { mode: 'dub', model: 'm', voiceId: '', params: { segments: [{ text: '只剩台词', start: 1, end: 3 }], voiceId: '' } };
+  const jump = audioClipJumpIntent(legacyDub);
   assert.equal(jump.video, undefined);
   assert.equal(dubScriptFromSegments([{ text: 'ok' }]), 'ok');
   assert.equal(applySeedAudioInitial(emptySeedAudioForm(), { mode: 'dub', text: jump.prompt, n: 2 }).form.text, '[1s:3s]“只剩台词”');
