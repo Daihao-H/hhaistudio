@@ -16,6 +16,13 @@ function trashBeside(dir) {
   return { bin, trash: async (path) => renameSync(path, join(bin, path.split(/[\\/]/).pop())) };
 }
 
+/** Links are let go without being waited on (file-changes.mjs dropHold is fire-and-forget), so a fixed pause is a
+    flake under load: wait for the folder to go, with a deadline long enough for a busy machine. */
+async function gone(path, ms = 10000) {
+  for (const end = Date.now() + ms; existsSync(path) && Date.now() < end;) await new Promise((done) => setTimeout(done, 10));
+  return !existsSync(path);
+}
+
 /** The chat's IPC as the window's page calls it, on a project of Studio's. */
 function chatIpc(dir, trash, filmPutBack = async () => {}) {
   const handlers = new Map();
@@ -79,8 +86,7 @@ test('the chat: a turn that changed files can be undone once; one that changed n
     assert.deepEqual(readdirSync(join(dir, '.film', 'cache', 'turn-files')), ['t1']);
     const quiet = await invoke('desktop:chat:changes', { project: dir, turnId: 't1' });
     assert.equal(quiet.undoable, undefined, 'nothing changed: nothing to undo');
-    await new Promise((done) => setTimeout(done, 50));
-    assert.ok(!existsSync(holdDir(dir, 't1')), 'its links are gone');
+    assert.ok(await gone(holdDir(dir, 't1')), 'its links are gone');
 
     await invoke('desktop:chat:snapshot', { project: dir, turnId: 't2' });
     rmSync(join(dir, 'media', 'shot.mp4'));
@@ -89,8 +95,7 @@ test('the chat: a turn that changed files can be undone once; one that changed n
     assert.deepEqual(await invoke('desktop:chat:undo', { project: dir, turnId: 't2' }), { ok: true, restored: 1, missed: [] });
     assert.deepEqual(readFileSync(join(dir, 'media', 'shot.mp4')), FOOTAGE);
     assert.deepEqual(await invoke('desktop:chat:undo', { project: dir, turnId: 't2' }), { ok: false, code: 'gone' }, 'spent');
-    await new Promise((done) => setTimeout(done, 50));
-    assert.ok(!existsSync(holdDir(dir, 't2')));
+    assert.ok(await gone(holdDir(dir, 't2')));
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(bin, { recursive: true, force: true }); }
 });
 
