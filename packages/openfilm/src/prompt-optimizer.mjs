@@ -19,7 +19,8 @@
  */
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { copyFile, cp, link, mkdir, rename, rm, stat } from 'node:fs/promises';
-import { createWriteStream, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -339,12 +340,24 @@ export function serverName() {
 export const DEFAULT_MODEL = {
   id: 'Qwen2.5-1.5B-Instruct',
   file: 'Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
-  bytes: 986000000,
+  /* 固定 HuggingFace 不可变 commit revision（不用会移动的 main），LFS sha256 与精确字节数经 HF API 与 X-Linked-ETag 双重核实 */
+  revision: '9eadc66189c7641e1ddd226b8267a9119b2ce2d4',
+  bytes: 986048768,
+  sha256: '1adf0b11065d8ad2e8123ea110d1ec956dab4ab038eab665614adba04b6c3370',
   urls: [
-    'https://hf-mirror.com/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
-    'https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
+    'https://hf-mirror.com/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/9eadc66189c7641e1ddd226b8267a9119b2ce2d4/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
+    'https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/9eadc66189c7641e1ddd226b8267a9119b2ce2d4/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
   ],
 };
+
+/** 固定的 llama.cpp Windows 发行包（GitHub 官方 release digest 与 size，已实测 gh-proxy 拉取字节哈希一致）。
+ *  钉死 tag 与哈希：即使第三方镜像或 release 列表接口被篡改，投来的包对不上哈希也不会被解压运行。 */
+export const LLAMA_SERVER_RELEASE = Object.freeze({
+  tag: 'b13708',
+  name: 'llama-b13708-bin-win-vulkan-x64.zip',
+  bytes: 31191924,
+  sha256: '0a3da03bb171c3e587044b727765617c1822f0198318dd86b9f4476a761bb680',
+});
 const PRIMARY_MODEL = /qwen2[._]?5[-_. ]?1[._]?5b/i;
 
 /** 下载线路：GitHub 原地，与一台中转（gh-proxy 只改前缀，路径照旧）。 */
@@ -501,22 +514,40 @@ async function downloadFrom(urls, dest, progress) {
   throw new Error(last ?? 'download failed');
 }
 
-/** 问 llama.cpp 最新的 release 列表（走中转，GitHub 的 API 容易限流）。 */
-async function releases() {
-  /** @type {string | null} */
-  let last = null;
-  for (const mirror of GH_MIRRORS) {
-    try {
-      const response = await fetch(`${mirror}https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=8`, {
-        headers: { 'User-Agent': 'HHAIStudio', Accept: 'application/vnd.github+json' },
-      });
-      if (!response.ok) throw new Error(`${response.status}`);
-      return await response.json();
-    } catch (error) {
-      last = error instanceof Error ? error.message : String(error);
-    }
+/**
+ * 校验已下载文件的精确字节数与 SHA-256（流式读盘，不把 1 GB 权重整块塞进内存）。
+ * @param {string} file @param {{ bytes: number, sha256: string }} expected
+ */
+export async function verifyFileIntegrity(file, expected) {
+  const got = (await stat(file)).size;
+  if (got !== expected.bytes) throw new Error(`文件大小不符（${got} / 预期 ${expected.bytes} 字节）`);
+  const hash = createHash('sha256');
+  await pipeline(createReadStream(file), hash);
+  const digest = hash.digest('hex');
+  if (digest.toLowerCase() !== String(expected.sha256).toLowerCase()) {
+    throw new Error(`SHA-256 校验失败（${digest.slice(0, 16)}… 不是预期的官方文件）`);
   }
-  throw new Error(last ?? 'release list failed');
+  return true;
+}
+
+/**
+ * 从镜像/官方线路下载到 `dest.part`（断点续传），**先过精确大小 + SHA-256 校验再原子改名成 `dest`**。
+ * 校验失败或下载失败一律删掉 `.part` 半成品，避免损坏缓存下次被当成断点续传起点。
+ * @param {string[]} urls @param {string} dest @param {{ bytes: number, sha256: string }} expected
+ * @param {(done: number, total: number) => void} [progress]
+ */
+export async function downloadVerified(urls, dest, expected, progress = () => {}) {
+  const part = `${dest}.part`;
+  try {
+    await downloadFrom(urls, part, progress);
+    await verifyFileIntegrity(part, expected);
+    await rm(dest, { force: true });
+    await rename(part, dest);
+    return dest;
+  } catch (error) {
+    await rm(part, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 function prefsPromptFolder() {
@@ -590,13 +621,11 @@ export function promptInstall() {
         }
       }
       if (!serverInDir(target) && !pathServer()) {
-        job = { phase: 'server', done: 0, total: 0 };
-        const list = await releases();
-        const asset = pickWindowsAsset(list, 'vulkan');
-        if (!asset) throw new Error('最新 llama.cpp release 里没有 Windows 安装包');
-        const zip = join(work, asset.name);
-        const urls = GH_MIRRORS.map((mirror) => (mirror ? `${mirror}https://github.com/ggml-org/llama.cpp/releases/download/${asset.tag}/${asset.name}` : asset.url));
-        await downloadFrom(urls, zip, (done, total) => { job = { phase: 'server', done, total }; });
+        job = { phase: 'server', done: 0, total: LLAMA_SERVER_RELEASE.bytes };
+        const zip = join(work, LLAMA_SERVER_RELEASE.name);
+        const official = `https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_SERVER_RELEASE.tag}/${LLAMA_SERVER_RELEASE.name}`;
+        const urls = GH_MIRRORS.map((mirror) => (mirror ? `${mirror}${official}` : official));
+        await downloadVerified(urls, zip, LLAMA_SERVER_RELEASE, (done, total) => { job = { phase: 'server', done, total: total || LLAMA_SERVER_RELEASE.bytes }; });
         job = { phase: 'unpack', done: 1, total: 1 };
         await unzip(zip, join(target, 'bin'));
         await rm(zip, { force: true });
@@ -618,13 +647,8 @@ export function promptInstall() {
         const urls = process.env.HHAI_PROMPT_MODEL_URL ? [process.env.HHAI_PROMPT_MODEL_URL] : DEFAULT_MODEL.urls;
         const dest = join(target, 'models', DEFAULT_MODEL.file);
         await mkdir(dirname(dest), { recursive: true });
-        const part = `${dest}.part`;
-        await downloadFrom(urls, part, (done, total) => { job = { phase: 'model', done, total: total || DEFAULT_MODEL.bytes }; });
-        /* 下下来的比清单上少一截就是没下完（断在半路又被当成下完了）：宁可报错，也不拿一个残废的权重去跑 */
-        const got = (await stat(part)).size;
-        if (got < DEFAULT_MODEL.bytes * 0.9) throw new Error(`model incomplete: ${got} of ${DEFAULT_MODEL.bytes} bytes`);
-        await rm(dest, { force: true });
-        await rename(part, dest);
+        /* 精确字节数 + 钉死的 SHA-256 校验（镜像不豁免），不过校验绝不改名进 models/ */
+        await downloadVerified(urls, dest, DEFAULT_MODEL, (done, total) => { job = { phase: 'model', done, total: total || DEFAULT_MODEL.bytes }; });
       }
       if (!serverInDir(target) && !pathServer()) throw new Error('安装后仍找不到可用的 llama-server');
       if (!modelInDir(target)) throw new Error('安装后仍找不到 Qwen2.5-1.5B 权重');

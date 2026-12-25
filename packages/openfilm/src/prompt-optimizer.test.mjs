@@ -520,3 +520,50 @@ test('start：spawn 触发异步 error（ENOENT）时 reject 就绪 Promise、�
     clean(home); clean(assets);
   }
 });
+
+test('P1-4 下载完整性：固定不可变 revision 与真实 SHA-256 常量；精确大小与哈希不过绝不落盘改名', async () => {
+  const { createHash } = await import('node:crypto');
+  const mod = await import('./prompt-optimizer.mjs');
+  assert.match(DEFAULT_MODEL.sha256, /^[0-9a-f]{64}$/);
+  assert.equal(DEFAULT_MODEL.bytes, 986048768);
+  assert.ok(DEFAULT_MODEL.urls.every((u) => u.includes(`resolve/${DEFAULT_MODEL.revision}/`) && !u.includes('/resolve/main/')));
+  assert.equal(mod.LLAMA_SERVER_RELEASE.tag, 'b13708');
+  assert.match(mod.LLAMA_SERVER_RELEASE.sha256, /^[0-9a-f]{64}$/);
+  assert.ok(mod.LLAMA_SERVER_RELEASE.bytes > 30_000_000);
+
+  const dir = tmp('of-dl-verify');
+  const dest = join(dir, 'model.gguf');
+  const good = Buffer.from('GGUF-pinned-payload-for-test');
+  const goodSha = createHash('sha256').update(good).digest('hex');
+  const expected = { bytes: good.length, sha256: goodSha };
+  const oldFetch = globalThis.fetch;
+  let calls = 0;
+  try {
+    /* 正常下载：写 dest、清掉 .part */
+    globalThis.fetch = /** @type {any} */ (async () => { calls += 1; return new Response(good, { status: 200 }); });
+    await mod.downloadVerified(['https://mirror.example/model.gguf'], dest, expected);
+    assert.ok(existsSync(dest) && !existsSync(`${dest}.part`));
+    assert.equal(readFileSync(dest).toString(), good.toString());
+
+    /* SHA-256 不符（大小一致、内容被篡改）：报错并清掉半成品 .part，绝不留下可用 dest */
+    clean(dest);
+    const tampered = Buffer.from(good); tampered[0] ^= 0xff;
+    globalThis.fetch = /** @type {any} */ (async () => new Response(tampered, { status: 200 }));
+    await assert.rejects(mod.downloadVerified(['https://mirror.example/model.gguf'], dest, expected), /SHA-256/);
+    assert.ok(!existsSync(dest) && !existsSync(`${dest}.part`), '哈希不符不留 dest 与 .part');
+
+    /* 截断（大小不符）：报错并清理 */
+    globalThis.fetch = /** @type {any} */ (async () => new Response(good.subarray(0, 10), { status: 200 }));
+    await assert.rejects(mod.downloadVerified(['https://mirror.example/model.gguf'], dest, expected), /大小不符/);
+    assert.ok(!existsSync(dest) && !existsSync(`${dest}.part`));
+
+    /* 上次已下满 .part 断在写盘前：416 直接对已有全量文件算哈希，通过后原子改名 */
+    writeFileSync(`${dest}.part`, good);
+    globalThis.fetch = /** @type {any} */ (async (_url, init) => {
+      assert.equal(init.headers.Range, `bytes=${good.length}-`);
+      return new Response(null, { status: 416 });
+    });
+    await mod.downloadVerified(['https://mirror.example/model.gguf'], dest, expected);
+    assert.equal(readFileSync(dest).toString(), good.toString());
+  } finally { globalThis.fetch = oldFetch; clean(dir); }
+});
