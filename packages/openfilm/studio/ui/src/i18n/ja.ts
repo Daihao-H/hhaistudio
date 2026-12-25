@@ -2243,6 +2243,10 @@ export const ja: Words = {
     },
     actions: {
       angles: '多角度',
+      reversePrompt: '画像からプロンプト',
+      reversePromptHint: 'この画像を再現できるプロンプトを逆推します',
+      reversePromptNeedImage: '先にこのノードへ参考画像を接続してください',
+      reverseToMake: '生成に使う',
       split: 'グリッド分割',
       splitInto: '{n}×{n} に分割',
       cutout: '背景を削除',
@@ -4653,7 +4657,7 @@ export const ja: Words = {
       noModel: 'プロンプトアシスタントにモデルがまだありません：設定 → プロンプトアシスタント で選んでください。',
       noKey: 'そのサービスにまだキーがありません：設定 → サービスで追加してください。',
       noAssets: 'ローカルのプロンプトモデル（Qwen2.5-1.5B）が見つかりません：先にインストールするか、モデルライブラリのフォルダー（MX\\llm の bin と gguf）をスキャンしてください。',
-      noVision: 'ローカル Qwen は画像を見られません：「参考からプロンプト」には画像を見られるモデルを 設定 → プロンプトアシスタント で選んでください。',
+      noVision: 'プロンプト逆推には画像認識モデルが必要です：Qwen-VL/LLaVA を入れた Ollama や LM Studio を起動するか、設定 → サービス で Ark / OpenAI のキーを設定してください。',
       failed: 'プロンプトアシスタントから答えがありませんでした。',
     },
     expand: {

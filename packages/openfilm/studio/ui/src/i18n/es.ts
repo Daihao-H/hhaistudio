@@ -2243,6 +2243,10 @@ export const es: Words = {
     },
     actions: {
       angles: 'Varios ángulos',
+      reversePrompt: 'Extraer prompt',
+      reversePromptHint: 'Escribe un prompt que reproduzca esta imagen',
+      reversePromptNeedImage: 'Conecta primero una imagen de referencia a este nodo',
+      reverseToMake: 'Usar para generar',
       split: 'Dividir cuadrícula',
       splitInto: 'En {n}×{n}',
       cutout: 'Quitar fondo',
@@ -4653,7 +4657,7 @@ export const es: Words = {
       noModel: 'El asistente de prompts no tiene modelo todavía: elige uno en Ajustes → Asistente de prompts.',
       noKey: 'Ese servicio no tiene clave todavía: añádela en Ajustes → Servicios.',
       noAssets: 'No se encontró el modelo local de prompts (Qwen2.5-1.5B): instálalo primero o escanea la carpeta de modelos (bin y gguf en MX\\llm).',
-      noVision: 'El Qwen local no sabe mirar imágenes: elige un modelo que sí pueda para «Prompt desde una referencia» en Ajustes → Asistente de prompts.',
+      noVision: 'Extraer prompts necesita un modelo de visión: inicia Ollama o LM Studio con Qwen-VL/LLaVA, o conecta una clave de Ark / OpenAI en Ajustes → Servicios.',
       failed: 'El asistente de prompts no respondió.',
     },
     expand: {

@@ -16,6 +16,7 @@
  * The prompt assistant and the skills are routes of this module too (方案一 组 E), in their own files:
  *
  *   POST /api/ai/prompt/optimize  { text, media, tone? }  → { text, via } (always local Qwen2.5-1.5B)
+ *   POST /api/ai/prompt/reverse   { refs, media?, projectId? } → { text, via } (vision model: local VLM first, else configured key)
  *   GET  /api/ai/skills · PUT /api/ai/skills/optimize   → { skills, optimizeSkill }
  *
  * The dependency check and the repair plan are routes of this module too (方案一 组 D), in their own file:

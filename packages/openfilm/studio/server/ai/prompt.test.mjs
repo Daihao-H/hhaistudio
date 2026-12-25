@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { HttpError } from '../http.mjs';
 import { promptRoute } from './prompt.mjs';
 
@@ -76,7 +79,6 @@ test('旧的 config / translate / reverse 接口全部下线为 404，也不碰 
     ['GET', 'prompt/config', undefined],
     ['PUT', 'prompt/config', { optimize: { provider: 'openai' } }],
     ['POST', 'prompt/translate', { text: 'hello', targetLang: 'Chinese' }],
-    ['POST', 'prompt/reverse', { refs: ['https://example.com/a.png'], media: 'image' }],
   ]) {
     const got = await call({ prefs, localChat, skills: () => [] }, method, path, body);
     assert.equal(got.status, 404, `${method} ${path}`);
@@ -172,4 +174,92 @@ test('缺资产回 model-not-installed（页面据此显示安装按钮），空
   assert.equal(broken.status, 502);
   assert.equal(broken.error?.extra?.code, 'provider-failed');
   assert.match(broken.body.error, /model did not start/);
+});
+
+/* ── 看图反推（视觉通道）：本地开源视觉服务优先不外传；本地没有走已配 Key 的 Ark 并降级候选 ── */
+
+const pngFile = () => {
+  const root = mkdtempSync(join(tmpdir(), 'prompt-reverse-'));
+  // 1x1 PNG 头字节（反推只验 data URI 编码与 mime，不解码像素）
+  writeFileSync(join(root, 'pic.png'), Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+  return root;
+};
+
+const reply = (status, body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+
+test('反推优先用本机开源视觉模型（Ollama），图片转 base64 data URI，绝不发往云端', async () => {
+  const root = pngFile();
+  const seen = [];
+  const fetchImpl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    seen.push(url);
+    if (url.endsWith('/models')) return reply(200, { data: [{ id: 'qwen2.5vl:7b' }, { id: 'nomic-embed-text' }] });
+    if (url.includes('11434') && url.endsWith('/chat/completions')) {
+      const body = JSON.parse(init.body);
+      assert.equal(body.model, 'qwen2.5vl:7b');
+      const parts = body.messages[0].content;
+      assert.equal(parts[0].type, 'text');
+      assert.match(parts[1].image_url.url, /^data:image\/png;base64,/);
+      return reply(200, { choices: [{ message: { content: '雨夜霓虹街头，浅景深，电影感构图' } }] });
+    }
+    throw new Error(`不该访问：${url}`);
+  };
+  const got = await call({
+    fetchImpl,
+    readSettings: async () => ({ keys: { 'doubao-ark': 'ark-secret' }, off: [] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], media: 'image', projectId: 'p1' });
+  assert.equal(got.status, 200);
+  assert.equal(got.body.text, '雨夜霓虹街头，浅景深，电影感构图');
+  assert.equal(got.body.via, 'ollama/qwen2.5vl:7b');
+  assert.ok(seen.every((u) => u.startsWith('http://127.0.0.1:11434')), '只访问本机视觉服务');
+});
+
+test('本机无视觉模型时走已配 Ark Key：自动挑候选模型并在未开通时降级到下一个', async () => {
+  const root = pngFile();
+  const tried = [];
+  const fetchImpl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    if (url.startsWith('http://127.0.0.1:')) throw new Error('本地服务未启动');
+    if (url.endsWith('/models')) {
+      assert.equal(init.headers.authorization, 'Bearer ark-test-key');
+      return reply(200, { data: [
+        { id: 'doubao-seedance-2-6-261215' }, // 视频生成模型不能混入候选
+        { id: 'doubao-seed-2-1-pro-260915' },
+        { id: 'doubao-seed-2-1-lite-260915' },
+      ] });
+    }
+    const model = JSON.parse(init.body).model;
+    tried.push(model);
+    if (tried.length === 1) return reply(404, { error: { message: 'ModelNotOpen: not activated' } });
+    return reply(200, { choices: [{ message: { content: '  暖色台灯下的木质书桌，俯拍视角，写实摄影  ' } }] });
+  };
+  const got = await call({
+    fetchImpl,
+    readSettings: async () => ({ keys: { 'doubao-ark': 'ark-test-key' }, off: [] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.equal(got.status, 200);
+  assert.equal(got.body.text, '暖色台灯下的木质书桌，俯拍视角，写实摄影');
+  assert.equal(tried.length, 2, '第一个候选未开通后自动试第二个');
+  assert.ok(tried.every((m) => m.startsWith('doubao-seed-')), `候选应是多模态对话模型而非视频生成模型：${tried}`);
+  assert.match(got.body.via, /^doubao-ark\//);
+});
+
+test('反推如实拒绝：无视觉模型 no-vision-model、路径穿越 bad-request、缺参考图 bad-request', async () => {
+  const root = pngFile();
+  const offlineFetch = async () => { throw new Error('connection refused'); };
+  const none = await call({
+    fetchImpl: offlineFetch,
+    env: {}, // 隔离测试进程里可能存在的 OPENFILM_VISION_* / ARK_API_KEY / OPENAI_API_KEY
+    readSettings: async () => ({ keys: {}, off: [] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.equal(none.status, 400);
+  assert.equal(none.error?.extra?.code, 'no-vision-model');
+
+  const outside = await call({ fetchImpl: offlineFetch, project: async () => ({ path: root }) }, 'POST', 'prompt/reverse', { refs: ['../secret.png'], projectId: 'p1' });
+  assert.equal(outside.status, 400);
+  assert.equal(outside.error?.extra?.code, 'bad-request');
+
+  const empty = await call({}, 'POST', 'prompt/reverse', { refs: [] });
+  assert.equal(empty.status, 400);
 });

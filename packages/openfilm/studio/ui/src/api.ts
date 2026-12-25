@@ -931,6 +931,10 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
   aiPromptOptimize: (body: { text: string; media: MediaKind | 'music' | 'sfx' | 'auto'; tone?: string }) => call<{ text: string; via: string }>(
     'ai/prompt/optimize', { method: 'POST', json: body },
   ),
+  /** 看图反推提示词：走视觉模型通道（本机开源视觉服务优先，其次已配 Key 的视觉服务），与本机文本 1.5B 优化互不干扰 */
+  aiPromptReverse: (body: { refs: string[]; media?: 'image' | 'video'; projectId?: string; model?: string }) => call<{ text: string; via: string }>(
+    'ai/prompt/reverse', { method: 'POST', json: body },
+  ),
   /* ── the dependency check and the repair plan (方案一 组 D; studio/server/ai/repair.mjs) ── */
   /** what a workflow needs that this computer has not got: the report, and where the models are fetched by hand */
   aiDepsInspect: (body: { workflow: unknown; projectId: string }) => call<DepReport>('ai/deps/inspect', { method: 'POST', json: body }),

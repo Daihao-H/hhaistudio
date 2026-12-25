@@ -2373,6 +2373,10 @@ export const en = {
     },
     actions: {
       angles: 'Multiple angles',
+      reversePrompt: 'Reverse prompt',
+      reversePromptHint: 'Write a prompt that could recreate this image',
+      reversePromptNeedImage: 'Wire a reference image into this node first',
+      reverseToMake: 'Use to generate',
       split: 'Split grid',
       splitInto: 'Into {n}×{n}',
       cutout: 'Remove background',
@@ -5383,7 +5387,7 @@ export const en = {
       noModel: 'The prompt assistant has no model yet: choose one in Settings → Prompt assistant.',
       noKey: 'That service has no key yet: add it in Settings → Services.',
       noAssets: 'The local prompt model (Qwen2.5-1.5B) was not found: install it first, or scan the model library folder (bin and gguf under MX\\llm).',
-      noVision: 'The local Qwen cannot see pictures: pick a model that can for "Prompt from reference" in Settings → Prompt assistant.',
+      noVision: 'Reverse prompting needs a vision model: start Ollama or LM Studio with a Qwen-VL/LLaVA model, or connect an Ark / OpenAI key in Settings → Services.',
       failed: 'The prompt assistant did not answer.',
     },
     expand: {

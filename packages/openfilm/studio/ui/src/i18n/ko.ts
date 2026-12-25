@@ -2240,6 +2240,10 @@ export const ko: Words = {
     },
     actions: {
       angles: '다각도',
+      reversePrompt: '프롬프트 역추출',
+      reversePromptHint: '이 이미지를 재현할 프롬프트를 추출합니다',
+      reversePromptNeedImage: '먼저 이 노드에 참고 이미지를 연결하세요',
+      reverseToMake: '생성에 사용',
       split: '그리드 분할',
       splitInto: '{n}×{n}로 나누기',
       cutout: '배경 제거',
@@ -4649,7 +4653,7 @@ export const ko: Words = {
       noModel: '프롬프트 어시스턴트에 아직 모델이 없습니다: 설정 → 프롬프트 어시스턴트에서 먼저 고르세요.',
       noKey: '그 서비스에 아직 키가 없습니다: 설정 → 서비스에서 먼저 추가하세요.',
       noAssets: '로컬 프롬프트 모델(Qwen2.5-1.5B)을 찾지 못했습니다: 먼저 설치하거나 모델 라이브러리 폴더(MX\\llm 의 bin과 gguf)를 스캔하세요.',
-      noVision: '로컬 Qwen 은 그림을 볼 수 없습니다: 설정 → 프롬프트 도우미에서 «참고에서 프롬프트» 에 그림을 볼 수 있는 모델을 고르세요.',
+      noVision: '프롬프트 역추출에는 비전 모델이 필요합니다: Qwen-VL/LLaVA 모델로 Ollama 또는 LM Studio를 실행하거나, 설정 → 서비스에서 Ark / OpenAI 키를 연결하세요.',
       failed: '프롬프트 도우미가 답하지 않았습니다.',
     },
     expand: {

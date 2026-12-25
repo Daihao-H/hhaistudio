@@ -2375,6 +2375,10 @@ export const zhCN: Words = {
     },
     actions: {
       angles: '多角度',
+      reversePrompt: '反推提示词',
+      reversePromptHint: '用视觉模型从这张图片反推出可生成的提示词',
+      reversePromptNeedImage: '先给这个节点接一张参考图',
+      reverseToMake: '拿去生图',
       split: '宫格切分',
       splitInto: '切成 {n}×{n}',
       cutout: '抠图',
@@ -5380,7 +5384,7 @@ export const zhCN: Words = {
       noModel: '提示词助手还没有模型：先在 设置 → 提示词助手 里选一个。',
       noKey: '那个服务还没有密钥：先在 设置 → 服务 里添上。',
       noAssets: '本机提示词模型（Qwen2.5-1.5B）没找到：先安装本机提示词模型，或扫描模型总目录（MX\\llm 里的 bin 与 gguf）。',
-      noVision: '本机千问不会看图：在 设置 → 提示词助手 里给「从参考素材反推」另选一个能看图的模型。',
+      noVision: '反推需要能看图的视觉模型：本机未发现视觉模型，可启动带 Qwen-VL/LLaVA 的 Ollama 或 LM Studio，或在 设置 → 服务 里连接火山引擎 Ark / OpenAI 的 Key。',
       failed: '提示词助手没有回答。',
     },
     expand: {

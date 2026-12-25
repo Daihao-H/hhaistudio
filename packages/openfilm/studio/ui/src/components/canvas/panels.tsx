@@ -7,7 +7,7 @@
 import React from 'react';
 import { NodeToolbar, Position, useStore } from '@xyflow/react';
 import {
-  AlignLeft, ArrowUp, AudioLines, Brush, Palette, UserRound, Eraser, Film, Grid2x2, LayoutDashboard, Orbit, Check, ChevronDown, Clapperboard, CopyPlus, Download, FolderSearch, Group, Images, LayoutGrid, Maximize2, Mic, Minimize2, Music, Plus, Search, Sparkles, Square, Trash2, Ungroup, Video, X,
+  AlignLeft, ArrowUp, AudioLines, Brush, Palette, UserRound, Eraser, Film, Grid2x2, LayoutDashboard, Orbit, Check, ChevronDown, Clapperboard, CopyPlus, Download, FolderSearch, Group, Images, LayoutGrid, Loader2, Maximize2, Mic, Minimize2, Music, Plus, Search, Sparkles, Square, Trash2, Ungroup, Video, Wand2, X,
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
 import { GIF_FRAMES, GIF_FRAME_MS, IMAGE_RATIOS, MAKE_COUNTS, MAKE_MEDIA, MESH_FACES, MESH_TEXTURES, SEED_KINDS, TOOL_TAKES, VIDEO_MODES, VIDEO_RATIOS, frameRatio, lengthOf, lengthRange, meshFacesOf, meshTextureOf, modeOf, modesFor, ratioOf, type ToolOptions, type VideoMode } from '@/lib/canvas';
@@ -26,6 +26,7 @@ import { useLibraryVoices, voiceLook } from '@/lib/library-voices';
 import { VoiceId, VoicePicker, defaultVoice, serviceOf, voicesOf } from './voices';
 import { SeedAudioPanel, type SeedAudioMade } from '../library/seed-audio/SeedAudioPanel';
 import { PromptOptimizeButton } from '../PromptOptimizeButton';
+import { ReversePromptButton, useReversePrompt } from '../ReversePromptButton';
 import { promptMediaForMake } from '@/lib/prompt-kind';
 import { WRITING_ATTACHMENT_ACCEPT, WRITING_ATTACHMENT_LIMIT, writingAttachmentKind } from '../../../../../src/canvas-attachments.mjs';
 
@@ -111,6 +112,56 @@ export function SelectionToolbar({ ids, onGroup, onUngroup, onDuplicate, onRemov
   );
 }
 
+/** 画布图片节点顶部的「反推提示词」：看图反推结果放进小卡片，可复制，或一键生成填好提示词并连好参考图的生图节点。 */
+function ReverseImageAction({ id, file, projectId }: { id: string; file: WorkspaceResource; projectId?: string }) {
+  const t = useT();
+  const board = useBoard();
+  const [open, setOpen] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
+  const reverse = useReversePrompt();
+  const btn = 'nodrag flex h-8 items-center gap-1.5 rounded-[8px] px-2 text-[13px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-float-hover)]';
+  const copy = () => {
+    void navigator.clipboard.writeText(reverse.result).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    }).catch(() => { /* 剪贴板不可用时结果仍在卡片里可手选 */ });
+  };
+  return (
+    <Popover open={open} onOpenChange={(v) => { setOpen(v); if (v) setCopied(false); }} placement="bottom" align="start"
+      trigger={
+        <button type="button" data-reverse-trigger="" className={btn} disabled={reverse.busy}
+          title={t('canvas.actions.reversePromptHint')}
+          onClick={() => { const next = !open; setOpen(next); if (next && !reverse.result && !reverse.busy) void reverse.run(file.path, projectId); }}>
+          {reverse.busy ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}{t('canvas.actions.reversePrompt')}
+        </button>
+      }>
+      <div data-reverse-card="" className={`w-[320px] p-3 ${CARD}`} onKeyDown={(e) => e.stopPropagation()}>
+        <div className="text-[12px] font-medium text-[var(--cv-ink)]">{t('promptOptimizer.result')}</div>
+        {reverse.busy ? (
+          <div className="mt-2 flex items-center gap-2 text-[12px] text-[var(--cv-ink-2)]"><Loader2 size={14} className="animate-spin" />{t('promptOptimizer.running')}</div>
+        ) : reverse.problem ? (
+          <div className="mt-2 space-y-2">
+            <p data-reverse-problem="" className="text-[12px] leading-relaxed text-red-400">{reverse.problem}</p>
+            <button type="button" onClick={() => void reverse.run(file.path, projectId)} className={CHIP}>{t('promptOptimizer.run')}</button>
+          </div>
+        ) : reverse.result ? (
+          <>
+            <div data-reverse-result="" className="mt-1.5 max-h-[160px] overflow-y-auto whitespace-pre-wrap text-[12.5px] leading-relaxed text-[var(--cv-ink)]">{reverse.result}</div>
+            {reverse.via ? <div className="mt-1 truncate text-[11px] text-[var(--cv-ink-3)]">{reverse.via}</div> : null}
+            <div className="mt-2.5 flex items-center justify-end gap-1.5">
+              <button type="button" onClick={copy} className={CHIP}>{copied ? t('promptOptimizer.copied') : t('promptOptimizer.copy')}</button>
+              <button type="button" data-reverse-to-make="" onClick={() => { board.spawn(id, 'image', { prompt: reverse.result }); setOpen(false); }}
+                className="flex h-6 items-center gap-1 rounded-[8px] bg-[var(--cv-ink)] px-2.5 text-[12px] text-[var(--cv-float)] transition hover:opacity-90">
+                <Sparkles size={12} />{t('canvas.actions.reverseToMake')}
+              </button>
+            </div>
+          </>
+        ) : null}
+      </div>
+    </Popover>
+  );
+}
+
 /** What can be done with what a node shows: onto the timeline, shown in the Assets, saved, seen whole. */
 export function ActionBar({ id, file }: { id: string; file: WorkspaceResource | null }) {
   const t = useT();
@@ -141,6 +192,7 @@ export function ActionBar({ id, file }: { id: string; file: WorkspaceResource | 
         {file.kind === 'image' ? (
           <>
             <button type="button" className={btn} onClick={() => board.spawn(id, 'image', { preset: 'cameras9', opts: { ratio: '1:1' } })}><Orbit size={14} />{t('canvas.actions.angles')}</button>
+            <ReverseImageAction id={id} file={file} projectId={board.projectId} />
             <Popover open={grid} onOpenChange={setGrid} placement="bottom" align="start"
               trigger={<button type="button" className={btn} onClick={() => setGrid((v) => !v)}><Grid2x2 size={14} />{t('canvas.actions.split')}<ChevronDown size={12} /></button>}>
               <div className={`w-[160px] p-1 ${CARD}`}>
@@ -612,7 +664,15 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
           </div>
         ) : null}
         {optimizeMedia ? (
-          <div className="mt-2.5 flex items-center justify-end" data-canvas-prompt-optimize={optimizeMedia}>
+          <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2" data-canvas-prompt-optimize={optimizeMedia}>
+            {optimizeMedia === 'image' ? (
+              <ReversePromptButton
+                imageRef={inputs.find((input) => input.path && input.media === 'image')?.path ?? null}
+                projectId={board.projectId}
+                onApply={(next) => prompt.set(next)}
+                variant="canvas"
+              />
+            ) : null}
             <PromptOptimizeButton
               text={prompt.props.value}
               media={optimizeMedia}
