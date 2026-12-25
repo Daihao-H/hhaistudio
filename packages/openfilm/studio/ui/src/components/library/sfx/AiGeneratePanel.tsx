@@ -33,6 +33,7 @@ import { useMediaPresence } from '../../ai/media-presence';
 import { SparkleMenu } from '../../ai/SparkleMenu';
 import { PromptOptimizeButton } from '../../PromptOptimizeButton';
 import { preferredAudioModel } from './lib/audioModelDefault';
+import { cancelLocalModelRun, extendLocalModelRun, fetchLocalModelRun, startLocalModelRun } from '@/lib/local-models';
 
 type Verb = 'sfx' | 'music';
 
@@ -252,11 +253,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
     const id = taskId.current;
     if (!id) return;
     try {
-      const res = await fetch(`/api/local-models/runs/${encodeURIComponent(id)}/extend`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-      const data = await res.json() as { ok?: boolean; deadlineAt?: number; extended?: number; extendMax?: number };
-      if (data.ok && typeof data.deadlineAt === 'number') {
-        setWait({ deadlineAt: data.deadlineAt, extended: data.extended ?? 0, extendMax: data.extendMax ?? 2 });
-      }
+      const next = await extendLocalModelRun(id);
+      if (next) setWait(next);
     } catch { /* 加不上就让它按原时限结束 */ }
   };
 
@@ -331,8 +329,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
       const id = taskId.current;
       if (!id) return;
       try {
-        const res = await fetch(`/api/local-models/runs/${encodeURIComponent(id)}`, { cache: 'no-store' });
-        const data = await res.json() as Parameters<typeof settle>[0];
+        const data = await fetchLocalModelRun(id);
         if (!stopped) settle(data);
       } catch { /* 运行本身的回答才是准的，问不到就不问 */ }
     };
@@ -528,13 +525,9 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
 
     void (async () => {
       try {
-        const res = await fetch('/api/local-models/generate', {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-        });
-        const answer = await res.json().catch(() => ({})) as { error?: string; taskId?: string };
-        if (!res.ok) throw new Error(answer.error ?? `HTTP ${res.status}`);
+        const answer = await startLocalModelRun(body);
         /* 202：任务已经登记，进度与结果由上面的轮询接手（不在这里等）。采用服务端的 taskId，再开始读计时 */
-        const id = typeof answer.taskId === 'string' && answer.taskId ? answer.taskId : task;
+        const id = answer.taskId || task;
         taskId.current = id;
         try { sessionStorage.setItem(runKey(verb, root), JSON.stringify({ taskId: id, at })); } catch { /* 记不住也只是回来时看不到这次进度 */ }
         setStartedAt(at);
@@ -560,9 +553,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
     }
     const id = taskId.current;
     if (!id) return;
-    void fetch('/api/local-models/cancel', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id }),
-    }).catch(() => { /* 运行本身到点也会停 */ });
+    void cancelLocalModelRun(id);
   };
 
   return (

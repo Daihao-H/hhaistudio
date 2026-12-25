@@ -53,7 +53,7 @@ import { createRoster } from './agent-roster.mjs';
 import { createOpenFilmAgent } from './openfilm-agent.mjs';
 import { screenOverlayHtml } from 'hhai-studio/screencast-overlay';
 /* 提示词优化助手：本机的 llama.cpp 子进程（Qwen2.5-1.5B），二进制与权重都放在 ~/.hhai-studio/prompt，按需下载 */
-import { promptInstall, promptOptimize, promptState, promptWarm, stop as promptStop } from 'hhai-studio/prompt-optimizer';
+import { promptInstall, promptState, stop as promptStop } from 'hhai-studio/prompt-optimizer';
 import { AGENTS, checkAgentProgram, closeEverySession, diagnoseAgent, forgetAgentStatus, listAgents, localAgent, openAgentInstaller, openAgentSignIn, setChosenPaths, signOutAgent } from './agents.mjs';
 import { agentUsage, forgetAgentUsage } from './agent-usage.mjs';
 import { installOpenfilmCommand } from './openfilm-command.mjs';
@@ -1839,12 +1839,8 @@ async function start() {
     ? promptState()
     : { ok: false, platform: process.platform, server: null, model: null, ready: false, running: false, phase: 'idle', done: 0, total: 0, error: '' }));
   ipcMain.handle('desktop:prompt:install', (event) => (fromPage(event) ? promptInstall() : { ok: false, phase: 'failed', error: 'denied' }));
-  ipcMain.handle('desktop:prompt:optimize', (event, request) => (fromPage(event)
-    ? promptOptimize({ text: String(request?.text ?? ''), tone: String(request?.tone ?? ''), kind: String(request?.kind ?? '') })
-    : { ok: false, text: '', reason: 'denied' }));
+  /* 推理只走服务端 /api/ai/prompt/optimize（固定本机 Qwen2.5-1.5B）；IPC 只保留安装与进程状态，不再另开推理通道 */
   ipcMain.handle('desktop:prompt:stop', (event) => (fromPage(event) ? promptStop() : { ok: false }));
-  /* 对话框一开就把它叫醒：用户还在打字时模型已经在显卡里，第一次改写不用等冷启动 */
-  ipcMain.handle('desktop:prompt:warm', (event) => (fromPage(event) ? promptWarm() : { ok: false, reason: 'denied' }));
   ipcMain.handle('desktop:record:shot', (event, displayId) => (fromPage(event)
     ? recordScreenShot(displayId)
     : { ok: false, reason: 'notFound' }));

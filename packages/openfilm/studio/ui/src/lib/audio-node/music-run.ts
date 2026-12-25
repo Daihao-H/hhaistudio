@@ -13,6 +13,7 @@
  * after switching pages must not start a second song.
  */
 import type { DurationRequest } from './music-duration.ts';
+import { cancelLocalModelRun, LOCAL_MODELS_PATHS } from '../local-models.ts';
 
 export interface MusicRunRequest {
   folder: string;
@@ -134,7 +135,7 @@ function makeFollower(deps: MusicRunDeps) {
     /* the person stopped it: tell the server too, using the same transport the test can see. Best effort — the
        server's own timeout ends the task anyway — so a lost cancel request never becomes a second error. */
     const tellServer = () => {
-      void http('/api/local-models/cancel', {
+      void http(LOCAL_MODELS_PATHS.cancel, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id }),
       }).catch(() => {});
     };
@@ -146,7 +147,7 @@ function makeFollower(deps: MusicRunDeps) {
       /* a "gone" task right after submission can be the server still registering it; forgive a few misses */
       for (;;) {
         if (signal.aborted) throw cancelled();
-        const res = await http(`/api/local-models/runs/${encodeURIComponent(id)}`, { signal, cache: 'no-store' } as RequestInit);
+        const res = await http(LOCAL_MODELS_PATHS.run(id), { signal, cache: 'no-store' } as RequestInit);
         const data = (await res.json().catch(() => ({}))) as TaskAnswer;
         if (data.state === 'running') {
           misses = 0;
@@ -188,7 +189,7 @@ export function createMusicRunner(deps: MusicRunDeps = {}): MusicRunFn {
   return async (request, signal, onProgress) => {
     if (signal.aborted) throw cancelled();
     const body = musicRunBody(request);
-    const answer = await post('/api/local-models/generate', body, signal);
+    const answer = await post(LOCAL_MODELS_PATHS.generate, body, signal);
     if (signal.aborted) throw cancelled();
     /* the server's own id wins if it gave one; the panel keeps its own for the sessionStorage note */
     const id = typeof answer.taskId === 'string' && answer.taskId ? answer.taskId : request.taskId;
@@ -209,10 +210,5 @@ export const resumeMusicUnit: MusicResumeFn = createMusicResumer();
 
 /** Cancel a submitted task from the panel's own cancel button; idempotent and best effort. */
 export async function cancelMusicTask(taskId: string): Promise<void> {
-  if (!taskId) return;
-  try {
-    await fetch('/api/local-models/cancel', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId }),
-    });
-  } catch { /* the task ends on its own; a lost cancel request is not worth a second error */ }
+  await cancelLocalModelRun(taskId);
 }

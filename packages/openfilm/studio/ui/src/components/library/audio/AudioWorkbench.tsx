@@ -26,7 +26,10 @@ import {
   isAceMusic, MUSIC_DURATION_DEFAULT, MUSIC_DURATION_MAX, MUSIC_DURATION_MIN,
 } from '@/lib/audio-node/music-duration';
 import { studioHost } from '@/lib/host';
-import { localStatusOf, useLocalModelFolders, useLocalModels, useVoiceEngines, voiceStatusOf, type LocalKind } from '@/lib/local-models';
+import {
+  cancelLocalModelRun, extendLocalModelRun, fetchLocalModelRun, localRunWaitOf,
+  localStatusOf, useLocalModelFolders, useLocalModels, useVoiceEngines, voiceStatusOf, type LocalKind,
+} from '@/lib/local-models';
 import { useProviders, modelChoiceHint } from '@/lib/providers';
 import { AiGeneratePanel } from '../sfx/AiGeneratePanel';
 import { SfxLibraryPanel } from '../sfx/SfxLibraryPanel';
@@ -317,11 +320,9 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
       const id = taskRef.current;
       if (!id) return;
       try {
-        const res = await fetch(`/api/local-models/runs/${encodeURIComponent(id)}`, { cache: 'no-store' });
-        const data = await res.json() as { state?: string; deadlineAt?: number; extended?: number; extendMax?: number };
+        const data = await fetchLocalModelRun(id);
         if (stopped) return;
-        setWait(data.state === 'running' && typeof data.deadlineAt === 'number'
-          ? { deadlineAt: data.deadlineAt, extended: data.extended ?? 0, extendMax: data.extendMax ?? 2 } : null);
+        setWait(localRunWaitOf(data));
       } catch { /* 运行本身的回答才是准的 */ }
     };
     void ask();
@@ -334,11 +335,8 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
     const id = taskRef.current;
     if (!id) return;
     try {
-      const res = await fetch(`/api/local-models/runs/${encodeURIComponent(id)}/extend`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-      const data = await res.json() as { ok?: boolean; deadlineAt?: number; extended?: number; extendMax?: number };
-      if (data.ok && typeof data.deadlineAt === 'number') {
-        setWait({ deadlineAt: data.deadlineAt, extended: data.extended ?? 0, extendMax: data.extendMax ?? 2 });
-      }
+      const next = await extendLocalModelRun(id);
+      if (next) setWait(next);
     } catch { /* 加不上就按原时限结束 */ }
   };
   /* the model it is made with: a mode whose model cannot run here is not offered as a button that fails (§4.2).
@@ -665,11 +663,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
       await new Promise((done) => window.setTimeout(done, 2000));
       if (cancelled.current.has(taskId)) return { cancelled: true };
       try {
-        const res = await fetch(`/api/local-models/runs/${encodeURIComponent(taskId)}`, { cache: 'no-store' });
-        const data = await res.json() as {
-          state?: string; result?: { path?: unknown; saved?: unknown; warnings?: unknown };
-          error?: { message?: unknown; code?: unknown };
-        };
+        const data = await fetchLocalModelRun(taskId);
         if (data.state === 'running') continue;
         if (cancelled.current.has(taskId) || data.error?.code === 'cancelled') return { cancelled: true };
         if (data.state === 'done') {
@@ -809,9 +803,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
     const id = taskRef.current;
     if (id) {
       cancelled.current.add(id);
-      void fetch('/api/local-models/cancel', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: id }),
-      }).catch(() => { /* 到点也会停 */ });
+      void cancelLocalModelRun(id);
       return;
     }
     abort.current?.abort();

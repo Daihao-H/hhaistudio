@@ -85,12 +85,10 @@ export async function promptRoute(req, res, rest, deps = {}) {
     const skills = (await readSkills({ skills: deps.skills, project })).map(shapeOf);
     const skill = skillFor(skills, optimizeSkillOf(prefs.read()), media);
 
-    const { instructionFor } = await import('../../../src/prompt-optimizer.mjs');
+    const { instructionFor, buildOptimizeUserContent } = await import('../../../src/prompt-optimizer.mjs');
     const base = instructionFor(KIND_OF_MEDIA[media] ?? 'auto');
     const instruction = skill ? `${base}\n\n按这个技能的要求来：\n${instructionsOf(skill)}` : base;
-    /* 与 prompt-optimizer.mjs 的 promptOptimize 同一套用户消息：带风格倾向，中文原文点名要简体中文 */
-    const chinese = /[一-鿿]/.test(text);
-    const user = `${text}${tone ? `\n\n（风格倾向：${tone}）` : ''}${chinese ? '\n\n（用简体中文输出）' : ''}`;
+    const user = buildOptimizeUserContent(text, tone);
     const messages = [
       { role: 'system', content: instruction },
       { role: 'user', content: user },

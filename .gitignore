@@ -114,11 +114,10 @@ apps/desktop/*-setup.exe
 apps/desktop/latest.yml
 apps/desktop/update.json
 
-# 根规则 runtime/ 与 asar-extract-tmp/ 不带前导斜杠，会连带命中仓库里
-# 同名的源码目录；那里的新文件会被 git 静默忽略，公开仓库就会缺文件。
-# 显式放行这两个源码目录（内容已确认全是 .mjs / package.json 源码）。
+# 根规则 runtime/ 不带前导斜杠，会连带命中仓库里同名的源码目录；
+# 那里的新文件会被 git 静默忽略，公开仓库就会缺文件，显式放行该源码目录。
+# asar-extract-tmp/ 保持忽略：它是解包 asar 的临时产物目录，不入库。
 !apps/desktop/src/runtime/
-!apps/desktop/scripts/asar-extract-tmp/
 
 # 团队内部方案稿、批次回执、需求与设计文档：本地留着，不进公开仓库
 # （audit-public 的 cjk 规则会把它们判为不该公开的中文内容，这也符合事实）

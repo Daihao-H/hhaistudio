@@ -848,28 +848,19 @@ export function instructionFor(kind) {
 }
 
 /**
- * 先把它叫醒：对话框一打开就开始加载，用户还在打字的时候模型已经在显卡里了（第一次改写不用等十来秒）。
- * 叫不醒也不报错——真正的错在 optimize() 里说清楚。
+ * 优化请求的用户消息拼装（唯一一份）：带风格倾向，中文原文点名要简体中文（1.5B 不点名时容易跑英文）。
+ * 服务端 studio/server/ai/prompt.mjs 与测试共用，不再各抄一份正则与后缀。
+ * @param {string} text @param {string} [tone]
  */
-export async function promptWarm() {
-  try {
-    const state = await promptState();
-    if (!state.ready) return { ok: false, reason: 'not-installed' };
-    await start();
-    touchIdle();
-    return { ok: true, reason: '' };
-  } catch (error) {
-    return { ok: false, reason: 'start-failed', detail: error instanceof Error ? error.message : String(error) };
-  }
+export function buildOptimizeUserContent(text, tone = '') {
+  const style = String(tone ?? '').trim();
+  const chinese = /[\u4e00-\u9fff]/.test(text);
+  return `${text}${style ? `\n\n（风格倾向：${style}）` : ''}${chinese ? '\n\n（用简体中文输出）' : ''}`;
 }
 
 /**
- * 一段 OpenAI 兼容的 messages → 模型这一句回答。
- *
- * 与 promptOptimize 走同一个 llama-server（同一个模型、同一份资产、同一个别的空闲关停），
- * 区别只在系统提示词由调它的人给：AI 页的「提示词助手」（studio/server/ai/prompt.mjs 的
- * `local-qwen` 那一档）要把自己的技能要求（skills.mjs 的优化技能）当系统提示词，
- * 翻译与反推也各有各的说法 —— 那几件事不能用写死的那一条 SYSTEM。
+ * 一段 OpenAI 兼容的 messages → 本机模型（Qwen2.5-1.5B）这一句回答。
+ * 只有这一条推理入口：系统提示词由调用方（studio/server/ai/prompt.mjs）给，资产与 llama-server 进程统一在此管理。
  * @param {{ messages: { role: string, content: unknown }[], maxTokens?: number, temperature?: number, signal?: AbortSignal }} request
  * @returns {Promise<{ ok: boolean, text: string, reason: string, detail?: string }>}
  */
@@ -903,51 +894,6 @@ export async function promptChat(request) {
     if (!response.ok) throw new Error(`${response.status}`);
     const body = await response.json();
     const out = cleanPromptOutput(body?.choices?.[0]?.message?.content ?? '');
-    return out ? { ok: true, text: out, reason: '' } : { ok: false, text: '', reason: 'empty-answer' };
-  } catch (error) {
-    return { ok: false, text: '', reason: 'failed', detail: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-/**
- * 一句话 → 一条更好的提示词；按 kind（music/sfx/image/video/auto）补对应类型的细节。
- * @param {{ text?: string, tone?: string, kind?: string, signal?: AbortSignal }} [request]
- */
-export async function promptOptimize(request) {
-  const text = String(request?.text ?? '').trim();
-  if (!text) return { ok: false, text: '', reason: 'empty' };
-  const state = await promptState();
-  if (!state.server || !state.model) return { ok: false, text: '', reason: 'not-installed' };
-  let entry;
-  try {
-    entry = await start({ signal: request?.signal });
-  } catch (error) {
-    return { ok: false, text: '', reason: 'start-failed', detail: error instanceof Error ? error.message : String(error) };
-  }
-  touchIdle();
-  const style = String(request?.tone ?? '').trim();
-  /* 中文原文就点名要中文：这一档的模型不点名时有一半会跑英文 */
-  const chinese = /[\u4e00-\u9fff]/.test(text);
-  const user = `${text}${style ? `\n\n（风格倾向：${style}）` : ''}${chinese ? '\n\n（用简体中文输出）' : ''}`;
-  try {
-    const response = await fetch(`http://127.0.0.1:${entry.port}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(120_000),
-      body: JSON.stringify({
-        model: 'local',
-        messages: [{ role: 'system', content: systemPromptFor(request?.kind) }, { role: 'user', content: user }],
-        temperature: 0.4,
-        top_p: 0.9,
-        max_tokens: 512,
-        chat_template_kwargs: { enable_thinking: false },
-        stream: false,
-      }),
-    });
-    if (!response.ok) throw new Error(`${response.status}`);
-    const body = await response.json();
-    const raw = body?.choices?.[0]?.message?.content ?? '';
-    const out = cleanPromptOutput(raw);
     return out ? { ok: true, text: out, reason: '' } : { ok: false, text: '', reason: 'empty-answer' };
   } catch (error) {
     return { ok: false, text: '', reason: 'failed', detail: error instanceof Error ? error.message : String(error) };

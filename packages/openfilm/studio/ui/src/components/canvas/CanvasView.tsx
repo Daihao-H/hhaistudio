@@ -52,6 +52,7 @@ import { CHARACTER_PARTS, CharacterLibrary, HistoryModal, MaterialLibrary } from
 import { RedrawEditor, type RedrawWay } from './redraw';
 import { presetOf } from '@/lib/canvas-presets';
 import { runAutoRig, runImage2Mesh, runLocalMesh, runUpscale } from '@/lib/canvas-tool';
+import { fetchCutoutProgress } from '@/lib/local-models';
 import { FRAME_COLOR, NODE_TYPES } from './nodes';
 import { SelectionToolbar } from './panels';
 import { CanvasLoading } from './CanvasLoading';
@@ -1084,8 +1085,7 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
       setCutting({ id, src: path, feather: at, phase: 'download', pct: 0 });
       /* where it is, as the computer reports it (the run is the Studio's child process) */
       const ask = window.setInterval(() => {
-        void fetch(`/api/local-models/cutout-progress/${encodeURIComponent(taskId)}`)
-          .then((r) => (r.ok ? r.json() as Promise<{ phase?: string; pct?: number }> : null))
+        void fetchCutoutProgress(taskId)
           .then((where) => {
             if (!where || controller.signal.aborted) return;
             const phase = where.phase === 'analyse' ? 'analyse' : where.phase === 'download' ? 'download' : null;

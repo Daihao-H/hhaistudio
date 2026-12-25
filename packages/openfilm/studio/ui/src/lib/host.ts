@@ -185,29 +185,13 @@ export interface HostPromptState {
   error: string;
 }
 
-/** 没改写成的原因（`''` 是成了）。 */
-export type HostPromptReason = 'empty' | 'not-installed' | 'start-failed' | 'empty-answer' | 'failed' | 'denied' | '';
-
-/** 一次改写：成了给那一条提示词；没成给原因（`detail` 是模型/进程自己的话，出问题时进日志）。 */
-export interface HostPromptAnswer {
-  ok: boolean;
-  text: string;
-  reason: HostPromptReason;
-  detail?: string;
-}
-
 /**
- * 提示词优化助手（`src/prompt-optimizer.mjs`）：这台电脑上的一个小模型（默认 Qwen3-1.7B），把一句话改写成一条
- * 更具体、更好用的提示词。没装时先 `install()`（下载 llama.cpp 的 Windows 包 + 权重），进度看 `state()`；
- * `stop()` 立刻放掉显存（不问它，十分钟后自己也会关）。
+ * 本机提示词模型的资产与进程控制（`src/prompt-optimizer.mjs`）：Qwen2.5-1.5B。
+ * 推理只走服务端 /api/ai/prompt/optimize，这里只保留安装兜底、状态查询与放掉显存（空闲十分钟也会自动关）。
  */
 export interface HostPromptOptimizer {
   state(): Promise<HostPromptState>;
   install(): Promise<HostPromptState>;
-  /** kind：music / sfx / image / video / auto（不传或 auto 时按原文关键词自动判断） */
-  optimize(text: string, tone?: string, kind?: string): Promise<HostPromptAnswer>;
-  /** 先叫醒（对话框一打开就调）：加载在用户打字时完成，第一次改写不用等冷启动 */
-  warm(): Promise<{ ok: boolean; reason?: string }>;
   stop(): Promise<{ ok: boolean }>;
 }
 

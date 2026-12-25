@@ -9,10 +9,17 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import {
-  cleanPromptOutput, DEFAULT_MODEL, mirrorPromptAssets, pickWindowsAsset, promptAssetsStatus, promptHomePointer,
+  buildOptimizeUserContent, cleanPromptOutput, DEFAULT_MODEL, mirrorPromptAssets, pickWindowsAsset, promptAssetsStatus, promptHomePointer,
   PROMPT_KINDS, instructionFor, promptInstall, promptRoot, promptRootInfo, promptState, setPromptHome, serverArgs, serverName,
   start, stop, studioHomeDir, systemPromptFor,
 } from './prompt-optimizer.mjs';
+
+test('用户消息拼装只有一份（服务端 prompt.mjs 共用）：中文点名简体中文、风格倾向附加、英文不强塞中文要求', () => {
+  assert.equal(buildOptimizeUserContent('雨夜霓虹', '电影感'), '雨夜霓虹\n\n（风格倾向：电影感）\n\n（用简体中文输出）');
+  assert.equal(buildOptimizeUserContent('rainy street', ''), 'rainy street');
+  assert.equal(buildOptimizeUserContent('rainy street', ' nocturne '), 'rainy street\n\n（风格倾向：nocturne）');
+  assert.doesNotMatch(buildOptimizeUserContent('cat on windowsill'), /简体中文/);
+});
 
 /** 环境变量按这一组换掉，跑完原样换回来（同一进程里别的用例还要用）。 */
 function withEnv(/** @type {Record<string, string | undefined>} */ env, /** @type {() => Promise<void> | void} */ work) {

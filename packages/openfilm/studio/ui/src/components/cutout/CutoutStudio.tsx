@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { api } from '@/api';
 import { useT } from '@/i18n';
 import { Card, CardActions, CardButton } from '../Card';
+import { fetchCutoutProgress } from '@/lib/local-models';
 import { CHECKER, CompareSlider } from './CompareSlider';
 
 type Phase = 'brush' | 'running' | 'done' | 'failed';
@@ -141,8 +142,7 @@ export function CutoutStudio({ projectId, folder, paths, onBack, onMade }: {
     setError('');
     const taskId = `cut-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const timer = window.setInterval(() => {
-      void fetch(`/api/local-models/cutout-progress/${encodeURIComponent(taskId)}`)
-        .then((r) => (r.ok ? r.json() as Promise<{ pct?: number; phase?: string }> : null))
+      void fetchCutoutProgress(taskId)
         .then((where) => {
           if (!where) return;
           setPct(Math.round(Number(where.pct) || 0));

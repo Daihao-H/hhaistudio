@@ -47,6 +47,97 @@ async function call(path: string, method = 'GET', body?: unknown): Promise<Local
   return data.models;
 }
 
+/* ── 本地模型任务与进度请求：全软件只在这里拼 URL 和读响应，各面板不再各自裸 fetch ── */
+
+/** 路由路径单一真源：需要自带 transport 注入的模块（如 music-run.ts）也用这些常量，不再手写字符串。 */
+export const LOCAL_MODELS_PATHS = {
+  generate: '/api/local-models/generate',
+  cancel: '/api/local-models/generate/cancel',
+  run: (taskId: string) => `/api/local-models/runs/${encodeURIComponent(taskId)}`,
+  extend: (taskId: string) => `/api/local-models/runs/${encodeURIComponent(taskId)}/extend`,
+  cutoutProgress: (taskId: string) => `/api/local-models/cutout-progress/${encodeURIComponent(taskId)}`,
+} as const;
+
+/** 服务端 `GET /api/local-models/runs/<taskId>` 的回答（studio/server/local-models.mjs 的 runStatusRoute）。 */
+export interface LocalRunSnapshot {
+  taskId?: string;
+  state?: string;
+  deadlineAt?: number;
+  extended?: number;
+  extendMax?: number;
+  result?: { path?: unknown; saved?: unknown; warnings?: unknown };
+  error?: { message?: unknown; code?: unknown };
+}
+
+export interface LocalRunWait {
+  deadlineAt: number;
+  extended: number;
+  extendMax: number;
+}
+
+/** 把快照里「还在等」的期限信息提出来；不在跑或没有期限时返回 null。 */
+export function localRunWaitOf(data: LocalRunSnapshot): LocalRunWait | null {
+  return data.state === 'running' && typeof data.deadlineAt === 'number'
+    ? { deadlineAt: data.deadlineAt, extended: data.extended ?? 0, extendMax: data.extendMax ?? 2 }
+    : null;
+}
+
+/** 查一次本机任务状态（问不到/非 2xx 会抛错，由调用方决定下次再问还是报错）。 */
+export async function fetchLocalModelRun(taskId: string, signal?: AbortSignal): Promise<LocalRunSnapshot> {
+  const res = await fetch(LOCAL_MODELS_PATHS.run(taskId), { cache: 'no-store', signal });
+  const data = await res.json().catch(() => ({})) as LocalRunSnapshot;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return data;
+}
+
+/** 继续等待：服务端每次 +600s，最多到 extendMax 次。 */
+export async function extendLocalModelRun(taskId: string): Promise<LocalRunWait | null> {
+  const res = await fetch(LOCAL_MODELS_PATHS.extend(taskId), {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+  });
+  const data = await res.json().catch(() => ({})) as { ok?: boolean; deadlineAt?: number; extended?: number; extendMax?: number };
+  return data.ok && typeof data.deadlineAt === 'number'
+    ? { deadlineAt: data.deadlineAt, extended: data.extended ?? 0, extendMax: data.extendMax ?? 2 }
+    : null;
+}
+
+/** 提交本机生成任务（202 登记后立即返回 taskId；结果由 fetchLocalModelRun 轮询取走）。 */
+export async function startLocalModelRun(
+  body: Record<string, unknown>, signal?: AbortSignal,
+): Promise<{ taskId: string }> {
+  const res = await fetch(LOCAL_MODELS_PATHS.generate, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal,
+  });
+  const answer = await res.json().catch(() => ({})) as { error?: string; taskId?: string };
+  if (!res.ok) throw new Error(answer.error ?? `HTTP ${res.status}`);
+  return { taskId: typeof answer.taskId === 'string' ? answer.taskId : '' };
+}
+
+/**
+ * 请服务端停下本机生成任务（best-effort：任务找不到或网络断开都不报错，界面照常收起）。
+ * 注意服务端路由是 `POST /api/local-models/generate/cancel` —— 以前各面板手写成 `/local-models/cancel`，
+ * 服务端根本没有这条路由，取消请求一直吃 404、模型照跑（被本文件的统一封装一次修对）。
+ */
+export async function cancelLocalModelRun(taskId: string): Promise<void> {
+  if (!taskId) return;
+  try {
+    await fetch(LOCAL_MODELS_PATHS.cancel, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId }),
+    });
+  } catch { /* best effort：任务到点也会停 */ }
+}
+
+/** 抠图进度（CanvasView 与 CutoutStudio 共用）；问不到返回 null。 */
+export async function fetchCutoutProgress(taskId: string): Promise<{ phase?: string; pct?: number } | null> {
+  try {
+    const r = await fetch(LOCAL_MODELS_PATHS.cutoutProgress(taskId), { cache: 'no-store' });
+    if (!r.ok) return null;
+    return await r.json() as { phase?: string; pct?: number };
+  } catch {
+    return null;
+  }
+}
+
 /* One shared models snapshot for Settings and every workbench instance: read once, seen everywhere, and one poll
    while a model is coming instead of one per panel (the bar, the settings page and a drawer all ask for the same). */
 interface ModelsStore { models: LocalModel[] | null; problem: string | null }

@@ -17,7 +17,7 @@ function transport(post: unknown, polls: unknown[]) {
     if (typeof init?.body === 'string') call.body = JSON.parse(init.body);
     calls.push(call);
     if (url === '/api/local-models/generate') return reply(post);
-    if (url === '/api/local-models/cancel') return reply({ ok: true });
+    if (url === '/api/local-models/generate/cancel') return reply({ ok: true });
     return reply(polls.shift() ?? { state: 'running' });
   };
   return { calls, http };
@@ -55,7 +55,7 @@ test('success: POST then poll to done, with the real length from the made file',
   assert.equal((calls[0].body as { taskId: string }).taskId, 'r1');
   assert.equal(calls[1].url, '/api/local-models/runs/srv-9', 'use the id the server gave back');
   assert.equal(fractions.at(-1), 1);
-  assert.equal(calls.some((c) => c.url === '/api/local-models/cancel'), false);
+  assert.equal(calls.some((c) => c.url === '/api/local-models/generate/cancel'), false);
 });
 
 test('a probe supplies the length when the task result has no measured seconds', async () => {
@@ -90,7 +90,7 @@ test('cancellation tells the server and settles as a cancellation', async () => 
     afterSubmit: () => controller.abort(),
   });
   await assert.rejects(run(base, controller.signal, () => {}), (e: unknown) => (e as Error).name === 'AbortError');
-  const cancel = calls.find((c) => c.url === '/api/local-models/cancel');
+  const cancel = calls.find((c) => c.url === '/api/local-models/generate/cancel');
   assert.ok(cancel, 'the engine must be told to stop; otherwise the card stays busy');
   assert.deepEqual(cancel.body, { taskId: 'r1' });
 });
