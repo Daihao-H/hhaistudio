@@ -229,17 +229,78 @@ const REG_MACHINE = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\
 const REG_USER = 'HKCU\\Environment';
 
 /**
- * `reg query <key>`, read (parseRegQuery). reg writes in its console's code page, GBK on a Chinese Windows, where a
- * folder named in Chinese came out as `E:\������װ`: the console is switched to UTF-8 first.
+ * Registry values of a key are read by regQuery below via the .NET Registry API (no reg.exe): expandable names are listed
+ * in `expandable`.
+ */
+export function registryPowerShellExe() {
+  return join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+/*
+ * Reads one key's values through Microsoft.Win32.Registry, never through reg.exe (which EDRs and sandboxes often block).
+ * Values are fetched with DoNotExpandEnvironmentNames so REG_EXPAND_SZ names are reported accurately and only expanded later
+ * by registryVariables() (a REG_SZ keeps its literal %VAR%, as Windows does). The result crosses back as base64-encoded UTF-8
+ * JSON: pure ASCII on the wire, so Chinese folder names never pass through the console's code page. Keys come via env, never
+ * interpolated into the script.
+ */
+const REG_QUERY_SCRIPT = [
+  '$rawPath = $env:HHAI_REG_QUERY_KEY',
+  '$base = $null',
+  '$sub = ""',
+  'if ($rawPath -like "HKCU\\*") { $base = [Microsoft.Win32.Registry]::CurrentUser; $sub = $rawPath.Substring(5) }',
+  'elseif ($rawPath -like "HKLM\\*") { $base = [Microsoft.Win32.Registry]::LocalMachine; $sub = $rawPath.Substring(5) }',
+  'function Send-B64($json) { [Console]::Out.Write([Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($json))) }',
+  'if ($null -eq $base) { Send-B64 "bnVsbA=="; exit 0 }',
+  '$k = $base.OpenSubKey($sub, $false)',
+  'if ($null -eq $k) { Send-B64 "bnVsbA=="; exit 0 }',
+  '$rows = New-Object System.Collections.ArrayList',
+  'foreach ($n in $k.GetValueNames()) {',
+  '  $kind = $k.GetValueKind($n)',
+  '  $ks = switch ($kind.ToString()) { "String" { "REG_SZ" } "ExpandString" { "REG_EXPAND_SZ" } "DWord" { "REG_DWORD" } "QWord" { "REG_QWORD" } "MultiString" { "REG_MULTI_SZ" } "Binary" { "REG_BINARY" } default { "REG_NONE" } }',
+  '  $raw = $k.GetValue($n, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)',
+  '  if ($null -eq $raw) { continue }',
+  '  if ($kind -eq [Microsoft.Win32.RegistryValueKind]::DWord) { $val = "0x" + ("{0:x}" -f [uint32]$raw) }',
+  '  elseif ($kind -eq [Microsoft.Win32.RegistryValueKind]::QWord) { $val = "0x" + ("{0:x}" -f [uint64]$raw) }',
+  '  elseif ($raw -is [string[]]) { $val = ($raw -join " ") }',
+  '  elseif ($raw -is [byte[]]) { $val = (($raw | ForEach-Object { $_.ToString("x2") }) -join "") }',
+  '  else { $val = [string]$raw }',
+  '  $name = if ($n -eq "") { "(Default)" } else { $n }',
+  '  [void]$rows.Add(@{ n = $name; v = $val; k = $ks })',
+  '}',
+  '$k.Close()',
+  'if ($rows.Count -eq 0) { Send-B64 "W10=" } else { $json = ConvertTo-Json -InputObject $rows.ToArray() -Compress -Depth 3; Send-B64 $json }',
+].join('\n');
+
+/**
+ * One registry key's values (`HKCU\...` or `HKLM\...`), read via the .NET Registry API and filtered to `types`
+ * (default REG_SZ and REG_EXPAND_SZ). `expandable` holds the REG_EXPAND_SZ names. Resolves to null when the key is
+ * missing, unreadable, or the read times out — same contract callers had with `reg query`.
+ * @param {string} key @param {number} timeoutMs @param {string[]} [types]
  */
 export function regQuery(key, timeoutMs, types = undefined) {
   return new Promise((resolve) => {
-    const system = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
-    const command = `chcp 65001 >nul && "${join(system, 'reg.exe')}" query "${key}"`;
-    execFile(join(system, 'cmd.exe'), ['/d', '/s', '/c', command], { timeout: timeoutMs, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true }, (error, stdout) => {
-      if (error) return resolve(null);
-      const expandable = new Set();
-      resolve({ values: parseRegQuery(stdout, expandable, types), expandable });
+    if (!windows) { resolve(null); return; }
+    const allowed = types ?? ['REG_SZ', 'REG_EXPAND_SZ'];
+    execFile(registryPowerShellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', REG_QUERY_SCRIPT], {
+      timeout: timeoutMs, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024,
+      env: { ...process.env, HHAI_REG_QUERY_KEY: key },
+    }, (error, stdout) => {
+      if (error) { resolve(null); return; }
+      try {
+        const parsed = JSON.parse(Buffer.from(String(stdout).trim(), 'base64').toString('utf8'));
+        if (!parsed) { resolve(null); return; }
+        const values = {};
+        const expandable = new Set();
+        for (const row of (Array.isArray(parsed) ? parsed : [parsed])) {
+          if (!row || !allowed.includes(row.k)) continue;
+          const name = String(row.n);
+          values[name] = String(row.v ?? '').trim();
+          if (row.k === 'REG_EXPAND_SZ') expandable.add(name);
+        }
+        resolve({ values, expandable });
+      } catch {
+        resolve(null);
+      }
     });
   });
 }
@@ -469,10 +530,20 @@ export function launcherEnvironment(source, path) {
  */
 export function childEnvironment({ source = process.env, shell = {}, extra = {}, home, userShell } = {}) {
   const env = osEnvironment(source, { ...(home ? { home } : {}), ...(userShell !== undefined ? { shell: userShell } : {}) });
+  /* Windows environment variables are case-insensitive: overwrite a differently-cased key from process.env (e.g. COMSPEC
+     vs ComSpec) instead of handing the child two keys for the same variable. On POSIX keys stay case-sensitive. */
+  const put = (key, value) => {
+    if (windows) {
+      const lower = key.toLowerCase();
+      for (const existing of Object.keys(env)) if (existing !== key && existing.toLowerCase() === lower) delete env[existing];
+    }
+    env[key] = value;
+  };
   for (const [key, value] of Object.entries(shell)) {
-    if (key === 'LANG' || isLocaleKey(key)) env[key] ??= value;
-    else env[key] = value;
+    if (key === 'LANG' || isLocaleKey(key)) { if (env[key] === undefined) put(key, value); }
+    else put(key, value);
   }
+  if (windows) for (const existing of Object.keys(env)) if (existing.toLowerCase() === 'path') delete env[existing];
   env.PATH = shell.PATH || mergePath('', env.HOME ?? env.USERPROFILE);
   return { ...env, ...extra };
 }

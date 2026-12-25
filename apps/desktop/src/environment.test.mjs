@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   childEnvironment, environmentCache, expandWindowsVars, lastPathSource, loginShellVariables, macProxy, mergePath,
   nodeVersionDirs, noProxyList, parseRegQuery, parseScutilProxy, proxyVariables, registryVariables, regQuery,
-  shellSubset, shellVariables, windowsFreshPath, windowsProxy, withSystemProxy,
+  registryPowerShellExe, shellSubset, shellVariables, windowsFreshPath, windowsProxy, withSystemProxy,
 } from './environment.mjs';
 
 const PROFILE = ['C:', 'Users', 'someone'].join('\\');
@@ -90,18 +90,45 @@ test("on Windows, an agent given this machine's registry environment starts cmd.
   assert.equal(r.stdout.trim(), 'ok');
 });
 
+/* Test fixture writes/cleanup go through .NET Registry too, so the test never depends on reg.exe being runnable. */
+function editTestRegistry(action, { subKey, name = '', expand = false, value = '' } = {}) {
+  const script = [
+    '$sub = $env:HHAI_REG_TEST_SUBKEY',
+    'if ($env:HHAI_REG_TEST_ACTION -eq "add") {',
+    '  $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($sub)',
+    '  $kind = if ($env:HHAI_REG_TEST_EXPAND -eq "1") { [Microsoft.Win32.RegistryValueKind]::ExpandString } else { [Microsoft.Win32.RegistryValueKind]::String }',
+    '  $k.SetValue($env:HHAI_REG_TEST_NAME, $env:HHAI_REG_TEST_VALUE, $kind)',
+    '  $k.Close()',
+    '} else {',
+    '  $cu = [Microsoft.Win32.Registry]::CurrentUser',
+    '  $cu.DeleteSubKeyTree($sub, $false)',
+    '}',
+  ].join('\n');
+  execFileSync(registryPowerShellExe(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+    windowsHide: true, timeout: 15_000, stdio: 'pipe',
+    env: {
+      ...process.env, HHAI_REG_TEST_SUBKEY: subKey, HHAI_REG_TEST_ACTION: action,
+      HHAI_REG_TEST_NAME: name, HHAI_REG_TEST_EXPAND: expand ? '1' : '0', HHAI_REG_TEST_VALUE: value,
+    },
+  });
+}
+
 test("on Windows, a registry value naming folders in Chinese reads as it is, whatever the console's code page", { skip: process.platform !== 'win32' }, async () => {
-  const key = `HKCU\\Software\\OpenFilm test ${process.pid}`;
+  const subKey = `Software\\OpenFilm test ${process.pid}`;
+  const key = `HKCU\\${subKey}`;
   const path = 'E:\\软件安装;D:\\工具\\bin;C:\\plain';
-  const reg = (...args) => spawnSync('reg.exe', args, { windowsHide: true });
-  assert.equal(reg('add', key, '/v', 'Path', '/t', 'REG_EXPAND_SZ', '/d', path, '/f').status, 0);
+  editTestRegistry('add', { subKey, name: 'Path', expand: true, value: path });
+  editTestRegistry('add', { subKey, name: 'Literal', expand: false, value: '%Path%\\原样' });
   try {
     const read = await regQuery(key, 10_000);
     assert.equal(read?.values.Path, path);
     assert.ok(read?.expandable.has('Path'));
+    assert.equal(read?.values.Literal, '%Path%\\原样', 'REG_SZ keeps its %VAR% unexpanded');
+    assert.ok(!read?.expandable.has('Literal'));
   } finally {
-    reg('delete', key, '/f');
+    editTestRegistry('delete', { subKey });
   }
+  assert.equal(await regQuery(key, 10_000), null, 'a deleted key resolves to null');
 });
 
 test('the environment is read again once it is old, sooner when asked; a failed read keeps the last good one', async () => {
