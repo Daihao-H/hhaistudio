@@ -17,6 +17,7 @@ import { useProviders } from '@/lib/providers';
 import { refreshSaved } from '@/lib/saved';
 import { AudioDropZone } from './AudioDropZone';
 import { useMediaPresence } from '../../ai/media-presence';
+import { PromptOptimizeButton } from '../../PromptOptimizeButton';
 
 const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
 const LABEL = 'block text-[11.5px] font-medium text-[var(--text-faint)]';
@@ -273,7 +274,10 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
             </div>
           ) : null}
 
-          <label className={`${LABEL} mt-3`} htmlFor="online-music-prompt">{cover ? t('audioWork.online.coverStyle') : t('audioWork.online.prompt')}</label>
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <label className={LABEL} htmlFor="online-music-prompt">{cover ? t('audioWork.online.coverStyle') : t('audioWork.online.prompt')}</label>
+            <PromptOptimizeButton text={prompt} media="music" onApply={setPrompt} />
+          </div>
           <textarea id="online-music-prompt" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
             placeholder={t('audioWork.online.promptHint')} className={`${FIELD} mt-1 min-h-[84px] resize-none leading-relaxed`} />
 

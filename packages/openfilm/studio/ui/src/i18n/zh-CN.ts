@@ -2979,7 +2979,8 @@ export const zhCN: Words = {
   /* 提示词优化助手（components/PromptOptimizer，主进程的 prompt-optimizer）：本机的小模型改写提示词 */
   promptOptimizer: {
     title: '提示词优化',
-    subtitle: '本机模型 · 内容不出电脑',
+    subtitle: '用 设置 → 提示词助手 选好的模型改写',
+    modelSettings: '模型设置',
     close: '关闭',
     noHost: '这个页面背后没有本机模型：请用桌面版。',
     notInstalled: '提示词优化助手会在这台电脑上跑一个小模型（{model}，约 1.1 GB）和约 60 MB 的运行时。只需下载一次，之后离线可用。',
@@ -5424,7 +5425,7 @@ export const zhCN: Words = {
       intro: '哪个模型来把提示词写更好、翻译它、读一张参考图再写提示词。这里只存你已经配好的那个模型的 id，绝不存密钥。',
       group: '模型',
       optimize: '优化提示词',
-      optimizeHint: '把你写的改写成更好提示词的模型。',
+      optimizeHint: '画布节点、音效与音乐生成、工具菜单里的「优化提示词」都用它。',
       translate: '翻译',
       translateHint: '把你的提示词译成另一种语言的模型。',
       vision: '视觉投影器',

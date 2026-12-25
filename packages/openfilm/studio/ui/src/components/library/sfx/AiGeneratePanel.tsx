@@ -31,6 +31,7 @@ import { RadioPills } from '../audio/RadioPills';
 import { AddToTimelineButton } from '../../ai/AddToTimelineButton';
 import { useMediaPresence } from '../../ai/media-presence';
 import { SparkleMenu } from '../../ai/SparkleMenu';
+import { PromptOptimizeButton } from '../../PromptOptimizeButton';
 import { preferredAudioModel } from './lib/audioModelDefault';
 
 type Verb = 'sfx' | 'music';
@@ -346,7 +347,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
     setOptimizing(true);
     setNotice(null);
     try {
-      const answer = await api.aiPromptOptimize({ text: style, media: 'audio' });
+      const answer = await api.aiPromptOptimize({ text: style, media: 'music' });
       if (typeof answer?.text !== 'string' || !answer.text.trim()) throw new Error('empty');
       setStyleOriginal((original) => original ?? style);
       setStyleHistory((history) => [...history, answer.text]);
@@ -594,7 +595,10 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
 
       {verb === 'sfx' ? (
         <>
-          <label className={`${LABEL} mt-3`} htmlFor="ai-audio-prompt">{t('aiAudio.prompt')}</label>
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <label className={LABEL} htmlFor="ai-audio-prompt">{t('aiAudio.prompt')}</label>
+            <PromptOptimizeButton text={prompt} media="sfx" onApply={(next) => setPrompt(next)} />
+          </div>
           <textarea id="ai-audio-prompt" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
             placeholder={t('aiAudio.promptHint')} className={`${FIELD} mt-1 min-h-[84px] flex-1 resize-none leading-relaxed`} />
         </>

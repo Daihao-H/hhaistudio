@@ -4,7 +4,7 @@
  *
  *   GET  /api/ai/prompt/config                                  → { optimize, translate, vision }
  *   PUT  /api/ai/prompt/config { optimize?, translate?, vision? } → 同上
- *   POST /api/ai/prompt/optimize  { text, media }                → { text, via }
+ *   POST /api/ai/prompt/optimize  { text, media, tone? }         → { text, via }
  *   POST /api/ai/prompt/translate { text, targetLang }           → { text, via }
  *   POST /api/ai/prompt/reverse   { refs, media }                → { text, via }
  *
@@ -67,9 +67,9 @@ const LOCAL_QWEN = 'local-qwen';
  * `music` 是它的一个别名：早期这里写的是 music，而页面那边是 audio，两边对不上，
  * 音频那一档就永远被拒。`other` 是兜底（素材）。
  */
-const MEDIA_NAMES = /** @type {Record<string, string>} */ ({ image: '图片', video: '视频', audio: '音频', music: '音频', sfx: '音效', other: '素材' });
+const MEDIA_NAMES = /** @type {Record<string, string>} */ ({ image: '图片', video: '视频', audio: '音频', music: '音乐', sfx: '音效', auto: '素材', other: '素材' });
 /** 媒体档 → 提示词专业方向（与命令面板弹窗共用 src/prompt-optimizer.mjs 的那套定义）。 */
-const KIND_OF_MEDIA = /** @type {Record<string, string>} */ ({ image: 'image', video: 'video', music: 'music', audio: 'music', sfx: 'sfx', other: 'auto' });
+const KIND_OF_MEDIA = /** @type {Record<string, string>} */ ({ image: 'image', video: 'video', music: 'music', audio: 'music', sfx: 'sfx', auto: 'auto', other: 'auto' });
 
 /** prefs 里一个槽最多能放多少字（prefs 自己的上限：prefsOf 的清洗只留 200 字以内的字符串）。 */
 const SLOT_MAX = 200;
@@ -472,7 +472,8 @@ export async function promptRoute(req, res, rest, deps = {}) {
     const text = asText(body.text);
     if (!text) throw new HttpError(400, '要优化的提示词呢', { code: 'bad-request' });
     const media = body.media === undefined ? 'image' : asText(body.media);
-    if (!Object.keys(MEDIA_NAMES).includes(media)) throw new HttpError(400, 'media: 图片、视频还是音乐', { code: 'bad-request' });
+    if (!Object.keys(MEDIA_NAMES).includes(media)) throw new HttpError(400, 'media: 图片、视频、音乐、音效还是 auto', { code: 'bad-request' });
+    const tone = asText(body.tone).slice(0, 30);
     const config = await resolveConfig(prefs.read(), { ...deps, keys });
     const target = targetOf(config, 'optimize');
     /* 技能按这个项目找（找不着就只用这个人有的那些 —— 优化一句提示词不因为没有项目就不做） */
@@ -483,7 +484,7 @@ export async function promptRoute(req, res, rest, deps = {}) {
     const instruction = instructionFor(KIND_OF_MEDIA[media] ?? 'auto');
     const messages = [
       { role: 'system', content: skill ? `${instruction}\n\n按这个技能的要求来：\n${instructionsOf(skill)}` : instruction },
-      { role: 'user', content: text },
+      { role: 'user', content: tone ? `${text}\n\n（风格倾向：${tone}）` : text },
     ];
     return json(res, 200, { text: await askService(target, messages, { ...deps, keys }), via: viaOf(target) });
   }

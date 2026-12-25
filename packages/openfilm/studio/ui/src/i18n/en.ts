@@ -2974,10 +2974,11 @@ export const en = {
     added: 'Added “{name}” to Media',
     folderAdded: 'Added {n} files from the folder',
   },
-  /* 提示词优化助手（components/PromptOptimizer，主进程的 prompt-optimizer）：本机的小模型改写提示词 */
+  /* 提示词优化助手（components/PromptOptimizer）：统一走服务端提示词助手，用设置页选好的模型 */
   promptOptimizer: {
     title: 'Prompt optimizer',
-    subtitle: 'A local model · nothing leaves this computer',
+    subtitle: 'Rewrites with the model chosen in Settings → Prompt assistant',
+    modelSettings: 'Model settings',
     close: 'Close',
     noHost: 'This page has no local model behind it: open the desktop app to use it.',
     notInstalled: 'The prompt optimizer runs a small model on this computer ({model}, about 1.1 GB) plus a ~60 MB runtime. It downloads once, then works offline.',
@@ -5427,7 +5428,7 @@ export const en = {
       intro: 'Which model writes a better prompt, translates it, and reads a picture to write one from it. Only the id of a model you already configured is kept here, never a key.',
       group: 'The models',
       optimize: 'Improve the prompt',
-      optimizeHint: 'The model that rewrites what you wrote into a better prompt.',
+      optimizeHint: 'Used by canvas nodes, SFX and music generation, and the Tools menu prompt optimizer.',
       translate: 'Translate',
       translateHint: 'The model that translates your prompt into another language.',
       vision: 'Vision projector',

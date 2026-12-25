@@ -25,6 +25,8 @@ import { useDraft } from './words';
 import { useLibraryVoices, voiceLook } from '@/lib/library-voices';
 import { VoiceId, VoicePicker, defaultVoice, serviceOf, voicesOf } from './voices';
 import { SeedAudioPanel, type SeedAudioMade } from '../library/seed-audio/SeedAudioPanel';
+import { PromptOptimizeButton } from '../PromptOptimizeButton';
+import { promptMediaForMake } from '@/lib/prompt-kind';
 import { WRITING_ATTACHMENT_ACCEPT, WRITING_ATTACHMENT_LIMIT, writingAttachmentKind } from '../../../../../src/canvas-attachments.mjs';
 
 const MOD = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
@@ -452,6 +454,7 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
   const unused = board.unused.get(id) ?? 0;
   const set = (patch: Partial<MakeData>) => { board.willChange(); board.setData(id, patch); };
   const prompt = useDraft(data.prompt ?? '', (text) => board.setData(id, { prompt: text }));
+  const optimizeMedia = promptMediaForMake(data.make);
   const setOpts = (patch: Partial<NonNullable<MakeData['opts']>>) => set({ opts: { ...data.opts, ...patch } });
   const ratios = data.make === 'image' || data.make === 'video' ? model?.ratios ?? (data.make === 'image' ? IMAGE_RATIOS : VIDEO_RATIOS) : null;
   const range = lengthRange(data.make, model);
@@ -606,6 +609,16 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
                 className="-ml-0.5 hidden h-4 w-4 items-center justify-center rounded text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)] group-hover/preset:flex"><X size={12} /></button>
               <LayoutDashboard size={13} className="group-hover/preset:hidden" />{t(`canvas.presets.names.${preset.id}`)}
             </span>
+          </div>
+        ) : null}
+        {optimizeMedia ? (
+          <div className="mt-2.5 flex items-center justify-end" data-canvas-prompt-optimize={optimizeMedia}>
+            <PromptOptimizeButton
+              text={prompt.props.value}
+              media={optimizeMedia}
+              onApply={(next) => prompt.set(next)}
+              variant="canvas"
+            />
           </div>
         ) : null}
         <textarea

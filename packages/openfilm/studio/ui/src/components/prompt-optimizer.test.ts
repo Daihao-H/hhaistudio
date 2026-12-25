@@ -11,23 +11,29 @@ import { guessKind, PROMPT_KIND_CHIPS } from '../lib/prompt-kind.ts';
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
-test('对话框：输入、优化、结果、复制、安装进度都在，问的是本机模型', () => {
+test('对话框：与内嵌按钮共用服务端提示词助手（听设置页的模型），不再直连本机模型另搞一套', () => {
   const src = read('./PromptOptimizer.tsx');
   assert.match(src, /data-prompt-optimizer[\s>]/);
   assert.match(src, /data-prompt-input/);
   assert.match(src, /data-prompt-run/);
   assert.match(src, /data-prompt-output/);
   assert.match(src, /data-prompt-copy/);
-  assert.match(src, /data-prompt-install/);
-  assert.match(src, /optimizer\.optimize\(ask/);
-  assert.match(src, /optimizer\.optimize\(ask, tone \? t\(`promptOptimizer\.tone_\$\{tone\}`\) : '', actualKind\)/);
+  /* 推理走统一的 /api/ai/prompt/optimize，带 kind 与可选 tone */
+  assert.match(src, /api\.aiPromptOptimize\(\{/);
+  assert.match(src, /media: actualKind/);
+  assert.match(src, /tone: t\(`promptOptimizer\.tone_\$\{tone\}`\)/);
+  assert.doesNotMatch(src, /optimizer\.optimize\(/, '不再绕过设置页直连本机模型');
+  assert.doesNotMatch(src, /optimizer\.warm\(/, '不在打开弹窗时无条件预热本机模型占显存');
+  /* 分类与风格倾向都在 */
   assert.match(src, /data-prompt-kinds/);
   assert.match(src, /PROMPT_KIND_CHIPS\.map/);
+  /* 本机千问缺资产（服务端报 model-not-installed）时的安装兜底与进度仍在 */
+  assert.match(src, /data-prompt-install/);
   assert.match(src, /optimizer\.install\(\)/);
-  /* 装的过程中跟进度：800 ms 问一次主进程 */
   assert.match(src, /window\.setInterval\(\(\) => \{[\s\S]*?\}, 800\)/);
-  /* 没有本机模型时说清「没有」，不装作能用 */
-  assert.match(src, /promptOptimizer\.noHost/);
+  /* 能直接跳到 设置 → 提示词助手 换模型 */
+  assert.match(src, /data-prompt-open-settings/);
+  assert.match(src, /t\('settings\.sections\.prompt-assistant'\)/);
 });
 
 test('按生成类型自动判断：音乐/音效/图片/视频各走各的维度，拿不准就交给模型', () => {
@@ -51,6 +57,8 @@ test('入口只有命令面板那条命令，工程视图只挂一处', () => {
   assert.match(view, /run: \(\) => setPromptOpen\(true\)/);
   assert.match(view, /<PromptOptimizer open=\{promptOpen\}/);
   assert.match(view, /optimizer=\{studioHost\?\.promptOptimizer \?\? null\}/);
+  assert.match(view, /onOpenSettings=\{\(\) => setSettingsOpen\('prompt-assistant'\)\}/);
+  assert.match(view, /\{ id: 'prompt', label: t\('promptOptimizer\.title'\), run: \(\) => setPromptOpen\(true\) \}/);
   /* 顶栏没有第二颗按钮：入口是面板里的命令 */
   assert.equal(/data-prompt-optimizer-trigger/.test(view), false);
 });

@@ -4693,7 +4693,7 @@ export const ko: Words = {
       intro: '프롬프트를 더 좋게 쓰고, 번역하고, 참고 이미지를 보고 프롬프트를 써 주는 모델입니다. 여기에는 이미 설정한 모델의 id만 저장하고 키는 저장하지 않습니다.',
       group: '모델',
       optimize: '프롬프트 개선',
-      optimizeHint: '쓴 것을 더 나은 프롬프트로 다시 쓰는 모델.',
+      optimizeHint: '캔버스 노드, 효과음·음악 생성, 도구 메뉴의 프롬프트 최적화에 사용됩니다.',
       translate: '번역',
       translateHint: '프롬프트를 다른 언어로 옮기는 모델.',
       vision: '비전 프로젝터',

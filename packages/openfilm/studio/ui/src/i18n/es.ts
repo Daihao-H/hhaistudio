@@ -4697,7 +4697,7 @@ export const es: Words = {
       intro: 'Qué modelo escribe un prompt mejor, lo traduce y lee una imagen para escribir uno a partir de ella. Aquí solo se guarda el id de un modelo que ya configuraste, nunca una clave.',
       group: 'Los modelos',
       optimize: 'Mejorar el prompt',
-      optimizeHint: 'El modelo que reescribe lo que escribiste como un prompt mejor.',
+      optimizeHint: 'Lo usan los nodos del lienzo, la generación de efectos y música y el optimizador del menú Herramientas.',
       translate: 'Traducir',
       translateHint: 'El modelo que traduce tu prompt a otro idioma.',
       vision: 'Proyector visual',

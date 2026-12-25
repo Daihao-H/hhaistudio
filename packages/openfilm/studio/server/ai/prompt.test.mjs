@@ -143,6 +143,20 @@ test('按媒体给不同的专业方向：音乐补配器/BPM，音效补声源/
   assert.equal(calls.length, 4);
 });
 
+test('media=auto 走通用方向，可选 tone 作为风格倾向附在用户原文后', async () => {
+  const { calls, fetchImpl } = spy();
+  const deps = { prefs: prefsOf({ promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }), keys: keysOf('sk-test'), fetchImpl };
+  const auto = await call(deps, 'POST', 'prompt/optimize', { text: '雨夜便利店', media: 'auto', tone: '电影感' });
+  assert.equal(auto.status, 200);
+  const sent = JSON.parse(String(calls.at(-1).init.body));
+  assert.ok(String(sent.messages[0].content).includes('图片或视频'));
+  assert.equal(sent.messages[1].content, '雨夜便利店\n\n（风格倾向：电影感）');
+  const plain = await call(deps, 'POST', 'prompt/optimize', { text: '雨夜便利店', media: 'sfx' });
+  assert.equal(plain.status, 200);
+  const sentPlain = JSON.parse(String(calls.at(-1).init.body));
+  assert.equal(sentPlain.messages[1].content, '雨夜便利店', '不传 tone 时原文不附加内容');
+});
+
 test('配好了的服务是真的被问到的，答回来的话带着它来自哪个服务', async () => {
   const { calls, fetchImpl } = spy();
   const deps = { prefs: prefsOf({ promptAssistant: { optimize: JSON.stringify({ provider: 'openai', modelId: 'gpt-4o-mini' }) } }), keys: keysOf('sk-test'), fetchImpl };

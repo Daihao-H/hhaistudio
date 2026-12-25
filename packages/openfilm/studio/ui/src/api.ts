@@ -953,7 +953,7 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
   aiPromptConfigSave: (body: { optimize?: { provider: string; modelId?: string; baseUrl?: string } | null; translate?: { provider: string; modelId?: string; baseUrl?: string } | null; vision?: { modelId?: string } | null }) => call<AIPromptConfig>(
     'ai/prompt/config', { method: 'PUT', json: body },
   ),
-  aiPromptOptimize: (body: { text: string; media: MediaKind }) => call<{ text: string; via: string }>(
+  aiPromptOptimize: (body: { text: string; media: MediaKind | 'music' | 'sfx' | 'auto'; tone?: string }) => call<{ text: string; via: string }>(
     'ai/prompt/optimize', { method: 'POST', json: body },
   ),
   aiPromptTranslate: (body: { text: string; targetLang: string }) => call<{ text: string; via: string }>(

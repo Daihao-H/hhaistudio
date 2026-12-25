@@ -4,6 +4,15 @@
  */
 export const PROMPT_KIND_CHIPS = ['auto', 'music', 'sfx', 'image', 'video'] as const;
 export type PromptKind = (typeof PROMPT_KIND_CHIPS)[number];
+export type PromptTargetKind = 'image' | 'video' | 'music' | 'sfx';
+
+/**
+ * 画布 make 节点 → 优化专业方向；tts（台词本身，不是生成风格描述）与 seed-audio（自有工作台）不挂优化按钮。
+ */
+export function promptMediaForMake(make: string): PromptTargetKind | null {
+  if (make === 'image' || make === 'video' || make === 'music' || make === 'sfx') return make;
+  return null;
+}
 
 /** 用户没点类型时，从原话里猜这次是在做音乐、音效、图片还是视频；猜不出就留给模型按通用规则处理。 */
 export function guessKind(text: string): PromptKind {
