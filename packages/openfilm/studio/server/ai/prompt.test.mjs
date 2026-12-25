@@ -263,3 +263,225 @@ test('反推如实拒绝：无视觉模型 no-vision-model、路径穿越 bad-re
   const empty = await call({}, 'POST', 'prompt/reverse', { refs: [] });
   assert.equal(empty.status, 400);
 });
+
+const validPng = () => Buffer.concat([
+  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'),
+  Buffer.alloc(32, 1),
+]);
+
+const localVisionSpy = () => {
+  const seen = [];
+  const fetchImpl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    seen.push({ url, init });
+    if (url.endsWith('/models')) return reply(200, { data: [{ id: 'qwen2.5vl:7b' }] });
+    if (url.endsWith('/chat/completions')) return reply(200, { choices: [{ message: { content: '反推结果' } }] });
+    throw new Error(`unexpected url: ${url}`);
+  };
+  return { seen, fetchImpl };
+};
+
+test('P1-5 本地参考图走 readable() 与图片魔数：.film/、绝对路径逃逸、伪装图片一律拒绝', async () => {
+  const root = pngFile();
+  const mkdirSyncRef = await import('node:fs').then((m) => m.mkdirSync);
+  mkdirSyncRef(join(root, '.film'), { recursive: true });
+  writeFileSync(join(root, '.film', 'hidden.png'), validPng());
+  writeFileSync(join(root, 'fake.png'), Buffer.from('<html><script>alert(1)</script></html>'));
+  const outsideFile = join(root, '..', `outside-${process.pid}.png`);
+  writeFileSync(outsideFile, validPng());
+  try {
+    const { seen, fetchImpl } = localVisionSpy();
+    const deps = { fetchImpl, env: {}, readSettings: async () => ({ keys: {}, off: [] }), project: async () => ({ path: root }) };
+    for (const ref of ['.film/hidden.png', 'fake.png', outsideFile]) {
+      const got = await call(deps, 'POST', 'prompt/reverse', { refs: [ref], projectId: 'p1' });
+      assert.equal(got.status, 400, ref);
+      assert.equal(got.error?.extra?.code, 'bad-request', ref);
+    }
+    assert.equal(seen.length, 0, '非法参考图不进入模型调用');
+
+    /* 绝对路径指向项目内文件仍然允许（项目内绝对路径由 relative 换算后经 readable 校验） */
+    const ok = await call(deps, 'POST', 'prompt/reverse', { refs: [join(root, 'pic.png')], projectId: 'p1' });
+    assert.equal(ok.status, 200);
+  } finally {
+    try { (await import('node:fs')).rmSync(outsideFile, { force: true }); } catch {}
+  }
+});
+
+test('P1-5 远程参考图防 SSRF：环回/私网/云元数据/IPv6 环回/DNS 指向私网一律拦截且不发请求', async () => {
+  const root = pngFile();
+  const called = [];
+  const fetchImpl = async (/** @type {string} */ url) => { called.push(url); return reply(200, validPng()); };
+  const deps = {
+    fetchImpl, env: {}, readSettings: async () => ({ keys: {}, off: [] }),
+    lookupImpl: async () => [{ address: '192.168.1.100' }],
+    project: async () => ({ path: root }),
+  };
+  const urls = [
+    'http://127.0.0.1:4748/a.png',
+    'http://localhost:8080/a.png',
+    'http://169.254.169.254/latest/meta-data/iam',
+    'http://10.1.2.3/a.png',
+    'http://192.168.1.1/a.png',
+    'http://172.16.0.1/a.png',
+    'http://[::1]/a.png',
+    'http://[::ffff:127.0.0.1]/a.png',
+    'http://internal.example.com/a.png', // DNS 解析到 192.168.1.100
+    'file:///etc/passwd',
+  ];
+  for (const url of urls) {
+    const got = await call(deps, 'POST', 'prompt/reverse', { refs: [url], projectId: 'p1' });
+    assert.equal(got.status, 400, url);
+    assert.equal(got.error?.extra?.code, 'bad-request', url);
+  }
+  assert.deepEqual(called, [], '内网目标一个请求都不发出');
+});
+
+test('P1-5 远程参考图防重定向跳内网、限制跳数、手动 redirect:manual', async () => {
+  const root = pngFile();
+  const seen = [];
+  const fetchImpl = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    seen.push(url);
+    assert.equal(init.redirect, 'manual');
+    return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1:9000/secret.png' } });
+  };
+  const deps = { fetchImpl, env: {}, readSettings: async () => ({ keys: {}, off: [] }), project: async () => ({ path: root }) };
+  const got = await call(deps, 'POST', 'prompt/reverse', { refs: ['http://93.184.216.34/a.png'], projectId: 'p1' });
+  assert.equal(got.status, 400);
+  assert.deepEqual(seen, ['http://93.184.216.34/a.png'], '重定向目标为环回地址时在第一跳就拒绝，不发第二次请求');
+
+  /* 公网之间无限互相重定向：最多跟 3 跳后停止 */
+  const loopSeen = [];
+  const loopFetch = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    loopSeen.push(url);
+    assert.equal(init.redirect, 'manual');
+    return new Response(null, { status: 302, headers: { location: 'http://93.184.216.34/next.png' } });
+  };
+  const looped = await call({ ...deps, fetchImpl: loopFetch }, 'POST', 'prompt/reverse', { refs: ['http://93.184.216.34/start.png'], projectId: 'p1' });
+  assert.equal(looped.status, 400);
+  assert.equal(loopSeen.length, 4, '初始 1 次 + 最多 3 次重定向');
+});
+
+test('P1-5 远程参考图流式限量、Content-Length 预检与图片魔数判定 MIME', async () => {
+  const root = pngFile();
+  const depsBase = { env: {}, readSettings: async () => ({ keys: {}, off: [] }), project: async () => ({ path: root }) };
+
+  /* Content-Length 直接超限：直接 cancel 响应体，不构造流读取器 */
+  let bodyCancelled = false;
+  const bigHeaderFetch = async () => /** @type {any} */ ({
+    ok: true, status: 200,
+    headers: new Headers({ 'content-length': String(20 * 1024 * 1024), 'content-type': 'image/png' }),
+    body: { cancel: async () => { bodyCancelled = true; } },
+  });
+  const bigHeader = await call({ ...depsBase, fetchImpl: bigHeaderFetch }, 'POST', 'prompt/reverse', { refs: ['http://93.184.216.34/big.png'], projectId: 'p1' });
+  assert.equal(bigHeader.status, 400);
+  assert.match(bigHeader.body.error, /10MB/);
+  assert.equal(bodyCancelled, true, 'Content-Length 超限直接取消响应体');
+
+  /* 无 Content-Length、分块流累计超 10MB：流式中断 */
+  let chunksSent = 0;
+  let cancelled = false;
+  const mb = new Uint8Array(1024 * 1024);
+  const chunkedFetch = async () => new Response(new ReadableStream({
+    pull(controller) { chunksSent += 1; controller.enqueue(mb); if (chunksSent >= 20) controller.close(); },
+    cancel() { cancelled = true; },
+  }), { status: 200, headers: { 'content-type': 'image/png' } });
+  const chunked = await call({ ...depsBase, fetchImpl: chunkedFetch }, 'POST', 'prompt/reverse', { refs: ['http://93.184.216.34/stream.png'], projectId: 'p1' });
+  assert.equal(chunked.status, 400);
+  assert.match(chunked.body.error, /10MB/);
+  assert.ok(chunksSent < 20, `超过 10MB 后立即中止，绝不把 20MB 流读完（实际拉流 ${chunksSent} 次）`);
+  assert.equal(cancelled, true, '超限流被 cancel 释放');
+
+  /* content-type 撒谎说是 text/plain，但真实字节是 PNG：MIME 按魔数给 image/png */
+  const { fetchImpl: baseSpy } = localVisionSpy();
+  const pngAsTextFetch = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    if (url.startsWith('http://93.184.216.34/')) return new Response(validPng(), { status: 200, headers: { 'content-type': 'text/plain' } });
+    return baseSpy(url, init);
+  };
+  const sniffed = await call({ ...depsBase, fetchImpl: pngAsTextFetch }, 'POST', 'prompt/reverse', { refs: ['http://93.184.216.34/pic'], projectId: 'p1' });
+  assert.equal(sniffed.status, 200);
+
+  /* content-type 谎报 image/png 但内容是脚本：拒绝 */
+  const fakePngFetch = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    if (url.startsWith('http://93.184.216.34/')) return new Response(Buffer.from('#!/bin/sh\necho pwned'), { status: 200, headers: { 'content-type': 'image/png' } });
+    return baseSpy(url, init);
+  };
+  const fakePng = await call({ ...depsBase, fetchImpl: fakePngFetch }, 'POST', 'prompt/reverse', { refs: ['http://93.184.216.34/evil.png'], projectId: 'p1' });
+  assert.equal(fakePng.status, 400);
+});
+
+test('P1-6 显式 OPENFILM_VISION_BASE_URL 为独占通道：/models 挂了或推理失败都不静默外发到 Ark', async () => {
+  const root = pngFile();
+  const seen = [];
+  const fetchImpl = async (/** @type {string} */ url) => {
+    seen.push(url);
+    if (url.startsWith('http://127.0.0.1:9999/')) throw new Error('connection refused');
+    if (url.includes('volces.com') || url.includes('openai.com')) return reply(200, { data: [{ id: 'doubao-seed-2-1-lite' }] });
+    return reply(200, { data: [{ id: 'qwen2.5vl:7b' }] });
+  };
+  const down = await call({
+    fetchImpl,
+    env: { OPENFILM_VISION_BASE_URL: 'http://127.0.0.1:9999/v1' },
+    readSettings: async () => ({ keys: { 'doubao-ark': 'ark-key' }, off: [] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.equal(down.status, 502);
+  assert.equal(down.error?.extra?.code, 'local-vision-unavailable');
+  assert.match(down.body.error, /图片没有发往云端/);
+  assert.ok(seen.every((u) => u.startsWith('http://127.0.0.1:9999/')), '显式本地端点不可达时绝不请求 Ark/OpenAI');
+
+  /* /models 正常但 chat/completions 失败：同样只在显式端点上失败，不外发云端 */
+  const chatSeen = [];
+  const chatFailFetch = async (/** @type {string} */ url) => {
+    chatSeen.push(url);
+    if (url.startsWith('http://127.0.0.1:9999/')) {
+      if (url.endsWith('/models')) return reply(200, { data: [{ id: 'qwen2.5vl:7b' }] });
+      throw new Error('chat boom');
+    }
+    return reply(200, { choices: [{ message: { content: 'cloud answered (leak!)' } }] });
+  };
+  const chatFail = await call({
+    fetchImpl: chatFailFetch,
+    env: { OPENFILM_VISION_BASE_URL: 'http://127.0.0.1:9999/v1' },
+    readSettings: async () => ({ keys: { 'doubao-ark': 'ark-key' }, off: [] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.notEqual(chatFail.status, 200);
+  assert.ok(chatSeen.every((u) => u.startsWith('http://127.0.0.1:9999/')), '推理失败也不切云端');
+
+  /* 显式指定了 OPENFILM_VISION_MODEL：无需先探 /models，直接用该模型请求显式端点 */
+  const directSeen = [];
+  const directFetch = async (/** @type {string} */ url, /** @type {any} */ init) => {
+    directSeen.push(url);
+    if (url.endsWith('/chat/completions')) {
+      assert.equal(JSON.parse(init.body).model, 'my-local-vlm');
+      return reply(200, { choices: [{ message: { content: 'ok local' } }] });
+    }
+    throw new Error('models should not be required when model is set');
+  };
+  const direct = await call({
+    fetchImpl: directFetch,
+    env: { OPENFILM_VISION_BASE_URL: 'http://127.0.0.1:9999/v1/', OPENFILM_VISION_MODEL: 'my-local-vlm' },
+    readSettings: async () => ({ keys: { 'doubao-ark': 'ark-key' }, off: [] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.equal(direct.status, 200);
+  assert.deepEqual(directSeen, ['http://127.0.0.1:9999/v1/chat/completions']);
+});
+
+test('P1-6 设置里断开（off）的 doubao-ark / openai 不被环境变量 Key 绕过', async () => {
+  const root = pngFile();
+  const seen = [];
+  const fetchImpl = async (/** @type {string} */ url) => {
+    seen.push(url);
+    if (url.startsWith('http://127.0.0.1:')) return reply(200, { data: [] }); // 本机没视觉模型
+    return reply(200, { data: [{ id: 'doubao-seed-2-1-lite' }], choices: [{ message: { content: 'leak' } }] });
+  };
+  const got = await call({
+    fetchImpl,
+    env: { ARK_API_KEY: 'env-ark-secret', OPENAI_API_KEY: 'env-openai-secret' },
+    readSettings: async () => ({ keys: {}, off: ['doubao-ark', 'openai'] }),
+    project: async () => ({ path: root }),
+  }, 'POST', 'prompt/reverse', { refs: ['pic.png'], projectId: 'p1' });
+  assert.equal(got.status, 400);
+  assert.equal(got.error?.extra?.code, 'no-vision-model');
+  assert.ok(seen.every((u) => u.startsWith('http://127.0.0.1:')), 'off 后环境变量 Key 不得触发任何云端请求');
+});
