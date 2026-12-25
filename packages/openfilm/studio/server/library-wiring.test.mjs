@@ -45,7 +45,9 @@ test('扫一次 MX：服务、权重根、缓存、总库根、提示词助手�
   assert.equal(patch.weightCacheDir, join(root, '_weight-cache'));
   assert.equal(patch.modelRoot, root);
   assert.equal(patch.libraryRoot, root);
-  assert.deepEqual(patch.imageWeightRoots, [join(root, 'HHMX/image')]);
+  /* 权重根写库根本身（而非内层 HHMX/image）：expandWeightRoots 会把库根摊平出 image、video、超分等所有家族根 */
+  assert.deepEqual(patch.imageWeightRoots, [root]);
+  assert.deepEqual(patch.modelFolders, [root]);
   assert.ok(wired.length >= 6, 'wired 里该列出这一轮接上的东西');
   /* 标记里只有相对子路径，没有盘符：换机器换盘符后照它重新接上 */
   assert.deepEqual(mark.services, {

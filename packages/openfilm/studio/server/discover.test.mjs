@@ -98,3 +98,89 @@ test('rootsForKind answers nothing when prefs says nothing', () => {
   assert.deepEqual(rootsForKind({ modelFoldersByKind: { tts: {} } }, 'music'), []);
   assert.deepEqual(rootsForKind({ modelFoldersByKind: { music: { root: 'D:\\x' } } }, 'music', 3), [{ root: 'D:\\x', depth: 3 }]);
 });
+
+test('junctions are followed to find installs behind them, and a broken junction is skipped', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'discover-junction-'));
+  const root = join(base, 'scan');
+  const target = join(base, 'outside-tela');
+  const link = join(root, 'models-link');
+  const broken = join(root, 'gone-link');
+  try {
+    mkdirSync(join(target, 'app', 'bin'), { recursive: true });
+    writeFileSync(join(target, 'app', 'bin', 'tela.exe'), '');
+    mkdirSync(root, { recursive: true });
+    try {
+      symlinkSync(target, link, 'junction');
+      symlinkSync(join(base, 'does-not-exist'), broken, 'junction');
+    } catch { t.skip('this account cannot create a junction'); return; }
+    const hasTela = (/** @type {string} */ dir) => existsSync(join(dir, 'app', 'bin', 'tela.exe'));
+    const found = findFolders({ roots: [root], maxDepth: 3, accept: hasTela });
+    assert.deepEqual(found.found, [link], 'the junction path itself is reported');
+    const walked = walkFolders({ roots: [root], maxDepth: 3 });
+    assert.ok(walked.dirs.includes(join(link, 'app')), 'descends through the junction');
+    assert.ok(!walked.dirs.some((one) => one.startsWith(broken)), 'dangling link is not descended into');
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test('junction cycles between folders terminate without tripping the folder cap', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'discover-cycle-'));
+  const root = join(base, 'root');
+  const other = join(base, 'other');
+  try {
+    mkdirSync(join(root, 'outer', 'inner'), { recursive: true });
+    mkdirSync(join(other, 'leaf'), { recursive: true });
+    try {
+      symlinkSync(other, join(root, 'outer', 'link-other'), 'junction');
+      symlinkSync(root, join(other, 'back-root'), 'junction');
+      symlinkSync(join(root, 'outer'), join(other, 'leaf', 'back-outer'), 'junction');
+    } catch { t.skip('this account cannot create a junction'); return; }
+    const said = walkFolders({ roots: [root], maxDepth: 20, maxDirs: 200 });
+    assert.ok(said.dirs.includes(join(root, 'outer', 'link-other', 'leaf')), 'the linked tree itself is visited');
+    assert.ok(said.visited < 12, `cycle links did not walk forever (visited ${said.visited})`);
+    assert.equal(said.truncated, false, 'a cycle cut by ancestry is not a budget truncation');
+    assert.equal(new Set(said.dirs).size, said.dirs.length, 'no duplicate paths reported');
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test('a deep root after a shallow root rescans shared folders with the larger remaining depth', () => {
+  const root = mkdtempSync(join(tmpdir(), 'discover-depth-'));
+  try {
+    const sub = join(root, 'sub');
+    const leaf = join(sub, 'child', 'leaf');
+    mkdirSync(leaf, { recursive: true });
+    const said = walkFolders({ roots: [{ root: sub, depth: 1 }, { root, depth: 4 }], maxDepth: 4 });
+    assert.ok(said.dirs.includes(leaf), 'the leaf below what the shallow root could reach is found');
+    assert.equal(new Set(said.dirs).size, said.dirs.length, 'paths reported once each');
+    const found = findFolders({
+      roots: [{ root: sub, depth: 1 }, { root, depth: 4 }],
+      maxDepth: 4,
+      accept: (dir) => dir === leaf,
+    });
+    assert.deepEqual(found.found, [leaf], 'findFolders finds the leaf once');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('hitting maxDirs stops visiting immediately and marks truncation; AbortSignal stops the walk', () => {
+  const root = mkdtempSync(join(tmpdir(), 'discover-budget-'));
+  try {
+    for (let i = 0; i < 30; i += 1) mkdirSync(join(root, `d${String(i).padStart(2, '0')}`));
+    /** @type {string[]} */
+    const asked = [];
+    const capped = findFolders({ roots: [root], maxDepth: 3, maxDirs: 3, accept: (dir) => { asked.push(dir); return false; } });
+    assert.equal(capped.visited, 3);
+    assert.equal(capped.truncated, true);
+    assert.equal(asked.length, 3, 'accept is not called for folders after the cap');
+
+    const pre = walkFolders({ roots: [root], signal: AbortSignal.abort() });
+    assert.deepEqual(pre, { dirs: [], visited: 0, truncated: true });
+
+    const controller = new AbortController();
+    let calls = 0;
+    const aborted = findFolders({
+      roots: [root], maxDepth: 3, signal: controller.signal,
+      accept: () => { calls += 1; if (calls === 2) controller.abort(); return false; },
+    });
+    assert.equal(calls, 2, 'stopped on the iteration after abort');
+    assert.equal(aborted.truncated, true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

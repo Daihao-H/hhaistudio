@@ -81,7 +81,7 @@ import { CcMark } from './CcMark';
 import type { SfxRange } from './library/sfx/lib/match';
 import { keyAction, useKeyHint } from '@/lib/keymap-store';
 import { ownTrackHeight } from '@/lib/track-heights';
-import type { Op } from '@/api';
+import type { Op, PropEdit } from '@/api';
 import type { LayerRow } from '@/lib/layers-tree';
 import type { ClipEdit } from '@/lib/film-clip-edits';
 import { laneOfBlock, pasteLane, trackByLane } from '@/lib/timeline-clipboard';
@@ -4501,17 +4501,25 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       setGainLive(null);
       if (!delta) return;
       const plain: ClipEdit[] = [];
-      const curves: ReturnType<typeof volumeCurveEdit>[] = [];
+      const edits: PropEdit[] = [];
       for (const one of moving) {
         const curve = keyframeClipOf?.(one)?.volumeCurve ?? null;
-        if (Array.isArray(curve) && curve.length && one.clipId) { curves.push(volumeCurveEdit(one.clipId, shiftCurve(curve, delta))); continue; }
+        if (Array.isArray(curve) && curve.length && one.clipId) {
+          edits.push(volumeCurveEdit(one.clipId, shiftCurve(curve, delta)));
+          continue;
+        }
         const edit = volumeEdit(one, volumeAfterDb(volumeOf(one), delta));
-        if (edit) plain.push(edit);
+        if (edit) {
+          plain.push(edit);
+          if (one.clipId) edits.push({ clip: one.clipId, prop: edit.prop, value: edit.value as number });
+        }
       }
-      if (plain.length && onEditBlocks) void onEditBlocks(plain).then((err) => { if (err) setNotice(err); });
-      if (curves.length && onEditOps) {
-        void onEditOps([{ op: 'props', edits: curves } as never], 'history.stepVolumeCurve')
+      /* 普通 volume 与 volumeCurve 放进同一个 props op：一次提交，一次撤销全部还原 */
+      if (edits.length && onEditOps) {
+        void onEditOps([{ op: 'props', edits }], 'history.stepVolumeCurve')
           .then((err) => { if (err) setNotice(err); });
+      } else if (plain.length && onEditBlocks) {
+        void onEditBlocks(plain).then((err) => { if (err) setNotice(err); });
       }
     };
     window.addEventListener('pointermove', move);

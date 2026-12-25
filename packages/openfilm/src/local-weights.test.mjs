@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { familyOf, scanLibrary, scanWeights } from '../studio/server/sfx-weights.mjs';
+import { defaultModelRoot, weightFor, weightRootChain, weightRoots, weightRootsFor } from './local-weights.mjs';
 
 /** A folder holding the files named, each with a byte in it; the folder is the caller's to remove. @param {string[]} files */
 function tree(files) {
@@ -144,4 +145,67 @@ test('the families that are not cleared for use are still recognised, never "unk
   ]) assert.equal(familyOf(path), family, path);
   /* what nothing says is still unknown */
   assert.equal(familyOf('somebody-elses-model/x.gguf'), 'unknown');
+});
+
+test('a kind entry never displaces global modelRoot/modelFolders or puts defaultModelRoot first', () => {
+  const home = mkdtempSync(join(tmpdir(), 'weight-home-'));
+  const modelRoot = mkdtempSync(join(tmpdir(), 'weight-global-root-'));
+  const modelFolder = mkdtempSync(join(tmpdir(), 'weight-global-folder-'));
+  const kindRoot = mkdtempSync(join(tmpdir(), 'weight-kind-root-'));
+  const kindFolder = mkdtempSync(join(tmpdir(), 'weight-kind-folder-'));
+  const otherKindFolder = mkdtempSync(join(tmpdir(), 'weight-other-kind-'));
+  const wasHome = process.env.OPENFILM_HOME;
+  const wasEnv = process.env.HHAI_SFX_WEIGHTS;
+  process.env.OPENFILM_HOME = home;
+  delete process.env.HHAI_SFX_WEIGHTS;
+  try {
+    const prefs = {
+      sfxWeightRoots: [],
+      modelRoot,
+      modelFolders: [modelFolder],
+      modelFoldersByKind: {
+        tts: { root: null, folders: [kindFolder] },
+        music: { root: null, folders: [otherKindFolder] },
+      },
+    };
+    writeFileSync(join(home, 'prefs.json'), JSON.stringify(prefs));
+    const chain = weightRootChain('tts').map(({ root }) => root);
+    for (const root of [kindFolder, modelFolder, modelRoot, defaultModelRoot()]) assert.ok(chain.includes(root), `chain includes ${root}`);
+    assert.ok(chain.indexOf(kindFolder) < chain.indexOf(modelFolder), 'kind folders before global modelFolders');
+    assert.ok(chain.indexOf(modelFolder) < chain.indexOf(modelRoot), 'global modelFolders before global modelRoot');
+    assert.ok(chain.indexOf(modelRoot) < chain.indexOf(defaultModelRoot()), 'defaultModelRoot after configured modelRoot');
+
+    prefs.modelFoldersByKind.tts.root = kindRoot;
+    writeFileSync(join(home, 'prefs.json'), JSON.stringify(prefs));
+    const withRoot = weightRootChain('tts').map(({ root }) => root);
+    assert.ok(withRoot.indexOf(kindFolder) < withRoot.indexOf(modelFolder));
+    assert.ok(withRoot.indexOf(modelFolder) < withRoot.indexOf(kindRoot));
+    assert.ok(withRoot.indexOf(kindRoot) < withRoot.indexOf(modelRoot));
+    assert.ok(withRoot.indexOf(modelRoot) < withRoot.indexOf(defaultModelRoot()));
+
+    /* 自检带 kind 与生成不带 kind 时，核心库根与实际存在的文件夹都在 */
+    const generic = weightRoots();
+    const scoped = weightRootsFor('tts');
+    for (const dir of [modelRoot, modelFolder, kindFolder, kindRoot]) {
+      assert.ok(generic.includes(dir), `generic roots include ${dir}`);
+      assert.ok(scoped.includes(dir), `kind roots include ${dir}`);
+    }
+    assert.ok(!scoped.includes(otherKindFolder), 'another kind\'s own folder does not leak into scoped folders');
+
+    /* 权重只放在全局 modelRoot 里：自检传 kind 与实际生成不传 kind 都必须找到 */
+    mkdirSync(join(modelRoot, 'tts'), { recursive: true });
+    writeFileSync(join(modelRoot, 'tts', 'moss-tts-nano-100m-q8_0.gguf'), 'w');
+    assert.equal(weightFor('moss_tts_nano', 'tts')?.family, 'moss_tts_nano');
+    assert.equal(weightFor('moss_tts_nano')?.abs, weightFor('moss_tts_nano', 'tts')?.abs);
+
+    /* 扫描后留下的空 root 条目（{root:null,folders:[]}）也不改变全局链 */
+    prefs.modelFoldersByKind = { sfx: { root: null, folders: [] } };
+    writeFileSync(join(home, 'prefs.json'), JSON.stringify(prefs));
+    const scopedSfx = weightRootChain('sfx').map(({ root }) => root);
+    assert.ok(scopedSfx.includes(modelRoot) && scopedSfx.includes(modelFolder));
+  } finally {
+    if (wasHome === undefined) delete process.env.OPENFILM_HOME; else process.env.OPENFILM_HOME = wasHome;
+    if (wasEnv === undefined) delete process.env.HHAI_SFX_WEIGHTS; else process.env.HHAI_SFX_WEIGHTS = wasEnv;
+    for (const dir of [home, modelRoot, modelFolder, kindRoot, kindFolder, otherKindFolder]) rmSync(dir, { recursive: true, force: true });
+  }
 });

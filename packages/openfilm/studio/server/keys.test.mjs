@@ -61,6 +61,9 @@ test('the providers API: keys go in and never come back out; choices for each ki
      What this machine has is asked of the studio, never assumed — the same reason get.test.mjs derives its note. */
   const offered = (await (await api('/api/providers')).json()).providers;
   const localImage = offered.some((p) => p.id === 'local' && p.source && p.verbs.includes('image'));
+  /* 前一个用例显式把 use.image 指向了 openai；这里要验的是「新 key 只接手没人服务的那类」，
+     先把这项清掉，让 fill() 按本机有没有 Local 图片服务重新决定，免得结果依赖这台电脑装没装 ComfyUI */
+  await changeSettings((s) => { delete s.use.image; });
   let res = await api('/api/providers/openai/key', { method: 'PUT', body: { key: ' sk-test-ABCDEFGH9876 ' } });
   let text = await res.text();
   assert.equal(res.status, 200);

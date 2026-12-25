@@ -8,11 +8,17 @@
 import { api, type AIPlatform, type Model3DTaskState } from '../api.ts';
 import { BUILTIN_WORKFLOWS } from './ai-workflows.ts';
 import { aiInputsFor, aiTabId, aiTaskEnded } from './ai-page.ts';
-import type { ToolOptions } from './canvas.ts';
+import { meshParamsOf, type ToolOptions } from './canvas.ts';
 import { MODEL3D_WORKFLOWS } from './model3d-workflows.ts';
 
-/** The mesh a modelling node made: the task it came from, and the file in it. */
-export interface MeshMade { taskId: string; file: string; kind: 'glb' | 'fbx' }
+/** The mesh a modelling node made or a person uploaded: the task and file, or the project path for an unrigged local upload. */
+export interface MeshMade { taskId: string; file: string; kind: 'glb' | 'fbx'; path?: string }
+
+export interface MeshRunHooks {
+  onProgress?: (p: { stage: string; percent: number }) => void;
+  /** where the browser reads a project image from (defaults to the made-file route) */
+  fileUrl?: (path: string) => string;
+}
 
 /** Waits, but gives up at once when the person stops it. */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -76,8 +82,8 @@ export async function runUpscale(projectId: string, source: string, media: 'imag
 }
 
 /** The project's picture as a file the modelling endpoint takes (它只收原始字节，不收项目路径). */
-async function pictureFile(projectId: string, path: string): Promise<File> {
-  const url = api.canvasMadeFile(projectId, { path, make: 'image', at: 0 });
+async function pictureFile(projectId: string, path: string, fileUrl?: (path: string) => string): Promise<File> {
+  const url = fileUrl ? fileUrl(path) : api.canvasMadeFile(projectId, { path, make: 'image', at: 0 });
   const answer = await fetch(url);
   if (!answer.ok) throw new Error(`canvas.tool.noSourceFile: ${path}`);
   const blob = await answer.blob();
@@ -97,17 +103,19 @@ async function readyEngine(signal: AbortSignal): Promise<void> {
   throw new Error('canvas.tool.engineOffline');
 }
 
-/** One task until it is over: its file when it made one, why not when it did not. */
-async function awaitMesh(start: Model3DTaskState, signal: AbortSignal): Promise<MeshMade> {
+/** One task until it is over: its GLB (autorig writes FBX first and GLB second, so never take [0] blindly), why not when it did not. */
+async function awaitMesh(start: Model3DTaskState, signal: AbortSignal, hooks?: MeshRunHooks): Promise<MeshMade> {
   let task = start;
   try {
     for (;;) {
       if (task.state === 'done') {
-        const out = task.outputs?.[0];
+        const out = task.outputs?.find((one) => one.kind === 'glb' || /\.glb$/i.test(one.file)) ?? task.outputs?.[0];
         if (!out) throw new Error('canvas.tool.noFile');
+        hooks?.onProgress?.({ stage: task.stage, percent: 100 });
         return { taskId: task.id, file: out.file, kind: out.kind };
       }
       if (task.state === 'failed' || task.state === 'cancelled') throw new Error(task.error || task.detail || `canvas.tool.taskFailed: ${task.state}`);
+      hooks?.onProgress?.({ stage: task.stage, percent: task.percent });
       await sleep(1500, signal);
       task = await api.model3dTask(task.id);
     }
@@ -117,20 +125,46 @@ async function awaitMesh(start: Model3DTaskState, signal: AbortSignal): Promise<
   }
 }
 
+/** 人形自动绑骨（后端 P0 只支持 mode: 'human'）：上一步建模产物或 assets/3d/ 下的本地 GLB → 带骨骼的 GLB。 */
+export async function runAutoRig(
+  projectId: string,
+  source: { kind: 'fromMesh'; taskId: string } | { kind: 'local'; path: string },
+  signal: AbortSignal,
+  hooks?: MeshRunHooks,
+): Promise<MeshMade> {
+  await readyEngine(signal);
+  const started = await api.model3dAutoRig({
+    projectId,
+    mode: 'human',
+    source,
+    workflow: MODEL3D_WORKFLOWS.autorig.text,
+    workflowName: MODEL3D_WORKFLOWS.autorig.name,
+  });
+  return awaitMesh(started, signal, hooks);
+}
+
 /**
- * 3D 建模：接进来的一张图 → 一个网格（GLB）。
+ * 3D 建模：接进来的一张图 → 一个网格（GLB）；opts.rig === 'human' 时接着做人形自动绑骨，把绑好的 GLB 作为产物。
  * @returns the task it came from and the file in it (its URL is `api.model3dAssetUrl`)
  */
-export async function runImage2Mesh(projectId: string, source: string, opts: ToolOptions, signal: AbortSignal): Promise<MeshMade> {
+export async function runImage2Mesh(projectId: string, source: string, opts: ToolOptions, signal: AbortSignal, hooks?: MeshRunHooks): Promise<MeshMade> {
   await readyEngine(signal);
-  const upload = await api.model3dUploadImage(await pictureFile(projectId, source));
+  const upload = await api.model3dUploadImage(await pictureFile(projectId, source, hooks?.fileUrl));
   const started = await api.model3dImage2Mesh({
     projectId,
     taskId: upload.id,
     upload: upload.upload,
     workflow: MODEL3D_WORKFLOWS.image2mesh.text,
     workflowName: MODEL3D_WORKFLOWS.image2mesh.name,
-    params: { faces: opts.faces ?? 30000, texture: opts.texture === false ? 0 : 1, removeBg: true },
+    params: meshParamsOf(opts),
   });
-  return awaitMesh(started, signal);
+  const mesh = await awaitMesh(started, signal, hooks);
+  if (opts.rig === 'human') return runAutoRig(projectId, { kind: 'fromMesh', taskId: mesh.taskId }, signal, hooks);
+  return mesh;
+}
+
+/** A local GLB already uploaded to assets/3d/uploads (via api.model3dUploadMesh): shown directly, or rigged first when asked. */
+export async function runLocalMesh(projectId: string, localPath: string, opts: ToolOptions, signal: AbortSignal, hooks?: MeshRunHooks): Promise<MeshMade> {
+  if (opts.rig === 'human') return runAutoRig(projectId, { kind: 'local', path: localPath }, signal, hooks);
+  return { taskId: '', file: localPath.split('/').pop() || 'model.glb', kind: 'glb', path: localPath };
 }

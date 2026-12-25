@@ -30,7 +30,7 @@ import { BoardSwitcher, boardName, nextBoardName } from './boards';
 import {
   CARD_H, CUT_W, FILE_W, GROUP_COLORS, MAKE_MEDIA, MAKE_W, NOTE_H, NOTE_W, TOOL_TAKES, TOOL_W, canvasId, cardWidth, makeSize, canvasKey, copyOf, emptyHistory, inputsChanged, inputsKey, inputsOf, isStale, makeName, makeRequest, modeOf, frameRatio, ratioOf,
   nextOrder, readCanvasDoc, redo, remember, reorder, undo, withVersion,
-  type CanvasDoc, type CanvasHistory, type MediaOf,
+  type CanvasDoc, type CanvasHistory, type MediaOf, type ToolNodePatch,
 } from '@/lib/canvas';
 import { useProviders } from '@/lib/providers';
 import { useLibraryVoices } from '@/lib/library-voices';
@@ -42,8 +42,8 @@ import { studioHost, type StudioRef } from '@/lib/host';
 import { useThemeChanges } from '@/lib/theme-changes';
 import { ContextMenu, type ContextMenuEntry } from '../ContextMenu';
 import {
-  BoardContext, allChoicesFor, boxOf, choiceOf, choicesFor, defaultChoice, GROUP_HELD, fileCardWidth, fitGroups, fromFlow, tidyGroup, unstack, inputViews, keepModelTime, nextCardLayer, raiseCards, runErrors, runs, runsChanged, shownBoards, startRun, toFlow, useRuns,
-  type Board, type BoardNode, type FileNode, type FrameData, type FrameNode, type MakeData, type MakingNode, type Side, type SpawnKind, type UploadStatus,
+  BoardContext, allChoicesFor, boxOf, choiceOf, choicesFor, defaultChoice, GROUP_HELD, fileCardWidth, fitGroups, fromFlow, tidyGroup, unstack, inputViews, keepModelTime, nextCardLayer, queueToolPatch, raiseCards, runErrors, runs, runsChanged, shownBoards, startRun, toFlow, useRuns,
+  type Board, type BoardNode, type FileNode, type FrameData, type FrameNode, type MakeData, type MakingNode, type MeshToolAction, type Side, type SpawnKind, type UploadStatus,
 } from './board';
 import { BetaTag, BottomToolbar, CornerBar, Dots, Outline, Viewer } from './chrome';
 import { AddMenu, type MenuAt } from './menus';
@@ -51,7 +51,7 @@ import { CANVAS_EDGE_OPTIONS, CANVAS_EDGE_TYPES, DraggedWire, MenuWire } from '.
 import { CHARACTER_PARTS, CharacterLibrary, HistoryModal, MaterialLibrary } from './libraries';
 import { RedrawEditor, type RedrawWay } from './redraw';
 import { presetOf } from '@/lib/canvas-presets';
-import { runImage2Mesh, runUpscale } from '@/lib/canvas-tool';
+import { runAutoRig, runImage2Mesh, runLocalMesh, runUpscale } from '@/lib/canvas-tool';
 import { FRAME_COLOR, NODE_TYPES } from './nodes';
 import { SelectionToolbar } from './panels';
 import { CanvasLoading } from './CanvasLoading';
@@ -645,31 +645,29 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
    * A job node's run (超分 / 3D 建模): what is wired into it is what it works on, it asks its own endpoint, and what it
    * made goes back onto the card. Stopped, the endpoint's task is let go too.
    */
-  const runToolNode = async (id: string): Promise<boolean> => {
+  const withToolRun = async (
+    id: string,
+    startBoardId: string,
+    work: (signal: AbortSignal, hooks: { onProgress: (p: { stage: string; percent: number }) => void; fileUrl: (p: string) => string }) => Promise<ToolNodePatch | null>,
+  ): Promise<boolean> => {
     const key = `${projectId}/${id}`;
-    if (runs.has(key) || !folder) return false;
-    const doc = docNow();
-    const node = doc.nodes.find((n) => n.id === id);
-    if (!node?.tool) return false;
-    const takes = TOOL_TAKES[node.tool] as readonly string[];
-    const inputs = inputsOf(doc, id, mediaOf);
-    const source = inputs.find((i) => 'media' in i && i.media && takes.includes(i.media));
-    if (!source || !('path' in source) || !source.path) { runErrors.set(key, t('canvas.tool.noInput')); runsChanged(); return false; }
+    if (runs.has(key)) return false;
     const stop = new AbortController();
     runs.set(key, { started: Date.now(), abort: stop });
     runErrors.delete(key);
     runsChanged();
-    const put = (patch: Record<string, unknown>) => setNodes((list) => list.map((n) => (n.id === id ? ({ ...n, data: { ...n.data, ...patch } } as BoardNode) : n)));
-    const madeKey = `${source.path}|${JSON.stringify(node.toolOpts ?? {})}`;
+    const onProgress = (p: { stage: string; percent: number }) => {
+      const cur = runs.get(key);
+      if (!cur) return;
+      cur.stage = p.stage;
+      cur.percent = p.percent;
+      runsChanged();
+    };
+    const fileUrl = (p: string) => sources.file({ path: p, mtimeMs: 0 } as WorkspaceResource);
     try {
-      if (node.tool === 'upscale') {
-        const path = await runUpscale(projectId, source.path, source.media as 'image' | 'video', node.toolOpts ?? {}, stop.signal);
-        const versions = [...(node.versions ?? []).filter((v) => v !== path), path];
-        put({ path, versions, made: madeKey });
-      } else {
-        const mesh = await runImage2Mesh(projectId, source.path, node.toolOpts ?? {}, stop.signal);
-        put({ asset: { taskId: mesh.taskId, file: mesh.file, kind: mesh.kind }, made: madeKey });
-      }
+      const patch = await work(stop.signal, { onProgress, fileUrl });
+      /* 写到发起它的那块画板：仍是当前画板就直接更新屏幕卡片，切走了就写回它的存档 */
+      if (patch) await queueToolPatch(projectId, startBoardId, id, patch);
       return true;
     } catch (why) {
       if (!stop.signal.aborted) runErrors.set(key, why instanceof Error ? why.message : String(why));
@@ -678,6 +676,45 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
       runs.delete(key);
       runsChanged();
     }
+  };
+  const runToolNode = async (id: string): Promise<boolean> => {
+    const key = `${projectId}/${id}`;
+    if (runs.has(key)) return false;
+    const startBoardId = boardId;
+    const doc = docNow();
+    const node = doc.nodes.find((n) => n.id === id);
+    if (!node?.tool) return false;
+    const takes = TOOL_TAKES[node.tool] as readonly string[];
+    const inputs = inputsOf(doc, id, mediaOf);
+    const source = inputs.find((i) => 'media' in i && i.media && takes.includes(i.media));
+    if (!source || !('path' in source) || !source.path) { runErrors.set(key, t('canvas.tool.noInput')); runsChanged(); return false; }
+    const madeKey = `${source.path}|${JSON.stringify(node.toolOpts ?? {})}`;
+    return withToolRun(id, startBoardId, async (signal, hooks) => {
+      if (node.tool === 'upscale') {
+        const path = await runUpscale(projectId, source.path, source.media as 'image' | 'video', node.toolOpts ?? {}, signal);
+        const versions = [...(node.versions ?? []).filter((v) => v !== path), path];
+        return { path, versions, made: madeKey };
+      }
+      const mesh = await runImage2Mesh(projectId, source.path, node.toolOpts ?? {}, signal, { onProgress: hooks.onProgress, fileUrl: hooks.fileUrl });
+      return { asset: { taskId: mesh.taskId, file: mesh.file, kind: mesh.kind }, made: madeKey };
+    });
+  };
+  const runMeshAction = async (id: string, action: MeshToolAction): Promise<boolean> => {
+    const key = `${projectId}/${id}`;
+    if (runs.has(key)) return false;
+    const startBoardId = boardId;
+    const node = docNow().nodes.find((n) => n.id === id);
+    if (node?.tool !== 'model3d') return false;
+    const madeKey = `mesh:${JSON.stringify(action)}|${JSON.stringify(node.toolOpts ?? {})}`;
+    return withToolRun(id, startBoardId, async (signal, { onProgress }) => {
+      if (action.type === 'upload') {
+        const mesh = await runLocalMesh(projectId, action.path, node.toolOpts ?? {}, signal, { onProgress });
+        const asset = mesh.path && !mesh.taskId ? { path: mesh.path, kind: mesh.kind } : { taskId: mesh.taskId, file: mesh.file, kind: mesh.kind };
+        return { asset, made: madeKey };
+      }
+      const mesh = await runAutoRig(projectId, action.source, signal, { onProgress });
+      return { asset: { taskId: mesh.taskId, file: mesh.file, kind: mesh.kind }, made: madeKey };
+    });
   };
   const makeNow = (id: string): Promise<boolean> => {
     const doc = docNow();
@@ -962,6 +999,8 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     shownBoards.set(projectId, { board: boardId, take: (id, made) => {
       willChange();
       setNodes((list) => list.map((n) => (n.id === id && n.type === 'make' ? { ...n, data: withVersion(n.data, made) } : n)));
+    }, patchTool: (id, patch) => {
+      setNodes((list) => list.map((n) => (n.id === id && n.type === 'tool' ? { ...n, data: { ...n.data, ...patch } } as BoardNode : n)));
     } });
     return () => { shownBoards.delete(projectId); };
   }, [projectId, boardId, ready]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1085,6 +1124,7 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     unused: making.unused,
     make: (id) => { void makeNow(id); },
     stop: (id) => runs.get(`${projectId}/${id}`)?.abort.abort(),
+    meshAction: (id, action) => { void runMeshAction(id, action); },
     inputs: (id) => inputViews(now.current.nodes, now.current.edges, id, mediaOf),
     unwire: (edge) => { willChange(); setEdges((list) => list.filter((e) => e.id !== edge)); },
     sideMenu: (id, side, screen) => {
@@ -1094,7 +1134,11 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     upload: (id, how) => {
       const node = now.current.nodes.find((n) => n.id === id);
       const kind = node?.type === 'make' ? node.data.make : null;
-      const accept = how === 'input' ? (kind === 'video' ? `${ACCEPT.image},${ACCEPT.video}` : ACCEPT.image) : kind === 'image' ? ACCEPT.image : kind === 'video' ? ACCEPT.video : ACCEPT.audio;
+      const takes = node?.type === 'tool' ? TOOL_TAKES[node.data.tool] : null;
+      const inputAccept = takes
+        ? (takes.includes('video') ? (takes.includes('image') ? `${ACCEPT.image},${ACCEPT.video}` : ACCEPT.video) : ACCEPT.image)
+        : kind === 'video' ? `${ACCEPT.image},${ACCEPT.video}` : ACCEPT.image;
+      const accept = how === 'input' ? inputAccept : kind === 'image' ? ACCEPT.image : kind === 'video' ? ACCEPT.video : ACCEPT.audio;
       void pickLocalFiles(accept).then((list) => {
         if (how === 'version') uploadFiles(list, { at: node?.position ?? { x: 0, y: 0 }, version: id });
         else uploadFiles(list, { at: spotBeside(id, 'target', FILE_W), from: { node: id, side: 'target' }, corner: true });

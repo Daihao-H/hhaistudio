@@ -18,111 +18,297 @@
  * 两条都可以用环境变量换成自己的（HHAI_LLAMA_URL / HHAI_PROMPT_MODEL_URL）。
  */
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFile, cp, link, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { createWriteStream, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
+import { isNetworkDrive } from '../studio/server/weight-cache.mjs';
+
+/**
+ * Studio 的 home 目录：与 Studio 其它模块一致先看 `OPENFILM_HOME`（正式版 / dev / preview 各用各的），
+ * 兼容旧的 `HHAI_HOME`，最后才回退到 `~/.hhai-studio`。
+ */
+export function studioHomeDir() {
+  return process.env.OPENFILM_HOME || process.env.HHAI_HOME || join(homedir(), '.hhai-studio');
+}
+
+/** 本机 `home` 里的提示词资产目录（也是本地安装与共享盘镜像的唯一落点）。 @returns {string} */
+function homeRoot() {
+  return join(studioHomeDir(), 'prompt');
+}
+
+/** 指向「提示词助手资产在哪」的那个小文件（与 prefs.json 同一个 home 目录）。 */
+function pointerFile() {
+  return join(studioHomeDir(), 'prompt-home.json');
+}
+
+const pathKey = (/** @type {string} */ p) => resolve(String(p)).toLowerCase();
+const samePath = (/** @type {string} */ a, /** @type {string} */ b) => Boolean(a && b) && pathKey(a) === pathKey(b);
+
+function isDirSync(/** @type {string} */ p) {
+  try { return statSync(p).isDirectory(); } catch { return false; }
+}
+function isFileSync(/** @type {string} */ p) {
+  try { return statSync(p).isFile(); } catch { return false; }
+}
+
+/** 指针文件里原样写的目录字符串（目录暂时离线也算它写过）。 */
+function pointerFileRaw() {
+  try {
+    const said = JSON.parse(readFileSync(pointerFile(), 'utf8'));
+    return said && typeof said.folder === 'string' ? said.folder.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 指针文件里写的目录；本地目录必须在、网络盘（UNC）即使暂时离线也保留指针，免得断网就把共享库来源忘掉。 */
+export function promptHomePointer() {
+  try {
+    const folder = pointerFileRaw();
+    if (folder && (isDirSync(folder) || isNetworkDrive(folder))) return folder;
+  } catch { /* 没有这个文件或读不出来 */ }
+  return '';
+}
 
 /**
  * 本机模型的目录：二进制在 bin/，权重在 models/。
  * `source` 说清是哪一份：`env`（环境变量指定）、`library`（扫描模型总目录认出的 `MX\llm`，换了电脑跟着库走）、
- * `home`（用户目录里自己下的一份）。
+ * `home`（用户目录里自己下的一份，或本机 home 里的安装/镜像）。
  * @returns {{ folder: string, source: 'env' | 'library' | 'home' }}
  */
 export function promptRootInfo() {
   if (process.env.HHAI_PROMPT_HOME) return { folder: process.env.HHAI_PROMPT_HOME, source: 'env' };
-  /* 搬过家的情况：扫描模型总目录认出 `MX\llm` 时，把新位置写进 prompt-home.json（setPromptHome），
-     这里先认它 —— 资产在模型库里，换电脑跟着库走，不再只认用户目录那一份 */
   const pointed = promptHomePointer();
-  if (pointed) return { folder: pointed, source: 'library' };
-  return { folder: join(process.env.HHAI_HOME || join(homedir(), '.hhai-studio'), 'prompt'), source: 'home' };
+  if (pointed) return { folder: pointed, source: samePath(pointed, homeRoot()) ? 'home' : 'library' };
+  return { folder: homeRoot(), source: 'home' };
 }
 
-/** 现在的资产目录（`promptRootInfo().folder`；只要路径的地方用它）。 */
+/** 现在的资产目录：本机盘库直接用库目录；网络盘库有就绪镜像用本地镜像，否则兜底库目录并后台准备镜像。 */
 export function promptRoot() {
   const info = promptRootInfo();
-  /* 资产在共享盘（扫出来的 `MX\llm`）时：本机镜像好了就用镜像。llama-server 要从 SMB 读 1.1 GB 权重，
-     冷启动实测 136 s；同一份在本机盘上，起进程只要十几秒。镜像没好就在后台抄一份，这一次仍用共享盘。 */
-  if (info.source !== 'library') return info.folder;
-  /* 库根就在本机盘上（比如 F:\HMXK）时不再抄一份到用户目录：那份镜像只是给共享盘（SMB，读 1.1 GB 要两分钟）提速用的，
-     本机盘再抄一份既白占空间，又会让「库里换了小模型」被旧镜像挡住。 */
-  if (!/^\\\\/.test(info.folder)) return info.folder;
+  if (info.source === 'env' || !isNetworkDrive(info.folder)) return info.folder;
   const home = homeRoot();
-  if (mirrorReady(info.folder, home)) return home;
-  void mirrorPromptAssets(info.folder, home);
+  if (mirrorLocalReady(info.folder, home)) return home;
+  void mirrorPromptAssets(info.folder, home).catch(() => {});
   return info.folder;
 }
 
-/** 镜像的戳：抄的是谁、什么时候抄完的。 */
-const MIRROR_MARK = '.hhai-prompt.json';
-/** 正在抄的那一次，免得两个调用各抄一遍。 */
-/** @type {Promise<string> | null} */
+/** 镜像清单：记源目录与关键文件（server / 模型）的大小和 mtime，源换了目录或换了文件就不误用旧镜像。 */
+const MIRROR_MARK = 'mirror-manifest.json';
+/** 正在抄的那一次（只并同一份源→同一落点，避免两个调用各抄一遍）。 */
+/** @type {{ key: string, promise: Promise<string> } | null} */
 let mirroring = null;
 
-/** 用户目录那一份资产（`~/.hhai-studio/prompt`）：从共享盘抄过来的镜像就放这儿。 */
-function homeRoot() {
-  return join(process.env.HHAI_HOME || join(homedir(), '.hhai-studio'), 'prompt');
+function walkGgufSync(/** @type {string} */ at, /** @type {number} */ depth, /** @type {string[]} */ out) {
+  /** @type {import('node:fs').Dirent[]} */
+  let entries = [];
+  try { entries = readdirSync(at, { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    const full = join(at, entry.name);
+    if (entry.isDirectory() || entry.isSymbolicLink()) {
+      if (depth > 0 && isDirSync(full)) walkGgufSync(full, depth - 1, out);
+      continue;
+    }
+    if (entry.name.toLowerCase().endsWith('.gguf')) out.push(full);
+  }
 }
 
-/** 镜像能不能用：戳指向这份共享盘，且 llama-server 与至少一个 gguf 都在。 @param {string} shared @param {string} home */
-function mirrorReady(shared, home) {
+/** 指定目录自带的 llama-server（根目录、bin/、或 bin/ 与根目录下一层子目录）。只认目录本身，不看 PATH/环境变量。 */
+function serverInDir(/** @type {string} */ root) {
+  if (!root || !isDirSync(root)) return null;
+  const name = serverName();
+  for (const direct of [join(root, 'bin', name), join(root, name)]) {
+    if (isFileSync(direct)) return direct;
+  }
+  for (const at of [join(root, 'bin'), root]) {
+    /** @type {import('node:fs').Dirent[]} */
+    let entries = [];
+    try { entries = readdirSync(at, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const hit = join(at, entry.name, name);
+      if (isFileSync(hit)) return hit;
+    }
+  }
+  return null;
+}
+
+/** 指定目录自带的提示词模型：与运行时权重查找完全同一判据（只认 Qwen2.5-1.5B，不拿别的 gguf 顶替）。 */
+function modelInDir(/** @type {string} */ root) {
+  if (!root || !isDirSync(root)) return null;
+  /** @type {string[]} */
+  const found = [];
+  walkGgufSync(join(root, 'models'), 2, found);
+  if (!found.length) walkGgufSync(root, 1, found);
+  const matches = found.filter((p) => PRIMARY_MODEL.test(p));
+  if (!matches.length) return null;
+  matches.sort((a, b) => {
+    const ad = basename(a).toLowerCase() === DEFAULT_MODEL.file.toLowerCase() ? 0 : 1;
+    const bd = basename(b).toLowerCase() === DEFAULT_MODEL.file.toLowerCase() ? 0 : 1;
+    return ad - bd || a.localeCompare(b);
+  });
+  return matches[0];
+}
+
+/**
+ * 判定某个目录自带的提示词资产（同步；不看 PATH、`HHAI_LLAMA_SERVER` 或指针文件）。
+ * 供扫描接线决定是否自动把 `promptAssistant.optimize` 设为 `'local-qwen'`：只有 `ready` 才建议自动选；
+ * `hasModel && !hasServer` 说明库里有权重缺二进制，仍可记录 `promptFolder` 供一键安装补齐。
+ * @param {string} dir
+ * @returns {{ hasServer: boolean, hasModel: boolean, ready: boolean }}
+ */
+export function promptAssetsStatus(dir) {
+  if (!dir || typeof dir !== 'string' || !isDirSync(dir)) return { hasServer: false, hasModel: false, ready: false };
+  const hasServer = Boolean(serverInDir(dir));
+  const hasModel = Boolean(modelInDir(dir));
+  return { hasServer, hasModel, ready: hasServer && hasModel };
+}
+
+function fileStamp(/** @type {string} */ root, /** @type {string} */ file) {
   try {
+    const st = statSync(file);
+    return st.isFile() ? { rel: relative(root, file), size: st.size, mtimeMs: Math.round(st.mtimeMs) } : null;
+  } catch {
+    return null;
+  }
+}
+
+function sourceSignature(/** @type {string} */ shared) {
+  const server = serverInDir(shared);
+  const model = modelInDir(shared);
+  return { server: server ? fileStamp(shared, server) : null, model: model ? fileStamp(shared, model) : null };
+}
+
+/**
+ * 本地镜像自身就绪（只看本地文件与字符串比对，绝不同步 stat 网络路径——离线/睡着的 SMB 不会卡住调用线程）：
+ * 清单属于这份源、本地文件大小对得上、且运行器判据（server + 1.5B gguf）在镜像目录里都满足。
+ */
+function mirrorLocalReady(/** @type {string} */ shared, /** @type {string} */ home) {
+  try {
+    if (!shared || !home || !isDirSync(home)) return false;
     const mark = JSON.parse(readFileSync(join(home, MIRROR_MARK), 'utf8'));
-    if (String(mark.source ?? '').toLowerCase() !== String(shared).toLowerCase()) return false;
-    if (!existsSync(join(home, 'bin', serverName()))) return false;
-    return readdirSync(join(home, 'models')).some((one) => one.toLowerCase().endsWith('.gguf'));
+    if (!mark || typeof mark.source !== 'string' || !samePath(mark.source, shared)) return false;
+    if (!mark.server?.rel || !mark.model?.rel) return false;
+    if (!serverInDir(home) || !modelInDir(home)) return false;
+    const localServer = statSync(join(home, mark.server.rel));
+    const localModel = statSync(join(home, mark.model.rel));
+    return Boolean(localServer.isFile() && localServer.size === mark.server.size && localModel.isFile() && localModel.size === mark.model.size);
   } catch {
     return false;
   }
 }
 
-/**
- * 把共享盘上的资产（bin 与 models，不含 tmp）抄到本机盘，抄完写戳。不阻塞调用方：抄不成只是没有镜像。
- * @param {string} shared @param {string} [home]
- * @returns {Promise<string>} 镜像目录，抄不成时空串
- */
-export function mirrorPromptAssets(shared, home = homeRoot()) {
-  if (mirroring) return mirroring;
-  if (process.platform !== 'win32' || !shared) return Promise.resolve('');
-  if (mirrorReady(shared, home)) return Promise.resolve('');
-  mirroring = (async () => {
-    let failed = false;
-    for (const part of ['bin', 'models']) {
-      const ok = await new Promise((done) => {
-        const child = spawn('robocopy', [join(shared, part), join(home, part), '/E', '/MT:8', '/NFL', '/NDL', '/NJH', '/NJS', '/R:1', '/W:1'], {
-          windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'],
-        });
-        child.on('error', () => done(false));
-        child.on('exit', (code) => done(code !== null && code <= 7));
-      });
-      if (!ok) failed = true;
-    }
-    mirroring = null;
-    if (failed) return '';
-    try {
-      mkdirSync(home, { recursive: true });
-      writeFileSync(join(home, MIRROR_MARK), `${JSON.stringify({ source: shared, at: new Date().toISOString() }, null, 2)}\n`);
-    } catch { /* 戳写不下去：下次再抄一遍 */ }
-    return home;
-  })();
-  return mirroring;
+function readMirrorManifest(/** @type {string} */ home) {
+  try { return JSON.parse(readFileSync(join(home, MIRROR_MARK), 'utf8')); } catch { return null; }
 }
 
-/** 指向「提示词助手资产在哪」的那个小文件（与 prefs.json 同一个 home 目录）。 */
-function pointerFile() {
-  return join(process.env.HHAI_HOME || join(homedir(), '.hhai-studio'), 'prompt-home.json');
+function updateMirrorPointer(/** @type {string} */ shared, /** @type {string} */ home, /** @type {boolean} */ srcNet) {
+  /* 只有源是网络盘才调用：当前指针指着网络盘（或还没有指针）时，镜像好了把指针切到本地镜像 */
+  const cur = pointerFileRaw();
+  if ((cur && isNetworkDrive(cur)) || (!cur && srcNet)) setPromptHome(home);
 }
 
-/** 指针文件里写的目录；没有、坏了、或那个目录已经不在了，都当没写。 */
-export function promptHomePointer() {
+/** 复制文件到目标（同盘先试硬链接，跨盘或失败退回复制流），先写临时文件再改名，不留半截 gguf。 */
+async function copyFileAtomic(/** @type {string} */ src, /** @type {string} */ dest) {
+  await mkdir(dirname(dest), { recursive: true });
+  const tmp = `${dest}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.part`;
   try {
-    const said = JSON.parse(readFileSync(pointerFile(), 'utf8'));
-    const folder = said && typeof said.folder === 'string' ? said.folder : '';
-    if (folder && existsSync(join(folder, 'bin')) || folder && existsSync(join(folder, 'models'))) return folder;
-  } catch { /* 没有这个文件 */ }
-  return '';
+    try {
+      await link(src, tmp);
+    } catch {
+      await rm(tmp, { force: true });
+      await copyFile(src, tmp);
+    }
+    await rm(dest, { force: true });
+    await rename(tmp, dest);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+/** 把源目录里已有的 server（含 bin/ 与 exe 旁边的 DLL）复制到目标本地目录；不往源目录写任何东西。 */
+async function copyServerFrom(/** @type {string} */ srcRoot, /** @type {string} */ destRoot) {
+  if (isDirSync(join(srcRoot, 'bin'))) {
+    await cp(join(srcRoot, 'bin'), join(destRoot, 'bin'), { recursive: true, force: true });
+  }
+  const srv = serverInDir(srcRoot);
+  if (!srv) return;
+  const rel = relative(srcRoot, srv);
+  await copyFileAtomic(srv, join(destRoot, rel));
+  /** @type {string[]} */
+  let names = [];
+  try { names = readdirSync(dirname(srv)); } catch { names = []; }
+  for (const name of names) {
+    if (!name.toLowerCase().endsWith('.dll')) continue;
+    const from = join(dirname(srv), name);
+    if (!isFileSync(from)) continue;
+    const to = join(destRoot, dirname(rel), name);
+    try { if (isFileSync(to) && statSync(to).size === statSync(from).size) continue; } catch { /* 复制 */ }
+    await copyFileAtomic(from, to);
+  }
+}
+
+async function performMirror(/** @type {string} */ shared, /** @type {string} */ home, /** @type {boolean} */ srcNet) {
+  try {
+    const sig = sourceSignature(shared);
+    const old = readMirrorManifest(home);
+    const upToDate = mirrorLocalReady(shared, home) && sig.server && sig.model
+      && old?.server?.size === sig.server.size && old?.server?.mtimeMs === sig.server.mtimeMs
+      && old?.model?.size === sig.model.size && old?.model?.mtimeMs === sig.model.mtimeMs;
+    if (upToDate) {
+      updateMirrorPointer(shared, home, srcNet);
+      return home;
+    }
+    if (!sig.server || !sig.model) {
+      /* 源暂时读不到时：本地已有这份源的完整镜像就继续用，但不更新成残缺状态 */
+      return mirrorLocalReady(shared, home) ? home : '';
+    }
+    try { rmSync(join(home, MIRROR_MARK), { force: true }); } catch { /* 写不进去时后面也会如实失败 */ }
+    await mkdir(home, { recursive: true });
+    await copyServerFrom(shared, home);
+    const modelDest = join(home, sig.model.rel);
+    /* 只抄运行时真正需要的那一个 1.5B gguf（绝不 robocopy 整个 models/ 把几十 GB 搬上 C 盘） */
+    const already = isFileSync(modelDest) ? statSync(modelDest).size : 0;
+    if (already !== sig.model.size) await copyFileAtomic(join(shared, sig.model.rel), modelDest);
+    if (!serverInDir(home) || !modelInDir(home)) return '';
+    const manifest = JSON.stringify({ version: 1, source: shared, at: new Date().toISOString(), server: sig.server, model: sig.model }, null, 2);
+    try {
+      const tmp = `${join(home, MIRROR_MARK)}.${process.pid}.tmp`;
+      writeFileSync(tmp, `${manifest}\n`);
+      renameSync(tmp, join(home, MIRROR_MARK));
+    } catch {
+      writeFileSync(join(home, MIRROR_MARK), `${manifest}\n`);
+    }
+    if (!mirrorLocalReady(shared, home)) return '';
+    updateMirrorPointer(shared, home, srcNet);
+    return home;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 把**网络盘**上的提示词资产（bin 与运行时需要的那个 gguf）镜像到本机 `homeRoot()`。本机盘库或空目录直接返回 `''`，
+ * 绝不复制/robocopy；后台调用也永远不会抛出未处理拒绝（抄不成只是返回空串）。
+ * @param {string} shared @param {string} [home] @param {{ network?: boolean }} [options]
+ * @returns {Promise<string>} 就绪的镜像目录，跳过或失败时返回空串
+ */
+export function mirrorPromptAssets(shared, home = homeRoot(), options = {}) {
+  const srcNet = options?.network ?? isNetworkDrive(shared);
+  if (process.platform !== 'win32' || !shared || !srcNet) return Promise.resolve('');
+  const key = `${pathKey(shared)}->${pathKey(home)}`;
+  if (mirroring?.key === key) return mirroring.promise;
+  const prev = mirroring?.promise ?? Promise.resolve('');
+  let tracked = /** @type {Promise<string>} */ (prev.then(() => performMirror(shared, home, srcNet), () => performMirror(shared, home, srcNet)));
+  tracked = tracked.catch(() => '').finally(() => {
+    if (mirroring?.promise === tracked) mirroring = null;
+  });
+  mirroring = { key, promise: tracked };
+  return tracked;
 }
 
 /**
@@ -177,93 +363,36 @@ const IDLE_MS = 10 * 60 * 1000;
 /** @type {NodeJS.Timeout | null} */
 let idleTimer = null;
 
-/**
- * 问一个路径在不在（文件）。
- * @param {string} path
- */
-async function fileAt(path) {
-  try {
-    return (await stat(path)).isFile() ? path : null;
-  } catch {
-    return null;
-  }
+/** 环境变量 `HHAI_LLAMA_SERVER` 指定的 llama-server：必须是真实存在的文件才算。 */
+function envServer() {
+  const named = String(process.env.HHAI_LLAMA_SERVER ?? '').trim();
+  return named && isFileSync(named) ? named : null;
 }
 
-/** 自己的目录里那个 llama-server（先找 bin/，再找 bin/ 下面一层、资产目录下面一层，zip 解出来的层级不固定）。 */
-async function findOwnServer() {
-  const root = promptRoot();
-  const direct = await fileAt(join(root, 'bin', serverName()));
-  if (direct) return direct;
-  for (const at of [join(root, 'bin'), root]) {
-    let entries = [];
-    try {
-      entries = await readdir(at, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const hit = await fileAt(join(at, entry.name, serverName()));
-      if (hit) return hit;
-    }
-  }
-  return null;
-}
-
-/** PATH 里的 llama-server（用户自己装过一份的话，直接用，不再下载）。 */
+/** `HHAI_LLAMA_SERVER`（校验存在）→ PATH 里的 llama-server（用户自己装过一份的话，直接用，不再下载）。 */
 function pathServer() {
-  if (process.env.HHAI_LLAMA_SERVER) return process.env.HHAI_LLAMA_SERVER;
+  const fromEnv = envServer();
+  if (fromEnv) return fromEnv;
   const dirs = String(process.env.PATH ?? '').split(process.platform === 'win32' ? ';' : ':');
   const name = serverName();
-  return dirs.map((dir) => join(dir, name)).find((path) => existsSync(path)) ?? null;
-}
-
-/**
- * 权重：环境变量 → `models/` 里那份 Qwen2.5-1.5B（两层内都找，文件名大小写/分隔符随意）；
- * 没有就返回 null，让上层去下这一份。别的 .gguf 一概不认——宁可重下，也不静默降级。
- * 谁把权重按型号分了子目录，也照样认。
- */
-async function findModel() {
-  if (process.env.HHAI_PROMPT_MODEL) return process.env.HHAI_PROMPT_MODEL;
-  const root = promptRoot();
-  /** @type {string[]} */
-  const found = [];
-  /** @param {string} at @param {number} depth */
-  const walk = async (at, depth) => {
-    let entries = [];
-    try {
-      entries = await readdir(at, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (depth > 0) await walk(join(at, entry.name), depth - 1);
-        continue;
-      }
-      if (entry.name.toLowerCase().endsWith('.gguf')) found.push(join(at, entry.name));
-    }
-  };
-  await walk(join(root, 'models'), 2);
-  if (!found.length) await walk(root, 1);
-  if (!found.length) return null;
-  return found.find((path) => PRIMARY_MODEL.test(path)) ?? null;
+  return dirs.map((dir) => join(dir, name)).find((path) => isFileSync(path)) ?? null;
 }
 
 /** 现在的状态：有没有二进制、有没有权重、在不在跑、装到哪一步、资产是哪一份（页面照着说）。 */
 export async function promptState() {
   const info = promptRootInfo();
-  const own = await findOwnServer();
-  const server = process.env.HHAI_LLAMA_SERVER && await fileAt(process.env.HHAI_LLAMA_SERVER) || own || pathServer();
-  const model = await findModel();
+  const root = promptRoot();
+  const own = serverInDir(root);
+  const server = envServer() || own || pathServer();
+  const model = process.env.HHAI_PROMPT_MODEL || modelInDir(root);
   return {
     ok: true,
     platform: process.platform,
     server: server ?? null,
     model,
     modelId: DEFAULT_MODEL.id,
-    /** 资产目录（模型库里那一份就是 `MX\llm`） */
-    folder: info.folder,
+    /** 实际使用的资产目录（本机库就是库目录；网络盘镜像就绪后是本地镜像目录） */
+    folder: root,
     /** 'library' = 扫描模型总目录认出的那一份，换电脑跟着库走 */
     source: info.source,
     ready: Boolean(server && model),
@@ -390,33 +519,105 @@ async function releases() {
   throw new Error(last ?? 'release list failed');
 }
 
-/** 装：二进制 + 权重。同一时间只跑一个；装好了再点就是重装。 */
+function prefsPromptFolder() {
+  try {
+    const raw = JSON.parse(readFileSync(join(studioHomeDir(), 'prefs.json'), 'utf8'));
+    return raw && typeof raw.promptFolder === 'string' ? raw.promptFolder.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+const failJob = (/** @type {unknown} */ error) => {
+  job = { phase: 'failed', done: job?.done ?? 0, total: job?.total ?? 0, error: error instanceof Error ? error.message : String(error) };
+};
+
+/**
+ * 装：二进制 + 权重。安装目录**永远**是本地 `studioHomeDir()/prompt`（绝不往模型库里写文件或解压）：
+ * - 本地来源已经 server + 模型齐全：直接把指针指到那份本地目录，`done`（0 下载 0 复制）；
+ * - 库里只有 gguf 缺二进制（或有二进制缺 gguf）：把已有那部分复制/硬链接到本地 home，只下载缺的那部分；
+ * - 任何 mkdir / 解压 / 下载 / 复制异常都落到 `job.phase === 'failed'`，绝不让未处理拒绝逃逸到 Electron 主进程，
+ *   失败后再点一次即可重试。
+ */
 export function promptInstall() {
-  if (job && job.phase !== 'done' && job.phase !== 'failed') return promptState();
+  if (job && (job.phase === 'server' || job.phase === 'model' || job.phase === 'unpack')) return promptState();
+  if (process.platform !== 'win32') {
+    job = { phase: 'failed', done: 0, total: 0, error: '本地提示词助手安装目前仅支持 Windows' };
+    return promptState();
+  }
   job = { phase: 'server', done: 0, total: 0 };
-  void (async () => {
-    const root = promptRoot();
-    const work = join(root, 'tmp');
-    await mkdir(join(root, 'bin'), { recursive: true });
-    await mkdir(join(root, 'models'), { recursive: true });
-    await mkdir(work, { recursive: true });
+  const workPromise = (async () => {
     try {
-      if (!(await findOwnServer()) && !pathServer()) {
+      const target = homeRoot();
+      /** @type {string[]} */
+      const sources = [];
+      const addSource = (/** @type {string} */ dir) => {
+        if (!dir || samePath(dir, target) || sources.some((one) => samePath(one, dir))) return;
+        if (!isDirSync(dir)) return;
+        sources.push(dir);
+      };
+      addSource(promptHomePointer());
+      addSource(prefsPromptFolder());
+      addSource(process.env.HHAI_PROMPT_HOME || '');
+
+      /* 本地 home 已经齐了：指针指回本地 home 即可 */
+      if (serverInDir(target) && modelInDir(target)) {
+        setPromptHome(target);
+        job = { phase: 'done', done: 1, total: 1 };
+        return;
+      }
+      /* 来源是本机盘且已完整就绪：直接用那份源目录，0 下载（网络盘来源则继续把文件落到本地 target） */
+      for (const src of sources) {
+        if (!isNetworkDrive(src) && promptAssetsStatus(src).ready) {
+          setPromptHome(src);
+          job = { phase: 'done', done: 1, total: 1 };
+          return;
+        }
+      }
+
+      await mkdir(target, { recursive: true });
+      await mkdir(join(target, 'bin'), { recursive: true });
+      await mkdir(join(target, 'models'), { recursive: true });
+      const work = join(target, 'tmp');
+      await mkdir(work, { recursive: true });
+
+      /* 二进制：先看 target 自己或 PATH/HHAI_LLAMA_SERVER 有没有；没有先从来源目录搬，最后才下载 Windows zip */
+      if (!serverInDir(target) && !pathServer()) {
+        for (const src of sources) {
+          if (!serverInDir(src)) continue;
+          await copyServerFrom(src, target);
+          if (serverInDir(target)) break;
+        }
+      }
+      if (!serverInDir(target) && !pathServer()) {
+        job = { phase: 'server', done: 0, total: 0 };
         const list = await releases();
-        const asset = pickWindowsAsset(list, process.platform === 'win32' ? 'vulkan' : 'cpu');
-        if (!asset) throw new Error('no windows build in the latest releases');
+        const asset = pickWindowsAsset(list, 'vulkan');
+        if (!asset) throw new Error('最新 llama.cpp release 里没有 Windows 安装包');
         const zip = join(work, asset.name);
         const urls = GH_MIRRORS.map((mirror) => (mirror ? `${mirror}https://github.com/ggml-org/llama.cpp/releases/download/${asset.tag}/${asset.name}` : asset.url));
         await downloadFrom(urls, zip, (done, total) => { job = { phase: 'server', done, total }; });
         job = { phase: 'unpack', done: 1, total: 1 };
-        await unzip(zip, join(root, 'bin'));
+        await unzip(zip, join(target, 'bin'));
         await rm(zip, { force: true });
-        if (!(await findOwnServer())) throw new Error('llama-server not found after unpack');
+        if (!serverInDir(target)) throw new Error('解压后仍找不到 llama-server');
       }
-      const model = await findModel();
-      if (!model) {
+
+      /* 权重：target 已有就用；来源目录有 1.5B 权重就复制/硬链接到本地 target；都没有才下载 1.5B */
+      job = { phase: 'model', done: modelInDir(target) ? 1 : 0, total: modelInDir(target) ? 1 : DEFAULT_MODEL.bytes };
+      if (!modelInDir(target)) {
+        for (const src of sources) {
+          const mdl = modelInDir(src);
+          if (!mdl) continue;
+          await copyFileAtomic(mdl, join(target, relative(src, mdl)));
+          if (modelInDir(target)) break;
+        }
+      }
+      if (!modelInDir(target)) {
+        job = { phase: 'model', done: 0, total: DEFAULT_MODEL.bytes };
         const urls = process.env.HHAI_PROMPT_MODEL_URL ? [process.env.HHAI_PROMPT_MODEL_URL] : DEFAULT_MODEL.urls;
-        const dest = join(root, 'models', DEFAULT_MODEL.file);
+        const dest = join(target, 'models', DEFAULT_MODEL.file);
+        await mkdir(dirname(dest), { recursive: true });
         const part = `${dest}.part`;
         await downloadFrom(urls, part, (done, total) => { job = { phase: 'model', done, total: total || DEFAULT_MODEL.bytes }; });
         /* 下下来的比清单上少一截就是没下完（断在半路又被当成下完了）：宁可报错，也不拿一个残废的权重去跑 */
@@ -425,11 +626,15 @@ export function promptInstall() {
         await rm(dest, { force: true });
         await rename(part, dest);
       }
+      if (!serverInDir(target) && !pathServer()) throw new Error('安装后仍找不到可用的 llama-server');
+      if (!modelInDir(target)) throw new Error('安装后仍找不到 Qwen2.5-1.5B 权重');
+      setPromptHome(target);
       job = { phase: 'done', done: 1, total: 1 };
     } catch (error) {
-      job = { phase: 'failed', done: job?.done ?? 0, total: job?.total ?? 0, error: error instanceof Error ? error.message : String(error) };
+      failJob(error);
     }
   })();
+  void workPromise.catch(failJob);
   return promptState();
 }
 
@@ -448,38 +653,54 @@ async function freePort() {
   throw new Error('no free port');
 }
 
-/** 把子进程起起来，等它说 health 好了。 */
-async function start() {
-  /* 已经起着的：等它这一份加载完再用。以前这里直接返回，对话框一开就 warm、人紧接着点「优化」时，
-     后来的人拿着一个还在加载的进程就去请求，会被判成失败 —— 明明再等十几秒就能出结果 */
-  if (running) {
-    await running.ready;
-    if (!running) throw new Error('model did not start');
-    return running;
-  }
+/** 正在启动的那一份共享 Promise：并发的 warm / optimize 只起一个 llama-server。 */
+/** @type {Promise<{ child: import('node:child_process').ChildProcess, port: number, log: string, ready: Promise<unknown> }> | null} */
+let starting = null;
+
+/** @param {{ spawn?: typeof spawn, fetch?: typeof fetch, freePort?: () => Promise<number>, pollMs?: number, timeoutMs?: number }} deps */
+async function launch(deps) {
   const state = await promptState();
   if (!state.server || !state.model) throw new Error('not-installed');
-  const port = await freePort();
-  const child = spawn(/** @type {string} */ (state.server), serverArgs(/** @type {string} */ (state.model), port), {
-    windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const port = deps.freePort ? await deps.freePort() : await freePort();
+  /** @type {import('node:child_process').ChildProcess} */
+  let child;
+  try {
+    child = (deps.spawn ?? spawn)(/** @type {string} */ (state.server), serverArgs(/** @type {string} */ (state.model), port), {
+      windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    throw new Error(`llama-server 启动失败：${error instanceof Error ? error.message : String(error)}`);
+  }
   /** @type {{ child: import('node:child_process').ChildProcess, port: number, log: string, ready: Promise<unknown> }} */
   const entry = { child, port, log: '', ready: Promise.resolve() };
   const keep = (/** @type {unknown} */ chunk) => { entry.log = (entry.log + String(chunk)).slice(-4000); };
   child.stdout?.on('data', keep);
   child.stderr?.on('data', keep);
-  child.once('exit', () => { if (running === entry) running = null; });
+  const fetchImpl = deps.fetch ?? globalThis.fetch;
+  const pollMs = deps.pollMs ?? 600;
+  const timeoutMs = deps.timeoutMs ?? 300_000;
+  let failEarly = (/** @type {Error} */ _error) => {};
+  const early = new Promise((_, reject) => { failEarly = reject; });
+  early.catch(() => {});
+  /* spawn ENOENT 等错误走异步 error 事件：必须接住，否则 uncaughtException 会直接带走 Electron 主进程 */
+  child.once('error', (err) => {
+    entry.log = (entry.log + `\n${err?.message ?? err}`).slice(-4000);
+    if (running === entry) running = null;
+    failEarly(new Error(`llama-server 启动失败：${err?.message ?? err}`));
+  });
+  child.once('exit', (code) => {
+    if (running === entry) running = null;
+    failEarly(new Error(`llama-server 启动后退出了（代码 ${code}）${entry.log ? `：${entry.log.trim().split('\n').slice(-3).join(' / ')}` : ''}`));
+  });
   running = entry;
-  /* 就绪的这一份同时给后来的人等（warm 与「优化」不打架）；失败就把这一份收掉，下一次重新起 */
-  entry.ready = (async () => {
-    /* 首次加载要读近 1 GB 权重，碰上杀毒扫描 / 磁盘忙会慢到一两分钟（实测有过 121 s），
-       所以给到 5 分钟；进程自己退了就立刻判失败，不干等 */
-    const started = Date.now();
-    const until = started + 300_000;
+  const started = Date.now();
+  const until = started + timeoutMs;
+  const poll = (async () => {
+    /* 首次加载要读近 1 GB 权重，碰上杀毒扫描 / 磁盘忙会慢到一两分钟（实测有过 121 s），给到 5 分钟；进程退了就立刻判失败 */
     while (Date.now() < until) {
-      if (!running) break;
+      if (running !== entry) throw new Error('model did not start');
       try {
-        const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) });
+        const response = await fetchImpl(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2000) });
         if (response.ok) {
           const body = await response.json().catch(() => ({}));
           if (body?.status === 'ok' || body?.status === 'no slot available') return entry;
@@ -487,14 +708,60 @@ async function start() {
       } catch {
         /* 还在起，接着等 */
       }
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      if (running !== entry) throw new Error('model did not start');
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
     stop();
     const waited = Math.round((Date.now() - started) / 1000);
     throw new Error(`model did not start（等了 ${waited} s）${entry.log ? `: ${entry.log.trim().split('\n').slice(-3).join(' / ')}` : ''}`);
   })();
+  entry.ready = Promise.race([early, poll]).catch((error) => {
+    if (running === entry) {
+      running = null;
+      try { child.kill(); } catch { /* 已经没了 */ }
+    }
+    throw error;
+  });
+  entry.ready.catch(() => {});
   await entry.ready;
   return entry;
+}
+
+function withStartSignal(/** @type {Promise<any>} */ promise, /** @type {AbortSignal | undefined} */ signal) {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new Error('aborted'));
+  return new Promise((resolve, reject) => {
+    const cleanup = () => signal.removeEventListener('abort', onAbort);
+    const onAbort = () => { cleanup(); reject(signal.reason ?? new Error('aborted')); };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { cleanup(); resolve(value); },
+      (error) => { cleanup(); reject(error); },
+    );
+  });
+}
+
+/**
+ * 把子进程起起来，等它说 health 好了（单飞：running 活着就等它；starting 在途就共享同一个 Promise）。
+ * 单个调用方自己的 `signal` 只取消它这一份等待，不杀掉大家共享的启动，避免取消后状态卡死。
+ * @param {{ signal?: AbortSignal, deps?: { spawn?: typeof spawn, fetch?: typeof fetch, freePort?: () => Promise<number>, pollMs?: number, timeoutMs?: number } }} [options]
+ */
+export function start(options = {}) {
+  const signal = options?.signal;
+  const deps = options?.deps ?? {};
+  if (running) {
+    return withStartSignal(running.ready.then(() => {
+      if (!running) throw new Error('model did not start');
+      return running;
+    }), signal);
+  }
+  if (!starting) {
+    const p = launch(deps);
+    starting = p;
+    const clear = () => { if (starting === p) starting = null; };
+    p.then(clear, clear);
+  }
+  return withStartSignal(starting, signal);
 }
 
 /** 关掉子进程（页面关窗、空闲超时都走这里）。 */
@@ -552,7 +819,7 @@ export async function promptWarm() {
  * 区别只在系统提示词由调它的人给：AI 页的「提示词助手」（studio/server/ai/prompt.mjs 的
  * `local-qwen` 那一档）要把自己的技能要求（skills.mjs 的优化技能）当系统提示词，
  * 翻译与反推也各有各的说法 —— 那几件事不能用写死的那一条 SYSTEM。
- * @param {{ messages: { role: string, content: unknown }[], maxTokens?: number, temperature?: number }} request
+ * @param {{ messages: { role: string, content: unknown }[], maxTokens?: number, temperature?: number, signal?: AbortSignal }} request
  * @returns {Promise<{ ok: boolean, text: string, reason: string, detail?: string }>}
  */
 export async function promptChat(request) {
@@ -562,7 +829,7 @@ export async function promptChat(request) {
   if (!state.server || !state.model) return { ok: false, text: '', reason: 'not-installed' };
   let entry;
   try {
-    entry = await start();
+    entry = await start({ signal: request?.signal });
   } catch (error) {
     return { ok: false, text: '', reason: 'start-failed', detail: error instanceof Error ? error.message : String(error) };
   }
@@ -593,7 +860,7 @@ export async function promptChat(request) {
 
 /**
  * 一句话 → 一条更好的提示词。
- * @param {{ text?: string, tone?: string }} [request]
+ * @param {{ text?: string, tone?: string, signal?: AbortSignal }} [request]
  */
 export async function promptOptimize(request) {
   const text = String(request?.text ?? '').trim();
@@ -602,7 +869,7 @@ export async function promptOptimize(request) {
   if (!state.server || !state.model) return { ok: false, text: '', reason: 'not-installed' };
   let entry;
   try {
-    entry = await start();
+    entry = await start({ signal: request?.signal });
   } catch (error) {
     return { ok: false, text: '', reason: 'start-failed', detail: error instanceof Error ? error.message : String(error) };
   }

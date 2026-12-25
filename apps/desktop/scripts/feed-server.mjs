@@ -77,7 +77,9 @@ export function createFeedServer({ dir, version, installer, sha512, log = () => 
   return createServer((req, res) => {
     const started = Date.now();
     const url = new URL(req.url ?? '/', 'http://localhost');
-    const path = decodeURIComponent(url.pathname);
+    let path;
+    try { path = decodeURIComponent(url.pathname); }
+    catch { res.writeHead(400).end('bad request'); return; }
     const host = req.headers.host ?? 'localhost';
     const proto = (req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim() || 'http';
     const base = `${proto}://${host}`;

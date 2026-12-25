@@ -11,12 +11,12 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Handle, NodeResizeControl, NodeResizer, NodeToolbar, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import {
-  AlignLeft, AudioLines, BookmarkPlus, Bot, Box, Clapperboard, Columns2, Download, FileQuestion, Film, Image as ImageIcon, Layers, LayoutGrid, Loader2, Maximize2, Mic, Music, PenLine, Play, Plus, Scissors,
+  AlignLeft, AudioLines, BookmarkPlus, Bot, Box, Clapperboard, Columns2, FileQuestion, Film, Image as ImageIcon, Layers, LayoutGrid, Loader2, Maximize2, Mic, Music, PenLine, Play, Plus, Scissors,
   Square, Type as TypeIcon, Ungroup, Upload, UserRound, Video, Waves, X,
 } from 'lucide-react';
 import { api } from '@/api';
 import { useT } from '@/i18n';
-import { CARD_H, MAKE_MEDIA, NOTE_H, NOTE_W, type CanvasNode, type GroupColor } from '@/lib/canvas';
+import { CARD_H, MAKE_MEDIA, NOTE_H, NOTE_W, meshFacesOf, type CanvasNode, type GroupColor } from '@/lib/canvas';
 import type { WorkspaceResource } from '@/lib/workspace-resources';
 import { Tooltip } from '../Tooltip';
 import { fileCardWidth, useBoard, type CutNode, type FileNode, type FrameNode, type MakeNode, type NoteNode, type ToolNode, type UploadStatus } from './board';
@@ -27,6 +27,7 @@ import { CanvasVideo } from './video';
 import { CompareSlider } from '../ai/CompareSlider';
 import { CompareVideo } from '../ai/CompareVideo';
 import { useCompareShown } from './compare';
+import { MeshCard, useGlbUpload } from './MeshCard';
 
 /** below this zoom a node is only its outline (its picture, its words are not drawn) */
 export const FAR = 0.35;
@@ -337,7 +338,7 @@ function Against({ before, after, kind = 'image', children }: { before?: string;
         </button>
       ) : null}
       {comparable && on ? (
-        <div className="absolute inset-0 p-2">
+        <div className="nodrag nowheel absolute inset-0 p-2">
           {kind === 'video'
             ? <CompareVideo before={before!} after={after!} beforeLabel={t('canvas.compare.before')} afterLabel={t('canvas.compare.after')} />
             : <CompareSlider before={before!} after={after!} beforeLabel={t('canvas.compare.before')} afterLabel={t('canvas.compare.after')} />}
@@ -740,9 +741,9 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
   const versions = data.versions ?? [];
   const file = data.path ? board.fileOf(data.path) : null;
   const mesh = data.tool === 'model3d' ? data.asset : undefined;
-  const meshUrl = mesh && board.projectId ? api.model3dAssetUrl(board.projectId, mesh) : undefined;
   const scale = data.toolOpts?.scale ?? 2;
-  const meta = data.tool === 'upscale' ? `×${scale}` : data.toolOpts?.faces ? `${data.toolOpts.faces}` : null;
+  const meta = data.tool === 'upscale' ? `×${scale}` : `${Math.round(meshFacesOf(data.toolOpts) / 1000)}k`;
+  const glb = useGlbUpload(id);
   /* 超分过的这一份对着超分前的那一份：接进来的第一张图（或第一段片子）是「前」，做出来的是「后」 */
   const sourceInput = data.tool === 'upscale' ? board.inputs(id).find((i) => i.path && (i.media === 'image' || i.media === 'video')) : undefined;
   const resultKind: 'image' | 'video' = (file?.kind ?? sourceInput?.media) === 'video' ? 'video' : 'image';
@@ -754,21 +755,8 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
       <ToolPanel id={id} data={data} />
       <Frame id={id} selected={selected} icon={Icon} title={data.title ?? t(`canvas.tool.${data.tool}`).replace('{n}', String(n))} meta={meta} by={data.by} stack={versions.length}>
         <div className="relative h-full w-full">
-          {mesh && meshUrl ? (
-            <div className="flex h-full w-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <Box size={46} strokeWidth={1.3} className="text-[var(--cv-label)]" />
-              <span className="max-w-full truncate text-[13px] text-[var(--cv-label)]" title={mesh.file}>{mesh.file}</span>
-              <div className="flex items-center gap-2">
-                <a href={meshUrl} target="_blank" rel="noreferrer" onClick={(event) => event.stopPropagation()}
-                  className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-[var(--cv-line-hover)] px-3 text-[12px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-hover)]">
-                  <Play size={10} />{t('canvas.tool.open')}
-                </a>
-                <a href={api.model3dAssetUrl(board.projectId!, mesh, true)} download onClick={(event) => event.stopPropagation()}
-                  className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-[var(--cv-line-hover)] px-3 text-[12px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-hover)]">
-                  <Download size={11} />{t('canvas.tool.download')}
-                </a>
-              </div>
-            </div>
+          {mesh ? (
+            <MeshCard id={id} asset={mesh} />
           ) : file ? (
             <Against before={before} after={after} kind={resultKind}>
               <Shown id={id} file={file} selected={selected} />
@@ -776,13 +764,14 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
           ) : (
             <Empty icon={Icon} tries={fed || run ? undefined : data.tool === 'upscale' ? (
               <>
-                <TryLine icon={ImageIcon} label={t('canvas.tool.tryPicture')} onClick={() => board.upload(id, 'input')} />
+                <TryLine icon={ImageIcon} label={t('canvas.tool.tryPicture')} onClick={() => board.pick(id)} />
                 <TryLine icon={Upload} label={t('canvas.tool.tryUpload')} onClick={() => board.upload(id, 'input')} />
               </>
             ) : (
               <>
-                <TryLine icon={ImageIcon} label={t('canvas.tool.tryPicture')} onClick={() => board.upload(id, 'input')} />
+                <TryLine icon={ImageIcon} label={t('canvas.tool.tryPicture')} onClick={() => board.pick(id)} />
                 <TryLine icon={Upload} label={t('canvas.tool.tryUpload')} onClick={() => board.upload(id, 'input')} />
+                <TryLine icon={Box} label={t('canvas.tool.uploadGlb')} onClick={glb.upload} />
               </>
             )} />
           )}
@@ -811,7 +800,7 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
           {run ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[12.5px] text-white/90 backdrop-blur-[2px]">
               <Loader2 size={20} className="animate-spin" />
-              <span>{t(`canvas.tool.running.${data.tool}`)} <Elapsed since={run.started} /></span>
+              <span>{t(`canvas.tool.running.${data.tool}`)} <Elapsed since={run.started} />{typeof run.percent === 'number' && run.percent > 0 ? ` · ${Math.round(run.percent)}%` : ''}</span>
               <button type="button" onClick={(event) => { event.stopPropagation(); board.stop(id); }}
                 className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-white/25 px-3 text-[12px] transition hover:bg-white/10">
                 <Square size={9} />{t('canvas.make.stop')}

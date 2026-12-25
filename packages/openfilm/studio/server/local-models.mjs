@@ -39,7 +39,7 @@ import { GetError, VERBS, runGet } from './get.mjs';
 import { modelBuiltIn, modelBytesHere, modelEntries, modelEntry, modelFailed, modelFetching, modelOn, modelReady, removeModel, setModelOn } from '../../src/local-models.mjs';
 import { defaultModelRoot, externalModels } from '../../src/local-weights.mjs';
 import { discoverLibrary, familyKind, modelPathOf, modelProblem, scanId, scanModels as scanRegistry, scanRef } from '../../src/model-registry.mjs';
-import { findLibraryRoots, libraryFileIn, looksLikePromptAssets, pickLibraryRoot, rebaseToRoot, wireLibrary } from './library-wiring.mjs';
+import { findLibraryRoots, libraryFileIn, looksLikeLibrary, looksLikePromptAssets, pickLibraryRoot, rebaseToRoot, wireLibrary } from './library-wiring.mjs';
 import { mirrorPromptAssets, setPromptHome } from '../../src/prompt-optimizer.mjs';
 import { familyOf, forgetScans } from './sfx-weights.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
@@ -1042,7 +1042,8 @@ function scanFolder(dir, kind) {
  * @param {ReturnType<typeof readPrefs>} [prefs] 已读到的快照；给了就不再重复读盘（选中 PUT 用它把校验与写入合成一次读取）
  * @returns {ScanModel[]}
  */
-function scanModels(kind, prefs = readPrefs()) {
+/** @param {string | null | undefined} kind @param {ReturnType<typeof readPrefs>} [prefs] @param {{ fresh?: boolean }} [opts] */
+function scanModels(kind, prefs = readPrefs(), opts = {}) {
   const byKind = prefs.modelFoldersByKind ?? {};
   /* 有 kind：只用该类自己的根目录/文件夹（三类互不串）；无 kind（旧请求）：全局 + 各类合并，向后兼容且一次看全 */
   const roots = kind
@@ -1052,7 +1053,7 @@ function scanModels(kind, prefs = readPrefs()) {
   const claimed = new Set(externalModels().flatMap((m) => m.files.map((f) => f.path)));
   /** @type {Map<string, ScanModel>} */
   const seen = new Map();
-  for (const one of scanRegistry({ roots, ...(kind ? { kind } : {}) }).entries) {
+  for (const one of scanRegistry({ roots, ...(kind ? { kind } : {}), ...(opts.fresh ? { fresh: true } : {}) }).entries) {
     const abs = join(one.root, ...one.relPath.split('/'));
     const use = familyKind(one.family);
     if (!use || claimed.has(abs) || seen.has(abs)) continue;
@@ -1085,14 +1086,14 @@ function sameScan(a, b) {
  * @param {string} [kind] 按 kind 取该类自己的目录/模型；省略则取旧的全局那份
  * @returns {Promise<Record<string, unknown>>}
  */
-async function foldersState(kind) {
+async function foldersState(kind, opts = {}) {
   const prefs = readPrefs();
   const byKind = prefs.modelFoldersByKind ?? {};
   const one = kind ? (byKind[kind] ?? { root: null, folders: [], selected: null, runtime: null }) : null;
   const root = kind ? (one?.root ?? defaultModelRoot()) : (prefs.modelRoot ?? defaultModelRoot());
   const folders = kind ? (one?.folders ?? []) : prefs.modelFolders;
   const selected = kind ? (one?.selected ?? null) : prefs.modelChoice;
-  const models = scanModels(kind, prefs);
+  const models = scanModels(kind, prefs, opts);
   let lost = false;
   /* 选中的模型文件已不在、或 id 编码非法 → 只在返回值里标记 lost（selected:null + selectedLost），**不写盘**：
      GET 若写 prefs，前端 reload() 用 Promise.all 并发请求 tts/music/sfx 三路，各自基于自己的旧快照
@@ -1168,17 +1169,76 @@ async function rebaseSelected(prefs, root) {
 }
 
 /**
+ * 手动添加 / 自动发现到一个模型库根时：扫描、接线、写 prefs 并失效扫描缓存（幂等）。
+ * @param {string} root
+ * @param {{ auto?: boolean, searched?: string[], signal?: AbortSignal }} [opts]
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function discoverAndWireLibrary(root, { auto = false, searched = [], signal } = {}) {
+  const result = await discoverLibrary(root, { signal });
+  /** @type {Record<string,number>} */
+  const counts = {};
+  for (const entry of result.entries) {
+    const key = entry.kind ?? 'unknown';
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  const byUse = /** @type {Record<string, { name: string, rel: string, family: string }[]>} */ ({});
+  for (const entry of result.entries) {
+    const key = entry.kind;
+    if (!key) continue;
+    const list = (byUse[key] ??= []);
+    if (list.length < SCAN_LIMIT) list.push({ name: entry.name, rel: entry.relPath, family: entry.family });
+  }
+  const prefs = readPrefs();
+  const byKind = { ...prefs.modelFoldersByKind };
+  const added = [];
+  for (const key of Object.keys(counts)) {
+    /* 不再因 partial（部分深层目录未展开/超深度）丢掉已扫出的类别和接线：wireLibrary 对每条路径都单独做了存在性校验 */
+    if (!MODEL_KIND.test(key)) continue;
+    const one = byKind[key] ?? { root: null, folders: [], runtime: null, selected: null };
+    if ([one.root ?? defaultModelRoot(), ...one.folders].some((p) => resolve(p).toLowerCase() === root.toLowerCase())) continue;
+    if (one.folders.length >= 20) continue;
+    byKind[key] = { ...one, folders: [...one.folders, root] };
+    added.push(key);
+  }
+  const wire = wireLibrary(root, result, prefs);
+  const rebased = rebaseToRoot(root, prefs);
+  const chosen = await rebaseSelected(prefs, root);
+  if (chosen) byKind[chosen.kind] = { ...(byKind[chosen.kind] ?? { root: null, folders: [], runtime: null, selected: null }), selected: chosen.selected };
+  const patch = { ...rebased, ...wire.patch };
+  if (added.length || chosen) patch.modelFoldersByKind = byKind;
+  if (Object.keys(patch).length) writePrefs(patch);
+  const promptAt = typeof wire.patch.promptFolder === 'string'
+    ? wire.patch.promptFolder
+    : (typeof prefs.promptFolder === 'string' && looksLikePromptAssets(prefs.promptFolder) ? prefs.promptFolder : '');
+  if (promptAt) {
+    setPromptHome(promptAt);
+    /* mirrorPromptAssets 内部只对网络盘做镜像；本地盘库直接返回，不会把本地权重白抄到 C 盘 */
+    void Promise.resolve(mirrorPromptAssets(promptAt)).catch(() => undefined);
+  }
+  forgetScans();
+  const wired = [...wire.wired, ...Object.keys(rebased).map((key) => ({ key, label: `rebased:${key}`, path: String(rebased[key]) }))];
+  return { root, auto, searched, counts, added, found: byUse, services: result.services, partial: result.partial,
+    wired, library: wire.library, libraryFile: wire.library ? libraryFileIn(root) : null, skipped: wire.skipped,
+    architectures: result.architectures, duplicates: result.duplicates, reused: result.reused, unreadable: result.unreadable,
+    reusedFolders: result.reusedFolders, readFolders: result.readFolders };
+}
+
+/**
  * The model folders APIs (API-040~044, v04 §4.4.2): the root, the folders added to it, and the model chosen out of
  * what they hold（v04 B 批起按 ?kind= 分三类，无 kind 保持旧行为）。
  * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string[]} parts @param {string} [kind]
  */
 async function foldersRoute(req, res, parts, kind) {
-  if (!parts.length && req.method === 'GET') return json(res, 200, await foldersState(kind));
+  if (!parts.length && req.method === 'GET') {
+    const fresh = new URL(req.url ?? '', 'http://studio').searchParams.get('fresh') === '1';
+    if (fresh) forgetScans();
+    return json(res, 200, await foldersState(kind, { fresh }));
+  }
 
   if (parts.length === 1 && parts[0] === 'discover' && req.method === 'POST') {
     const { path } = /** @type {{path?:unknown}} */ (await readJson(req) ?? {});
-    /* 不给路径（或给 "auto"）＝「在所有盘里自己找 MX」：MX 是公共服务器上的共享库，
-       每台机器映射到的盘符都不一样，界面点一下就扫，不该让人先知道自己是 Z: 还是 Y: */
+    /* 不给路径（或给 "auto"）＝「在所有盘里自己找 HMXK / MX」 */
     const wantsAuto = typeof path !== 'string' || !path.trim() || path.trim().toLowerCase() === 'auto';
     /** @type {string} */
     let root;
@@ -1189,9 +1249,9 @@ async function foldersRoute(req, res, parts, kind) {
       searched = found.map((one) => one.root);
       root = pickLibraryRoot(found, readPrefs());
       if (!root) {
-        throw new HttpError(400, '这台电脑上没找到 MX 模型库', {
+        throw new HttpError(400, '这台电脑上没找到 HMXK / MX 模型库', {
           code: 'auto-miss',
-          action: '先把 MX 所在的磁盘（或共享）挂上；挂好了再点一次。也可以手动选一次那个 MX 文件夹，选过之后会记住。',
+          action: '先把模型库所在的磁盘挂上（库文件夹名支持 HMXK、MX、HHMXK）；挂好了再点一次。也可以手动选一次 HMXK 文件夹，选过之后会记住。',
         });
       }
     } else {
@@ -1202,64 +1262,8 @@ async function foldersRoute(req, res, parts, kind) {
     const abort = new AbortController();
     const cancel = () => abort.abort();
     res.once('close', cancel);
-    const result = await discoverLibrary(root, {signal:abort.signal}).finally(() => res.off('close', cancel));
-    /** @type {Record<string,number>} */
-    const counts = {};
-    for (const entry of result.entries) {
-      const key = entry.kind ?? 'unknown';
-      counts[key] = (counts[key] ?? 0) + 1;
-    }
-    /* 这一次到底认出了哪些文件：不只给个数，也给清单（名字 + 目录内的相对路径），按用途分开。
-       数量上限与 SCAN_LIMIT 一致，大目录不把响应拖垮；认不出用途的文件不进清单（只在 counts.unknown 里计数）。 */
-    const byUse = /** @type {Record<string, { name: string, rel: string, family: string }[]>} */ ({});
-    for (const entry of result.entries) {
-      const key = entry.kind;
-      if (!key) continue;
-      const list = (byUse[key] ??= []);
-      if (list.length < SCAN_LIMIT) list.push({ name: entry.name, rel: entry.relPath, family: entry.family });
-    }
-    const prefs = readPrefs();
-    const byKind = { ...prefs.modelFoldersByKind };
-    const added = [];
-    for (const key of Object.keys(counts)) {
-      if (!MODEL_KIND.test(key) || result.partial) continue;
-      const one = byKind[key] ?? {root:null,folders:[],runtime:null,selected:null};
-      if ([one.root ?? defaultModelRoot(), ...one.folders].some(p => resolve(p).toLowerCase() === root.toLowerCase())) continue;
-      if (one.folders.length >= 20) throw new HttpError(400, 'Folder limit reached', {code:'bad-request'});
-      byKind[key] = {...one,folders:[...one.folders,root]};
-      added.push(key);
-    }
-    /* 扫完即接上（library-wiring.mjs）：服务、权重根、热缓存、总库根、提示词助手资产，一次写成配好的状态；
-       换机器换盘符后只要再扫一次那个 MX 文件夹，就按库根标记里的相对子路径重新接上，不用逐项再点 */
-    const wire = wireLibrary(root, result, prefs);
-    const rebased = rebaseToRoot(root, prefs);
-    /* 选中的模型是 scan: id，里面带着盘符：旧根不在了、同一相对路径在新根下存在时，就地改成新根的 id */
-    const chosen = await rebaseSelected(prefs, root);
-    if (chosen) byKind[chosen.kind] = { ...(byKind[chosen.kind] ?? { root: null, folders: [], runtime: null, selected: null }), selected: chosen.selected };
-    /* 扫不完整时不改配置（宁可少接也不接错），只把认出来的东西报上去 */
-    const patch = { ...rebased, ...(result.partial ? {} : wire.patch) };
-    if (added.length || chosen) patch.modelFoldersByKind = byKind;
-    if (Object.keys(patch).length) writePrefs(patch);
-    if (!result.partial) {
-      /* 提示词助手那颗千问的指针：这一轮扫出来的 `llm/` 优先；这轮没改配置（prefs 里已经指着库内同一份）时，
-         也照现在这份重写一次 —— 指针文件丢了、或还指着上一台机器的盘符时，扫一次就能修回来 */
-      const promptAt = typeof wire.patch.promptFolder === 'string'
-        ? wire.patch.promptFolder
-        : (typeof prefs.promptFolder === 'string' && looksLikePromptAssets(prefs.promptFolder) ? prefs.promptFolder : '');
-      if (promptAt) {
-        setPromptHome(promptAt);
-        /* 扫到就顺手把千问的资产抄到本机盘（1.1 GB，后台做）：llama-server 从共享盘读权重要 130 s 上下，
-           抄过来之后起进程只要几秒。抄不成只是没有镜像，下一次「优化」照旧从共享盘起。 */
-        void mirrorPromptAssets(promptAt);
-      }
-    }
-    /* 库变了：让列模型的整库序号作废，刚扫到的权重下一次问就能看见，不用等期限 */
-    forgetScans();
-    const wired = result.partial ? [] : [...wire.wired, ...Object.keys(rebased).map((key) => ({ key, label: `rebased:${key}`, path: String(rebased[key]) }))];
-    return json(res,200,{root,auto:wantsAuto,searched,counts,added,found:byUse,services:result.services,partial:result.partial,
-      wired, library: wire.library, libraryFile: wire.library ? libraryFileIn(root) : null, skipped: wire.skipped,
-      architectures:result.architectures,duplicates:result.duplicates,reused:result.reused,unreadable:result.unreadable,
-      reusedFolders:result.reusedFolders,readFolders:result.readFolders});
+    const body = await discoverAndWireLibrary(root, { auto: wantsAuto, searched, signal: abort.signal }).finally(() => res.off('close', cancel));
+    return json(res, 200, body);
   }
 
   /* API-041 改根目录：null 恢复出厂默认；不校验存在性 —— 不存在的根目录合法，只是扫出 0 条 */
@@ -1267,15 +1271,21 @@ async function foldersRoute(req, res, parts, kind) {
     const { path } = /** @type {{ path?: unknown }} */ (await readJson(req) ?? {});
     if (path !== null && (typeof path !== 'string' || !isAbsolute(path))) throw badPath();
     writeKindPrefs(kind, { root: path === null ? null : resolve(path) }, readPrefs());
+    forgetScans();
     return json(res, 200, await foldersState(kind));
   }
 
-  /* API-042 添加文件夹：绝对路径 + 存在 + 是目录（拒绝 UNC 网络盘），非重复，扫得出模型 —— 三者都过才入列 */
+  /* API-042 添加文件夹：手动添加一整个 HMXK / MX 模型库根时，走完整发现+接线（服务/权重根/Tela/提示词一次接好，幂等可重复加）；
+     普通单类权重文件夹仍按原规则添加。 */
   if (!parts.length && req.method === 'POST') {
     const { path } = /** @type {{ path?: unknown }} */ (await readJson(req) ?? {});
     if (typeof path !== 'string' || !isAbsolute(path) || path.length > 4096 || path.startsWith('\\\\')
       || !(await stat(path).catch(() => null))?.isDirectory()) throw badPath();
     const one = resolve(path);
+    if (looksLikeLibrary(one)) {
+      const body = await discoverAndWireLibrary(one);
+      return json(res, 200, { ...(await foldersState(kind)), libraryScan: body });
+    }
     const prefs = readPrefs();
     const byKind = prefs.modelFoldersByKind ?? {};
     const mine = kind ? (byKind[kind] ?? { root: null, folders: [], selected: null, runtime: null }) : null;
@@ -1286,6 +1296,7 @@ async function foldersRoute(req, res, parts, kind) {
     if (!scanFolder(one, kind).length) throw new HttpError(400, '该文件夹不含可用模型', { code: 'folder-empty', action: '把可用的本地模型（.gguf）放进这个文件夹，或换一个。' });
     if (folders.length >= 20) throw new HttpError(400, '文件夹最多 20 个，请先移除一些。', { code: 'bad-request', action: '移除不再用的文件夹后再添加。' });
     writeKindPrefs(kind, { folders: [...folders, one] }, prefs);
+    forgetScans();
     return json(res, 200, await foldersState(kind));
   }
 
@@ -1307,6 +1318,7 @@ async function foldersRoute(req, res, parts, kind) {
     const chosenAbs = modelPathOf(chosen)?.abs.toLowerCase() ?? '';
     const hit = chosenAbs.startsWith(`${gone}\\`) || chosenAbs.startsWith(`${gone}/`);
     writeKindPrefs(kind, { folders: kept, ...(hit ? { selected: null } : {}) }, prefs);
+    forgetScans();
     return json(res, 200, await foldersState(kind));
   }
 

@@ -211,7 +211,12 @@ export function cacheSections(dir) {
 export function yamlSection(index, section) {
   const lines = [`hhai_${index}:`, `  base_path: ${section.at.replace(/\\/g, '/')}`];
   if (section.preferred) lines.push('  is_default: true');
+  const cats = new Set(section.cats);
   for (const cat of section.cats) lines.push(`  ${cat}: ${cat}`);
+  /* 老自定义节点读 `unet`/`clip`，新节点读 `diffusion_models`/`text_encoders`：两种名字都指到同一个文件夹，
+     避免换机器只靠默认 extra_model_paths.yaml 而内置 yaml 没写别名时找不到模型 */
+  if (cats.has('diffusion_models') && !cats.has('unet')) lines.push('  unet: diffusion_models');
+  if (cats.has('text_encoders') && !cats.has('clip')) lines.push('  clip: text_encoders');
   lines.push('');
   return lines;
 }
@@ -268,8 +273,13 @@ export async function warmCache({ sources, entries = HOT_IMAGE, dir, budgetBytes
   /** @type {{ file: string, why: string }[]} */
   const skipped = [];
   const now = await cacheStatus(dir);
-  /* B-4 闭环：清单里被判了"内容不对"的文件，哪怕尺寸一样也不能继续交出去，当旧副本换掉 */
-  const { condemned } = await readManifest(dir);
+  /* B-4 闭环：清单里被判了"内容不对"的文件，哪怕尺寸一样也不能继续交出去，当旧副本换掉。
+     换完/确认完必须同步回写清单（清 condemned、重置新副本的 sha256 让审计重算），否则下次审计仍拿旧哈希判它坏，无限重拷。 */
+  const beforeManifest = await readManifest(dir);
+  const { condemned } = beforeManifest;
+  const nextEntries = { ...beforeManifest.entries };
+  const nextCondemned = { ...condemned };
+  let manifestDirty = false;
   let used = now.bytes;
   if (!dryRun) {
     /* 缓存目录建不了（路径被一个文件占了、盘是只读的、权限不够）：整层当没配，别把生成流程带崩 */
@@ -293,6 +303,10 @@ export async function warmCache({ sources, entries = HOT_IMAGE, dir, budgetBytes
     if (had && (!bytes || had === bytes) && !why) {
       // A hit must not change the weight's mtime or invalidate loader caches.
       kept.push(`${cat}/${file}`);
+      if (src && nextEntries[`${cat}/${file}`]?.bytes !== bytes) {
+        nextEntries[`${cat}/${file}`] = { bytes, sha256: nextEntries[`${cat}/${file}`]?.sha256 ?? '', from: src, at: Date.now() };
+        manifestDirty = true;
+      }
       continue;
     }
     if (had) {
@@ -337,6 +351,10 @@ export async function warmCache({ sources, entries = HOT_IMAGE, dir, budgetBytes
       if (got !== bytes) throw new Error(`副本 ${got} 字节，与源 ${bytes} 字节不符`);
       await rename(part, dest);
       copied.push(`${cat}/${file}`);
+      /* sha256 先留空：下次 auditCache 见到没有 sha256 会重算并填上，不会因为继承旧哈希再判坏 */
+      nextEntries[`${cat}/${file}`] = { bytes, sha256: '', from: src, at: Date.now() };
+      delete nextCondemned[`${cat}/${file}`];
+      manifestDirty = true;
       used += bytes;
       log(`cache: ready ${cat}/${file}`);
       onProgress?.({ phase: 'done', file: `${cat}/${file}`, bytes });
@@ -346,6 +364,10 @@ export async function warmCache({ sources, entries = HOT_IMAGE, dir, budgetBytes
       skipped.push({ file: `${cat}/${file}`, why: e instanceof Error ? e.message : String(e) });
       log(`cache: failed ${cat}/${file}: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+  if (!dryRun && manifestDirty) {
+    try { await writeManifest(dir, { version: 1, verifiedAt: Date.now(), entries: nextEntries, condemned: nextCondemned }); }
+    catch (e) { log(`cache: manifest write failed: ${e instanceof Error ? e.message : String(e)}`); }
   }
   return { copied, kept, skipped };
 }
@@ -443,11 +465,11 @@ export async function auditCache(dir, { maxAgeMs = MANIFEST_MAX_AGE_MS, sources 
   for (const one of status.files) {
     const had = entries[one.path];
     const drifted = !had || had.bytes !== one.bytes || !had.sha256;
-    if (!drifted && fresh) { ok += 1; continue; }
+    if (!drifted && fresh && !condemned[one.path]) { ok += 1; continue; }
     const at = join(dir, one.path);
     const sha = await hashFile(at);
     hashed += 1;
-    if (!drifted && had && had.sha256 !== sha) {
+    if (!drifted && had && had.sha256 && had.sha256 !== sha) {
       /* 尺寸没变、内容变了：可能是同尺寸的另一份权重被手工换进来，也可能是损坏 */
       bad.push({ rel: one.path, why: `内容与清单不符（清单 ${had.sha256.slice(0, 12)}，盘上 ${sha.slice(0, 12)}）` });
       condemned[one.path] = bad[bad.length - 1].why;

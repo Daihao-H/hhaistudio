@@ -181,13 +181,19 @@ function readTool(n) {
     ...(o.engine === 'kandinsky' || o.engine === 'relayvsr' ? { engine: o.engine } : {}),
     ...(o.scale === 2 || o.scale === 4 ? { scale: o.scale } : {}),
     ...(typeof o.faces === 'number' && Number.isFinite(o.faces) && o.faces > 0 && o.faces <= 2_000_000 ? { faces: Math.round(o.faces) } : {}),
-    ...(o.texture === true ? { texture: true } : {}),
-    ...(o.rig === 'none' || o.rig === 'human' || o.rig === 'generic' ? { rig: o.rig } : {}),
+    ...(typeof o.texture === 'boolean' || (typeof o.texture === 'number' && Number.isFinite(o.texture)) ? { texture: o.texture } : {}),
+    ...(o.rig === 'none' || o.rig === 'human' ? { rig: o.rig } : {}),
   };
   const versions = (Array.isArray(n.versions) ? n.versions : []).filter(projectPath).slice(-VERSIONS_MAX);
-  const asset = isRecord(n.asset) && short(n.asset.taskId) && short(n.asset.file)
-    ? { taskId: /** @type {string} */ (n.asset.taskId), file: /** @type {string} */ (n.asset.file), ...(n.asset.kind === 'glb' || n.asset.kind === 'fbx' ? { kind: n.asset.kind } : {}) }
-    : undefined;
+  const a = isRecord(n.asset) ? n.asset : null;
+  const rawAssetPath = a && typeof a.path === 'string' ? a.path : '';
+  const assetPath = projectPath(rawAssetPath) && /^assets\/3d\/.+\.(glb|fbx)$/i.test(rawAssetPath) ? rawAssetPath : '';
+  const assetKind = a && (a.kind === 'glb' || a.kind === 'fbx') ? { kind: a.kind } : {};
+  const asset = a && short(a.taskId) && short(a.file)
+    ? { taskId: /** @type {string} */ (a.taskId), file: /** @type {string} */ (a.file), ...assetKind, ...(assetPath ? { path: assetPath } : {}) }
+    : assetPath
+      ? { path: assetPath, ...assetKind }
+      : undefined;
   const fields = {
     toolOpts: Object.keys(toolOpts).length ? toolOpts : undefined,
     versions: versions.length ? versions : undefined,

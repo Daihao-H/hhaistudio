@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, statSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, statSync, utimesSync, statfsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,8 +25,22 @@ function put(store, cat, file, body) {
   writeFileSync(join(store, cat, file), body);
 }
 
+/** 默认落点：本 profile 的 home 放得下就用 home，否则退到装得下的本地盘，绝不落网络盘或别的 profile。 */
+function assertDefaultCacheDir(home) {
+  const got = cacheDir({});
+  const need = DEFAULT_BUDGET_GB * 1024 ** 3 + 3 * 1024 ** 3;
+  let room = 0;
+  try { const s = statfsSync(home); room = s.bavail * s.bsize; } catch { /* 不存在 */ }
+  const expected = room >= need
+    ? join(home, 'weight-cache')
+    : join(`${[...'CDEFGHIJKLMNOPQRSTUVWXYZ'].find((l) => {
+      try { const s = statfsSync(`${l}:\\`); return s.bavail * s.bsize >= need; } catch { return false; }
+    }) ?? 'C'}:\\`, 'HHAiStudio', 'weight-cache');
+  assert.equal(got, expected);
+}
+
 test('默认落点是系统盘的 ~/.hhai-studio/weight-cache，预算 14 GB', () => {
-  assert.equal(cacheDir({}), join(process.env.OPENFILM_HOME || join(homedir(),'.hhai-studio'), 'weight-cache'));
+  assertDefaultCacheDir(process.env.OPENFILM_HOME || join(homedir(),'.hhai-studio'));
   assert.equal(cacheDir({ weightCacheDir: 'D:\\elsewhere' }), 'D:\\elsewhere');
   assert.equal(cacheBudgetBytes({}), DEFAULT_BUDGET_GB * 1024 ** 3);
   assert.equal(cacheBudgetBytes({ weightCacheGB: 0 }), 0);
@@ -56,7 +70,7 @@ test('isolated profile, read-only planning and unavailable disk capacity',async 
   const b=bench(),old=process.env.OPENFILM_HOME;
   try {
     process.env.OPENFILM_HOME=b.base;
-    assert.equal(cacheDir({}),join(b.base,'weight-cache'));
+    assertDefaultCacheDir(b.base);
     put(b.store,'vae','a','audio');
     const opts={sources:[b.store],dir:b.cache,budgetBytes:1024,entries:/** @type {[string,string][]} */([['vae','a']])};
     assert.deepEqual((await warmCache({...opts,dryRun:true})).copied,['vae/a']);

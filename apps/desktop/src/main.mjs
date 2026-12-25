@@ -649,8 +649,9 @@ function tellTabs() {
   saveState();
 }
 
-/** 首页装失败后重试过一次没有（别把窗口留在黑屏上，也别无限重试）。 */
-let homeRetried = false;
+/** 首页装失败后已重试次数（最多 3 次：别把窗口留在黑屏上，也别无限重试）。 */
+let homeRetries = 0;
+const HOME_RETRY_MAX = 3;
 
 function presentation() {
   if (pagePresentation) return pagePresentation;
@@ -695,10 +696,12 @@ function presentation() {
       if (quitting) return;
       log(`page: could not prepare replacement (${String(error.message).replace(/key=[^&\s)]+/g, 'key=…')})\n`);
       /* 首屏没装起来（Studio 还在忙启动的活儿、或盘慢）：过几秒再要一次，别让窗口一直黑着 */
-      if (!homeRetried) {
-        homeRetried = true;
-        const again = setTimeout(() => { homeRetried = false; if (!quitting) void showPage(HOME); }, 4_000);
+      if (homeRetries < HOME_RETRY_MAX) {
+        homeRetries++;
+        const again = setTimeout(() => { if (!quitting) void showPage(HOME); }, 4_000);
         again.unref?.();
+      } else {
+        log('page: gave up retrying the home page after 3 attempts\n');
       }
     },
   });

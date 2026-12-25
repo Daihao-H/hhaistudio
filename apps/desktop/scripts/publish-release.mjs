@@ -164,9 +164,13 @@ export async function publishRelease(how, io = {}) {
   const probe = `https://github.com/${repo}/releases/latest/download/${pointer ? 'update.json' : 'latest.yml'}`;
   const back = await fetch(probe, { cache: 'no-store' });
   const text = await back.text();
-  const said = pointer
-    ? (JSON.parse(text || '{}')?.version ?? '')
-    : (/^version:\s*(\S+)/m.exec(text)?.[1] ?? '');
+  let said = '';
+  if (pointer) {
+    try { said = JSON.parse(text || '{}')?.version ?? ''; }
+    catch { said = ''; }
+  } else {
+    said = /^version:\s*(\S+)/m.exec(text)?.[1] ?? '';
+  }
   log(`${probe} → HTTP ${back.status} version ${said || '(没读出版本)'}`);
   if (said !== version) log(`注意：latest 现在还指向 ${said || '未知'}，草稿或缓存可能让它晚一步；装了新版的人不受影响`);
   return { tag, repo, version, releaseId: release.id, latest: said };

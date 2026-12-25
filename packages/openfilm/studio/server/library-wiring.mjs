@@ -28,10 +28,20 @@ const SERVICE_FIELD = /** @type {const} */ ({
   indextts2: 'indexttsFolder',
   ace: 'aceMusicDir',
   comfy: 'mossFolder',
+  tela: 'telaFolder',
 });
 
-/** 权重根候选：按这个顺序找，第一个存在的算数（HHMX/image 是本机既有布局）。 */
-const WEIGHT_CANDIDATES = ['HHMX/image', 'image', 'HHMX\\image'];
+/** 各服务在库里的常见相对目录（覆盖 F:\HMXK 摊平布局与旧 Z:\MX\HHMX 布局），标记和扫描结果优先于它们。 */
+const SERVICE_REL_CANDIDATES = /** @type {Record<string, string[]>} */ ({
+  breeze: ['TTS/BreezeTTS2_V3', 'HHMX/TTS/BreezeTTS2_V3'],
+  indextts2: ['IndexTTS2.0_v4', 'HHMX/IndexTTS2.0_v4', 'IndexTTS2', 'indextts2'],
+  ace: ['ACE-Music-V1-Flash', 'HHMX/ACE-Music-V1-Flash'],
+  comfy: ['runtime/comfyui', 'HHMX/runtime/comfyui', 'ComfyUI_windows_portable'],
+  tela: ['tela', 'HHMX/tela'],
+});
+
+/** 权重根候选（用于标记里的 weights 描述）；写进 imageWeightRoots 的是库根本身（交给 expandWeightRoots 摊平所有家族）。 */
+const WEIGHT_CANDIDATES = ['image', 'HHMX/image', 'HHMX\\image'];
 /** 热权重缓存候选。 */
 const CACHE_CANDIDATES = ['_weight-cache', '_weightcache'];
 /** 提示词助手的资产目录候选（里面该有 bin/llama-server.exe 或 *.gguf）。 */
@@ -85,6 +95,42 @@ export function looksLikePromptAssets(dir) {
   return find(dir, 2);
 }
 
+/** 提示词助手运行器需要的 llama-server 可执行文件是否在（库只带 gguf 没带二进制时不自动选 local-qwen）。 */
+function hasPromptServer(/** @type {string} */ dir) {
+  return isFile(join(dir, 'bin', 'llama-server.exe')) || isFile(join(dir, 'llama-server.exe'))
+    || isFile(join(dir, 'bin', 'llama-server')) || isFile(join(dir, 'llama-server'));
+}
+
+/** 非 scan.services 来源的候选目录（如标记里的相对路径）要过各自运行器的结构校验，避免接到空壳目录被锁死。 */
+function serviceOk(/** @type {string} */ kind, /** @type {string} */ dir) {
+  if (!isDir(dir)) return false;
+  if (kind === 'comfy') {
+    return (isFile(join(dir, 'python_embeded', 'python.exe')) || isFile(join(dir, 'python', 'python.exe')))
+      && isFile(join(dir, 'ComfyUI', 'main.py'));
+  }
+  if (kind === 'breeze') {
+    const manifest = isFile(join(dir, 'portable.profile.json'));
+    if (manifest) return isFile(join(dir, 'python', 'python.exe')) && (isFile(join(dir, 'app', 'server', 'app.py')) || isFile(join(dir, 'app', 'server.py')));
+    return isFile(join(dir, 'python', 'python.exe')) && isFile(join(dir, 'app', 'server', 'app.py'));
+  }
+  if (kind === 'indextts2' || kind === 'indextts') {
+    return isFile(join(dir, 'server.py')) && isFile(join(dir, 'start_server.bat')) && isDir(join(dir, 'runtime'));
+  }
+  if (kind === 'ace') {
+    return (isFile(join(dir, 'acemusic.exe')) || isFile(join(dir, 'acemusic-windows-amd64', 'acemusic.exe'))) && isDir(join(dir, 'models'));
+  }
+  if (kind === 'tela') {
+    return isFile(join(dir, 'app', 'bin', process.platform === 'win32' ? 'tela.exe' : 'tela'))
+      || isFile(join(dir, 'app', 'bin', 'tela.exe'));
+  }
+  return false;
+}
+
+/** kind 别名归一（扫描里历史上出现过 'indextts'，标记里是 'indextts2'）。 */
+function canonServiceKind(/** @type {string} */ kind) {
+  return kind === 'indextts' ? 'indextts2' : kind;
+}
+
 /**
  * 一次扫描之后把配置接上。
  * @param {string} root 这一轮扫的目录（绝对路径）
@@ -102,31 +148,67 @@ export function wireLibrary(root, scan, prefs) {
   /** @type {{ services: Record<string, string>, folders: Record<string, string> }} */
   const layout = { services: {}, folders: {} };
 
-  /* ① 服务：认出来的都带上；已经指着同一个目录的不重复写。
-     库内这一份优先：现有配置指着库外（别的盘、上一台机器留下的路径）时改认库内这份 ——
-     「模型全在 MX 里」就是这个意思，否则换机器后旧路径还在就会一直用旧的 */
+  /* ① 服务：扫描认出的 + 库根标记里声明的 + 库内常见位置（结构校验过的）合并找齐，库内这一份优先。
+     旧配置指着库外（上一台机器、别的盘）时改认库内这份；已经指对的不重写（保证重复扫描幂等）。 */
   const now = /** @type {Record<string, any>} */ (prefs);
-  for (const one of scan.services ?? []) {
-    const field = SERVICE_FIELD[/** @type {keyof typeof SERVICE_FIELD} */ (one.kind)];
-    if (!field || !isDir(one.path)) continue;
-    layout.services[one.kind] = relTo(at, one.path);
+  const mark = readLibraryMark(at);
+  for (const kind of Object.keys(SERVICE_FIELD)) {
+    const field = SERVICE_FIELD[/** @type {keyof typeof SERVICE_FIELD} */ (kind)];
+    /** @type {{ path: string, fromScan: boolean }[]} */
+    const candidates = [];
+    const addCand = (/** @type {unknown} */ p, fromScan = false) => {
+      if (typeof p !== 'string' || !p) return;
+      const full = isAbsolute(p) ? resolve(p) : resolve(at, p);
+      if (candidates.some((c) => same(c.path, full))) return;
+      candidates.push({ path: full, fromScan });
+    };
+    for (const s of scan.services ?? []) {
+      if (canonServiceKind(s.kind) === kind) addCand(s.path, true);
+    }
+    if (mark?.services?.[kind]) addCand(join(at, ...String(mark.services[kind]).split('/')));
+    for (const rel of SERVICE_REL_CANDIDATES[kind] ?? []) addCand(join(at, ...rel.split('/')));
+
+    const hit = candidates.find((c) => (c.fromScan ? isDir(c.path) : serviceOk(kind, c.path)));
+    if (!hit) continue;
+    const rel = relTo(at, hit.path);
+    if (rel) layout.services[kind] = rel;
     const had = now[field];
-    if (typeof had === 'string' && same(had, one.path)) continue;
-    patch[field] = resolve(one.path);
-    const outside = typeof had === 'string' && had && isDir(had) && !same(had, one.path);
-    wired.push({ key: field, label: outside ? `${one.kind}（库内替换库外）` : one.kind, path: resolve(one.path) });
+    if (typeof had === 'string' && had && same(had, hit.path)) continue;
+    patch[field] = resolve(hit.path);
+    const outside = typeof had === 'string' && had && isDir(had) && !same(had, hit.path);
+    wired.push({ key: field, label: outside ? `${kind}（库内替换库外）` : kind, path: resolve(hit.path) });
   }
 
-  /* ② 权重根：只在指过去比现在更对的时写（现在是空、或那个目录已经不在了） */
+  /* ② 权重根：写**库根本身**（`imageWeightRoots = [at, ...外部保留根]`），让 expandWeightRoots 摊平出
+     `image`、`video\minimax-h3`、`超分模型`、`Ideogram-4.6`、`3D` 全部类别目录。
+     只写内层 `image` 会让 MOSS 权重根丢掉视频等其它家族；旧根留下的内层子目录（如 F:\...\image）一并清掉。 */
   const weights = WEIGHT_CANDIDATES.map((rel) => join(at, ...rel.split('/'))).find(isDir);
-  if (weights) {
-    layout.folders.weights = relTo(at, weights);
-    const had = prefs.imageWeightRoots ?? [];
-    const alive = had.filter((one) => isDir(one));
-    const covers = alive.some((one) => same(one, weights) || at.startsWith(resolve(one)));
-    if (!covers) {
-      patch.imageWeightRoots = [...alive, resolve(weights)];
-      wired.push({ key: 'imageWeightRoots', label: 'image-weights', path: resolve(weights) });
+  const oldLib = typeof prefs.libraryRoot === 'string' && prefs.libraryRoot && !same(prefs.libraryRoot, at) ? resolve(prefs.libraryRoot).toLowerCase() : '';
+  const underLib = (/** @type {string} */ p) => {
+    const low = resolve(p).toLowerCase();
+    return low.startsWith(resolve(at).toLowerCase() + '\\') || low.startsWith(resolve(at).toLowerCase() + '/') || (oldLib ? low.startsWith(oldLib + '\\') || low.startsWith(oldLib + '/') : false);
+  };
+  const sameList = (/** @type {string[]} */ a, /** @type {string[]} */ b) => a.length === b.length && a.every((one, i) => same(one, b[i]));
+  if (weights) layout.folders.weights = relTo(at, weights) || '.';
+  {
+    const had = Array.isArray(prefs.imageWeightRoots) ? prefs.imageWeightRoots : [];
+    const kept = had.filter((one) => typeof one === 'string' && one && isDir(one) && !underLib(one) && !same(one, at));
+    const wanted = [at, ...kept.filter((one) => !same(one, at))];
+    const seenW = new Set();
+    const dedupWanted = wanted.filter((one) => { const k = resolve(one).toLowerCase(); if (seenW.has(k)) return false; seenW.add(k); return true; }).slice(0, 8);
+    if (!sameList(had.map(String), dedupWanted)) {
+      patch.imageWeightRoots = dedupWanted;
+      wired.push({ key: 'imageWeightRoots', label: 'image-weights', path: at });
+    }
+  }
+  {
+    /* prefs.modelFolders 同步带上库根：modelSections 与 modelFolders 读取方都能拿到整库。 */
+    const had = Array.isArray(prefs.modelFolders) ? prefs.modelFolders : [];
+    const kept = had.filter((one) => typeof one === 'string' && one && isDir(one) && !underLib(one) && !same(one, at));
+    const wanted = [at, ...kept].slice(0, 20);
+    if (!sameList(had, wanted)) {
+      patch.modelFolders = wanted;
+      wired.push({ key: 'modelFolders', label: 'model-folders', path: at });
     }
   }
 
@@ -141,9 +223,9 @@ export function wireLibrary(root, scan, prefs) {
     }
   }
 
-  /* ④ 模型总库根：没配、或配的根不在，就用这一个 */
+  /* ④ 模型总库根：手动添加/扫描这一个库就是以它为准（换盘符、换库后 modelRoot 跟着切到新库根） */
   const hadRoot = prefs.modelRoot;
-  if (!hadRoot || !isDir(hadRoot)) {
+  if (!hadRoot || !same(hadRoot, at)) {
     patch.modelRoot = at;
     wired.push({ key: 'modelRoot', label: 'model-root', path: at });
   }
@@ -165,7 +247,9 @@ export function wireLibrary(root, scan, prefs) {
        以前这一格空着，AI 页那颗星只能报「还没配模型」—— 明明资产已经跟着库扫出来了。
        已经选过的不动（那个人自己的服务仍然优先）。 */
     const assistant = prefs.promptAssistant ?? {};
-    if (!assistant.optimize) {
+    /* 库里有 llama-server 且还没有选过优化模型时才自动切到 local-qwen；只有 gguf 缺二进制的库不硬切，
+       免得运行时找不着 llama-server 报错（缺二进制可去提示词助手一键补装到本机）。 */
+    if (!assistant.optimize && hasPromptServer(prompt)) {
       patch.promptAssistant = { ...assistant, optimize: 'local-qwen' };
       wired.push({ key: 'promptAssistant.optimize', label: 'prompt-assistant', path: resolve(prompt) });
     }
@@ -225,7 +309,8 @@ export function rebaseToRoot(root, prefs) {
   const patch = {};
   const now = /** @type {Record<string, any>} */ (prefs);
   /** 旧根（从现有配置里能看出来的那个）→ 拼新路径用 */
-  const oldRoot = (prefs.libraryRoot && !isDir(prefs.libraryRoot)) ? prefs.libraryRoot : '';
+  const oldRoot = (prefs.libraryRoot && !isDir(prefs.libraryRoot)) ? resolve(prefs.libraryRoot)
+    : (prefs.modelRoot && !isDir(prefs.modelRoot) ? resolve(prefs.modelRoot) : '');
   const under = (/** @type {string} */ abs) => {
     if (!oldRoot) return '';
     const rel = relTo(oldRoot, abs);
@@ -239,8 +324,29 @@ export function rebaseToRoot(root, prefs) {
     if (next) { patch[field] = next; continue; }
     /* 旧根看不出来（比如从来没记过库根）时，按「最后一段同名目录」在新根下一层里找 */
     const leaf = basename(had);
-    const guess = [join(at, leaf), join(at, 'HHMX', 'TTS', leaf)].find(isDir);
+    const guess = [join(at, leaf), join(at, 'HHMX', 'TTS', leaf), join(at, 'TTS', leaf)].find(isDir);
     if (guess) patch[field] = guess;
+  }
+  /* 目录数组（imageWeightRoots / modelFolders）与提示词目录同样按旧根相对位置搬到新根，清掉已不在的旧子路径 */
+  for (const key of ['imageWeightRoots', 'modelFolders']) {
+    const had = Array.isArray(now[key]) ? now[key].filter((one) => typeof one === 'string' && one) : [];
+    if (!had.length) continue;
+    /** @type {string[]} */
+    const next = [];
+    for (const item of had) {
+      if (isDir(item)) { if (!next.some((x) => same(x, item))) next.push(item); continue; }
+      const moved = under(item);
+      if (moved && isDir(moved) && !next.some((x) => same(x, moved))) next.push(moved);
+    }
+    const unchanged = next.length === had.length && next.every((x, i) => x === had[i]);
+    if (!unchanged) patch[key] = next;
+  }
+  const hadPrompt = now.promptFolder;
+  if (typeof hadPrompt === 'string' && hadPrompt && !isDir(hadPrompt)) {
+    const moved = under(hadPrompt);
+    const fallback = join(at, 'llm');
+    const next = moved && looksLikePromptAssets(moved) ? moved : looksLikePromptAssets(fallback) ? fallback : '';
+    if (next) patch.promptFolder = next;
   }
   return patch;
 }
@@ -268,7 +374,10 @@ export function libraryFileIn(root) {
 export function looksLikeLibrary(root) {
   const at = resolve(root);
   if (isFile(join(at, LIBRARY_FILE))) return true;
-  return isDir(join(at, 'HHMX')) || isDir(join(at, '_weight-cache')) || isDir(join(at, 'TTS'));
+  if (isDir(join(at, 'HHMX')) || isDir(join(at, '_weight-cache')) || isDir(join(at, 'TTS'))) return true;
+  /* F:\HMXK 这类摊平布局：image + video / runtime / tela 同在根下 */
+  if (isDir(join(at, 'image')) && (isDir(join(at, 'video')) || isDir(join(at, 'runtime')) || isDir(join(at, 'tela')))) return true;
+  return isDir(join(at, 'runtime')) && isDir(join(at, 'tela'));
 }
 
 /**
@@ -303,7 +412,7 @@ export function driveLetters(platform = process.platform) {
 }
 
 /** 库根在盘里的常见名字（大小写不敏感，逐个试）。 */
-const ROOT_NAMES = ['MX', 'mx', 'Mx'];
+const ROOT_NAMES = ['HMXK', 'MX', 'HHMXK', 'mx', 'Mx'];
 
 /**
  * 在所有挂着的盘里找模型总库（MX）—— 这是「换个盘符也能一键认出来」的那一半。

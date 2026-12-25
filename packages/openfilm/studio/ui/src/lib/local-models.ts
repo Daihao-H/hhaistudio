@@ -177,18 +177,19 @@ const foldersPublish = (patch: Partial<FoldersStore>) => {
 const withKind = (kind: FolderKind) => `kind=${encodeURIComponent(kind)}`;
 
 /** GET one kind's folders. The write routes carry the same `kind` query, so the three never share a store. */
-async function readFolders(kind: FolderKind): Promise<KindFolders> {
-  const res = await fetch(`/api/local-models/folders?${withKind(kind)}`, { cache: 'no-store' });
+async function readFolders(kind: FolderKind, fresh = false): Promise<KindFolders> {
+  const res = await fetch(`/api/local-models/folders?${withKind(kind)}${fresh ? '&fresh=1' : ''}`, { cache: 'no-store' });
   const body = await res.json().catch(() => ({})) as KindFolders & { error?: string };
   if (!res.ok) throw new Error(body.error ?? `HTTP ${res.status}`);
   return body;
 }
 
-/** Re-read the given kinds and publish them together; a write started meanwhile makes this answer stale. */
+/** Re-read the given kinds and publish them together; a write started meanwhile makes this answer stale.
+    refreshing = 用户点“全部刷新”：显式要求服务端 fresh=1 重扫索引；平时只读缓存索引，不自动重复扫描。 */
 function reload(kinds: readonly FolderKind[], refreshing = false): Promise<boolean> {
   const started = foldersRevision;
   if (refreshing) foldersPublish({ refreshing: true });
-  return Promise.all(kinds.map((kind) => readFolders(kind))).then((answers) => {
+  return Promise.all(kinds.map((kind) => readFolders(kind, refreshing))).then((answers) => {
     if (started !== foldersRevision) return false;
     const next: ModelFolders = { ...foldersSnapshot.data };
     kinds.forEach((kind, i) => { next[kind] = answers[i]!; });

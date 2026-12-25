@@ -15,12 +15,14 @@
  * 只看目录名，不读文件内容；不跟随符号链接/目录联接，免得把别处的权重算进来。
  */
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
+import { isServiceInstall } from './sfx-weights.mjs';
 import { join, resolve } from 'node:path';
 
 /** ComfyUI 认的类别目录（`models` 下面那一层），也是 Studio 判断「这是不是权重根」的依据。 */
 export const COMFY_CATEGORIES = Object.freeze(['checkpoints', 'diffusion_models', 'unet', 'text_encoders', 'clip',
   'clip_vision', 'vae', 'loras', 'latent_upscale_models', 'upscale_models', 'controlnet', 'embeddings',
-  'audio_encoders', 'gligen', 'style_models', 'diffusers']);
+  'audio_encoders', 'gligen', 'style_models', 'diffusers', 'geometry_estimation', 'background_removal',
+  'model_patches', 'vae_approx', 'frame_interpolation', 'detection', 'optical_flow']);
 
 /** 走到这里也不再往下看的目录：别人的包、Python 的垃圾、虚拟环境。 */
 const SKIP = new Set(['node_modules', '__pycache__', 'site-packages', 'venv', '.git', '$recycle.bin', 'system volume information']);
@@ -67,6 +69,7 @@ function collect(dir, depth) {  if (looksLikeWeightsRoot(dir)) return [dir];
     // IndexTTS 的 checkpoints 装的是语音权重，不能当作 ComfyUI 模型目录。
     if (/^indextts(?:2)?(?:[._-]|$)/i.test(entry.name)) continue;
     if (entry.name.startsWith('.') || SKIP.has(entry.name.toLowerCase())) continue;
+    try { if (isServiceInstall(join(dir, entry.name))) continue; } catch { /* keep */ }
     const child = join(dir, entry.name);
     /* 目录联接/符号链接指向的是别处的东西：那不是这个总仓里的权重 */
     try { if (lstatSync(child).isSymbolicLink()) continue; } catch { continue; }

@@ -276,6 +276,12 @@ export interface TelaStatus {
   bytes: number;
   /** 显卡租约此刻在谁手里：'' | 'comfy' | 'ace' | 'tela' */
   lease?: { holder: string; mode: string; bound: Record<string, boolean> };
+  /** 实际参与 Tela 权重合并查找的全部候选目录（按优先级） */
+  modelDirs?: string[];
+  /** 各基座权重（DiT + 共享编码器/VAE）是否就绪 */
+  bases?: { fl2va: boolean; ref2va: boolean };
+  /** 编译内核与当前显卡架构不匹配时的说明（如 sm_75 的 bin 跑在 30 系 sm_86 上） */
+  gpuIssue?: string | null;
 }
 
 /** 扫描命中的一个 Tela 安装。`weights`/`of` 是五个基础权重里齐了几个；`bases` 是这套权重撑得起的基座。 */
@@ -558,8 +564,15 @@ export interface StudioPrefs {
   libraryCategories?: { order: string[]; off: string[] } | null;
   /** MOSS-Image 的 ComfyUI 是否在两次生成之间保持模型热加载（studio/server/prefs.mjs） */
   mossKeepWarm?: boolean;
-  /** B1：MOSS 的 ComfyUI 空闲之后连进程一起停（false，默认）还是留着进程只卸模型（true） */
+  /** 启动 Studio 时预热 ComfyUI（默认 true，显式 false 才不预热） */
   mossWarmOnLaunch?: boolean;
+  /** 空闲到点后留着 ComfyUI 进程只卸模型（true）还是连进程一起停（false，默认） */
+  mossStayLaunched?: boolean;
+  /** 可选：用户指定的 Tela 权重目录（如 C:\AI\tela-models）；null 表示自动查找 */
+  telaModelsDir?: string | null;
+  libraryRoot?: string | null;
+  modelRoot?: string | null;
+  modelFolders?: string[];
   /** 空闲多久后卸载模型、释放显存（毫秒；0 = 从不） */
   mossIdleReleaseMs?: number;
   /** 一次生成做完后怎么还显存（studio/server/gpu-lease.mjs）：always 立刻卸载 / idle 空闲到 mossIdleReleaseMs 再卸 / never 一直留着 */
@@ -828,7 +841,7 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
   revealProject: (id: string) => call<object>(`projects/${encodeURIComponent(id)}/reveal`, { method: 'POST', json: {} }),
   /** one of them in the system's file manager */
   openLocation: (which: keyof StudioLocations) => call<{ ok: true }>(`locations/${which}`, { method: 'POST', json: {} }),
-  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossWarmOnLaunch?: boolean; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; reserveVram?: boolean; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
+  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossWarmOnLaunch?: boolean; mossStayLaunched?: boolean; telaModelsDir?: string | null; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; reserveVram?: boolean; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; promptAssistant?: StudioPrefs['promptAssistant']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
     window.dispatchEvent(new Event(PREFS_EVENT));
     return prefs;
   }),

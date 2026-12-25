@@ -70,7 +70,7 @@ import { aceMusicRoute, aceMusicHealth, releaseAceLease, dispose as disposeAceMu
 import { setAceMusicProbe } from '../../src/local-engines.mjs';
 import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram, startMoss } from './moss.mjs';
 import { engineScanRoute } from './engine-scan.mjs';
-import { stopTelaRenders, telaRoute } from './tela.mjs';
+import { disposeTela, releaseTelaForLease, telaRoute } from './tela.mjs';
 import { bindEngineLease, disposeEngineLease } from './gpu-lease.mjs';
 import { model3dRoute } from './model3d.mjs';
 import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
@@ -167,10 +167,13 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   /** @param {Awaited<ReturnType<typeof createProject>>} project */
   async function seedProject(project) {
     if (!projectFiles || project.warning) return project;
+    /* 打开/导入已有文件夹（示例、带 Project.hgc 的目录）时不覆盖、也不因 already exists 报错报警告 */
+    if (existsSync(join(project.path, 'Project.hgc'))) return project;
     try {
       await projectFiles.seed(project.path);
       return project;
     } catch (error) {
+      if (/already exists/i.test(error instanceof Error ? error.message : String(error))) return project;
       console.error('Project.hgc', error);
       return { ...project, warning: { reason:'hgc', message:'工程文件夹已保留，但 Project.hgc 首次保存失败。请检查磁盘空间和写入权限，再手动保存工程。' } };
     }
@@ -181,8 +184,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   bindEngineLease({
     unloadComfy: () => releaseIdleVram(),
     unloadAce: releaseAceLease,
-    /* Tela 不常驻：这里收的是「取消之后没跟着退」的残留进程，正常情况是空操作 */
-    unloadTela: () => stopTelaRenders(),
+    /* Tela 不常驻：只在空闲时交出租约（有渲染在跑时返回 busy，绝不强杀正在出片的 tela.exe） */
+    unloadTela: () => releaseTelaForLease(),
     mode: () => readPrefs().releaseAfterJob,
     idleMs: () => readPrefs().mossIdleReleaseMs,
     log: (line) => console.log(line),
@@ -288,7 +291,9 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
    * 拆出来单独在服务起来 2 秒后跑，才稳定生效。
    * 设置里关掉常驻（mossKeepWarm=false）或显式 mossWarmOnLaunch=false 时不预热。
    */
+  let studioClosing = false;
   const warmEngines = () => {
+    if (studioClosing) return;
     try {
       const prefs = readPrefs();
       if (prefs.mossWarmOnLaunch === false || prefs.mossKeepWarm === false) return;
@@ -304,7 +309,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       );
     } catch (e) { console.error('[moss] warm at launch failed', e) }
   };
-  setTimeout(warmEngines, 2_000).unref?.();
+  const warmTimer = setTimeout(warmEngines, 2_000);
+  warmTimer.unref?.();
   /** how many editor pages have connected since Studio started: whether one opened an address `/open` gave out */
   let pagesConnected = 0;
   /** @type {(event: unknown) => void} */
@@ -744,7 +750,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       const example = (await listExamples()).find((e) => e.id === id);
       if (!example) throw new HttpError(404, 'There is no such example.');
       if (!example.local) throw new HttpError(409, 'This example comes from its repository: start it from there.', { code: 'remote' });
-      return json(res, 200, { project: await importProject(await exampleFolderHere(id), example.title) });
+      return json(res, 200, { project: await seedProject(await importProject(await exampleFolderHere(id), example.title)) });
     }
     /* an example's canvas, when it has one (null: none), and the files it shows: looked at, not changed */
     if (parts[0] === 'examples' && parts.length === 3 && parts[2] === 'canvas' && req.method === 'GET') {
@@ -876,7 +882,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
           const project = await openProject(body.path, { create: body.create !== false });
           /* the project's derived cache keeps to its 2 GB budget, after the answer: opening never waits on a disk tidy */
           setImmediate(() => { void sweepCache(project.path).catch(() => { /* next open tries again */ }); });
-          return json(res, 200, { project });
+          return json(res, 200, { project: await seedProject(project) });
         }
         const project = await createProject(body.name);
         /* a new film starts in the subtitle look this person used last (Studio remembers it): written before its first
@@ -1604,6 +1610,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     close() { return closing ??= shutDown(); },
   };
   async function shutDown() {
+    studioClosing = true;
+    clearTimeout(warmTimer);
     /* the file is ours unless a later Studio has written its own (with the same key: it is the machine's) */
     if (advertise && advertised()?.pid === process.pid) rmSync(runFile(), { force: true });
     /* a running export stops, and cleans up after itself while the rest closes: its half-made files go before Studio */
@@ -1618,6 +1626,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     disposeAceMusic();
     /* ComfyUI (MOSS-Image), if this Studio started it: an instance the person started is left alone */
     disposeMoss();
+    /* Tela 渲染子进程不随父进程退出：关 Studio 时必须等它杀干净，否则会残留进程占着 ~10 GB 显存 */
+    await disposeTela().catch(() => undefined);
     /* 两个引擎都走了：把租约与它的空闲计时一起清掉 */
     disposeEngineLease();
     await closePageFrames();

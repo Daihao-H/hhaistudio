@@ -505,11 +505,22 @@ export async function workflowsRoute(req, res, rest, deps = {}) {
   };
   /** A project is needed: without one there is nowhere to keep a workflow, and none to look in. @param {string | null} root */
   const rootNeeded = (root) => { if (!root) throw bad('projectId: 哪个项目'); return root; };
+  /**
+   * A projectId the HTTP caller explicitly passed must be non-empty: an explicit `projectId: ''` or `?projectId=`
+   * is refused (`project-required`) rather than silently acting on whichever project was opened most recently.
+   * Omitting `projectId` altogether keeps the internal/open-project fallback of `rootOf`.
+   * @param {unknown} value
+   */
+  const requiredProjectId = (value) => {
+    if (typeof value !== 'string' || !value.trim()) throw new HttpError(400, '请先指定要操作的项目', { code: 'project-required' });
+    return value.trim();
+  };
+  const queryProjectId = () => (url.searchParams.has('projectId') ? requiredProjectId(url.searchParams.get('projectId')) : '');
 
   if (rest.length === 1 && method === 'GET') {
     const media = (url.searchParams.get('media') ?? '').trim();
     if (media && !MEDIA.includes(/** @type {MediaKind} */ (media))) throw bad('media: 图片、视频还是音频');
-    const projectId = (url.searchParams.get('projectId') ?? '').trim();
+    const projectId = queryProjectId();
     /* the built-in cards need no project; the imported ones are the project's own */
     const root = await rootOf(projectId);
     const mine = root ? await readImported(root) : [];
@@ -526,7 +537,8 @@ export async function workflowsRoute(req, res, rest, deps = {}) {
 
   if (rest.length === 2 && rest[1] === 'import' && method === 'POST') {
     const body = /** @type {Record<string, unknown>} */ ((await readJson(req)) ?? {});
-    const root = rootNeeded(await rootOf(text(body.projectId, 200)));
+    const projectId = 'projectId' in body ? requiredProjectId(body.projectId) : '';
+    const root = rootNeeded(await rootOf(projectId));
     const { workflow, warnings } = await importWorkflow(root, body, now());
     return json(res, 200, { workflow, warnings });
   }
@@ -536,7 +548,7 @@ export async function workflowsRoute(req, res, rest, deps = {}) {
     const builtin = BUILTIN_WORKFLOWS.find((one) => one.id === id);
     if (builtin) return json(res, 200, builtin);
     if (!id.startsWith('custom:')) throw new HttpError(404, '没有这个工作流', { code: 'no-such-workflow' });
-    const root = rootNeeded(await rootOf((url.searchParams.get('projectId') ?? '').trim()));
+    const root = rootNeeded(await rootOf(queryProjectId()));
     const found = (await readImported(root)).find((one) => one.id === id);
     if (!found) throw new HttpError(404, '没有这个工作流', { code: 'no-such-workflow' });
     return json(res, 200, found);
@@ -549,7 +561,7 @@ export async function workflowsRoute(req, res, rest, deps = {}) {
     if (!id.startsWith('custom:')) throw new HttpError(404, '没有这个工作流', { code: 'no-such-workflow' });
     const sha = id.slice('custom:'.length);
     if (!/^[0-9a-f]{8}$/.test(sha)) throw new HttpError(404, '没有这个工作流', { code: 'no-such-workflow' });
-    const root = rootNeeded(await rootOf((url.searchParams.get('projectId') ?? '').trim()));
+    const root = rootNeeded(await rootOf(queryProjectId()));
     const dir = join(root, ...WORKFLOW_DIR);
     const target = join(dir, `custom-${sha}.json`);
     const back = relative(dir, target);

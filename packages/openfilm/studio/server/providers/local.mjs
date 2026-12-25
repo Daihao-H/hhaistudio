@@ -31,14 +31,14 @@ import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
 import { ACE_MUSIC_ID, aceMusicFound, coverSong, generate as generateAceMusic, landSong, retakeSong } from '../ace-music.mjs';
 import { generateImage, mossReadyNow, ideogramReadyNow, generateVideo, videoReadyNow, videoBaseReady, videoAccelReady } from '../moss.mjs';
 /* Tela：同一批 H3 权重的另一条运行时（C++/CUDA，无 Python、无 ComfyUI）。视频默认走它，ComfyUI 那条留作回退。 */
-import { generateVideo as generateTelaVideo, telaReadyNow, telaBaseReady, telaAccelReady } from '../tela.mjs';
+import { generateVideo as generateTelaVideo, telaFound, telaBaseReady, telaAccelReady, recipeWeightsFor, telaModelSearchDirs } from '../tela.mjs';
 import { TELA_ID, TELA_ACCELS, TELA_LONG_SIDES, telaFrames, telaRecipe, telaSize } from '../../../src/local-tela-engines.mjs';
 import { IDEOGRAM_ID, IDEOGRAM_NAME } from '../../../src/local-image-engines.mjs';
 import { snapFrames, sizeOk, sizeForFrames, FRAME_PIXEL_BUDGET, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
 import { allocation, inferenceEnv, inferenceGate } from '../../../src/inference-gate.mjs';
 import { currentProfile, performanceReport } from '../performance.mjs';
 import { imageRequest } from '../../../src/perf-profile.mjs';
-import { landing, madePicture, needed, number, round, wavSeconds } from './common.mjs';
+import { landing, list, madePicture, needed, number, round, wavSeconds } from './common.mjs';
 
 /** @typedef {import('./contract.mjs').Provider} Provider @typedef {import('./contract.mjs').Verb} Verb */
 
@@ -84,18 +84,19 @@ const ALL = /** @type {Partial<Record<Verb, LocalModel[]>>} */ ({
        它的网格与 ComfyUI 那条不同：宽度/高度只要求 32 的倍数（ComfyUI 要 64），帧数走同一套 17k+5。
        加速器只有官方 Turbo 8步（knots 是官方表）与「无加速 20 步」两档。 */
     { id: TELA_ID, name: 'H3 FL2VA（Tela 引擎）', engine: 'tela', base: 'tela-fl2va-int8',
-      spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [5, 15],
+      spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [5, 5],
         sizes: ['480p', '720p', '1080p'],
         frames: true, refs: 0,
         accels: ['tela-turbo-8', 'none'],
         accelNames: { 'tela-turbo-8': '官方 Turbo 8步（Lightning LoRA）', none: '无加速（20步 + cfg 4.5）' },
         loraStrength: [0.5, 1.3] } },
     /* 参考生视频：同一套 Tela 二进制、同一套文本编码器与 VAE，只多一个 Ref2VA 的 DiT（19.53 GB）。
-       refs: 1 是它与 FL2VA 的唯一差别——没有参考图这个基座就没有意义，所以 refs 必须是 1，让界面强制要图。 */
+       frames: false + refs: 1 是画布「只收参考图（input-reference → refs 模式）、不走首尾帧」的规范声明
+       （见 canvas.test.ts 的 makeRequest 用例）；没有参考图后端也会明确拒绝。 */
     { id: 'h3_ref2va_tela', name: 'H3 Ref2VA（参考生视频·Tela 引擎）', engine: 'tela', base: 'tela-ref2va-int8',
-      spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [5, 15],
+      spec: { ratios: ['16:9', '9:16', '4:3', '3:4'], seconds: [5, 5],
         sizes: ['480p', '720p', '1080p'],
-        frames: true, refs: 1,
+        frames: false, refs: 1,
         accels: ['tela-turbo-8', 'none'],
         accelNames: { 'tela-turbo-8': '官方 Turbo 8步（Lightning LoRA）', none: '无加速（20步 + cfg 4.5）' },
         loraStrength: [0.5, 1.3] } },
@@ -161,16 +162,16 @@ function scanAbsOf(id) {
 /**
  * 视频基座清单：装了 DiT 的基座才列；每个基座的加速器只留「LoRA 在盘」的档位（`none` 不需要文件，恒在）。
  * 这样画布拿到的 spec.accels 永远是一份能跑的清单——开关再怎么拨，也拨不到缺文件的档。
- * @param {LocalModel[]} [list]
+ * @param {LocalModel[]} [models]
  */
-function videoList(list) {
+export function videoList(models = ALL.video) {
   /* 两台引擎各查各的：Tela 看自己的 models 目录（tela.mjs），ComfyUI 看它的（moss.mjs）。
      一条视频基座只在一台引擎上存在，所以缺哪一台都只是少一个下拉项，不会把整列清空。 */
   const baseReady = (/** @type {LocalModel} */ m) => (m.engine === 'tela' ? telaBaseReady(m.base) : videoBaseReady(m.base));
   const accelReady = (/** @type {LocalModel} */ m, /** @type {string} */ one) => (m.engine === 'tela' ? telaAccelReady(one) : videoAccelReady(one));
   const accelName = (/** @type {LocalModel} */ m, /** @type {string} */ one) => (m.engine === 'tela'
     ? (TELA_ACCELS[one]?.name ?? one) : (VIDEO_ACCELS[one]?.name ?? one));
-  return (list ?? []).filter((m) => baseReady(m)).map((m) => {
+  return (models ?? []).filter((m) => baseReady(m)).map((m) => {
     const declared = m.spec?.accels ?? ['none'];
     const accels = declared.filter((one) => accelReady(m, one));
     const kept = accels.length ? accels : ['none'];
@@ -308,9 +309,28 @@ export default {
     const recipeAsked = verb === 'video'
       ? (engine === 'tela' ? telaRecipe(model.base, accelAsked) : videoRecipe(model.base, accelAsked))
       : null;
-    if (verb === 'video' && engine === 'tela' && !telaReadyNow()) {
-      throw new LocalError('model-missing', 'Tela 引擎的 H3 权重还没齐（设置 → 服务 → 本机服务）。',
-        '把 FL2VA 基座、文本编码器、视频/音频 VAE 与 Turbo LoRA 放到 Tela 的 models 文件夹（或把权重所在盘做成目录联接），再回来生成。');
+    if (verb === 'video' && engine === 'tela') {
+      if (!telaFound()) {
+        throw new LocalError('model-missing', 'Tela 引擎还没装在这台电脑上（找不到 tela.exe）。',
+          '在 设置 → 服务 → 本机服务 里指向 Tela 的安装文件夹（里面有 app\\bin\\tela.exe），或运行模型库 tela 目录里的 install-models.cmd。');
+      }
+      /* 按这次真正要跑的基座 + 加速配方查权重（Ref2VA 查 Ref2VA DiT，不拿 FL2VA 的 DiT 说事；none 加速不要求 LoRA） */
+      const accelForRun = recipeAsked && 'accel' in recipeAsked ? String(recipeAsked.accel) : (accelAsked || 'tela-turbo-8');
+      const weights = recipeWeightsFor(model.base, accelForRun);
+      if (weights.missing.length) {
+        const names = weights.missing.map((one) => (one.reason === 'size'
+          ? `${one.name}（未拷完：当前 ${((one.size ?? 0) / 1e9).toFixed(2)} GB，应为 ${((one.expected ?? 0) / 1e9).toFixed(2)} GB）`
+          : one.name)).join('、');
+        const foundDirs = telaModelSearchDirs().join('、');
+        throw new LocalError('model-missing', `「${model.name}」缺权重或权重没拷完：${names}。`,
+          `请把缺的文件放进对应子文件夹（diffusion_models / text_encoders / vae / loras）。可放位置：模型库的 video\\minimax-h3、C:\\AI\\tela-models${foundDirs ? `，或当前搜索到的 ${foundDirs}` : ''}（也可在设置里指定 Tela 权重目录）。`);
+      }
+      const askedDuration = number(args.duration) ?? number(args.seconds);
+      if (askedDuration !== null && askedDuration > 5) {
+        throw new LocalError('bad-request',
+          `Tela 引擎单段最长支持 5 秒，10/15 秒请改用 ComfyUI 的 H3 模型或分段生成（本次请求 ${askedDuration} 秒）。`,
+          '把时长设为 5 秒以内，或在画布上换用 ComfyUI 的 H3 FL2VA（INT8 主基座）模型。');
+      }
     }
     if (verb === 'video' && engine === 'comfy' && !videoReadyNow()) {
       throw new LocalError('model-missing', 'MiniMax-H3 本机视频权重还没齐（设置 → 服务 → 本机服务）。',
@@ -443,30 +463,35 @@ export default {
       if (verb === 'video' && engine === 'tela') {
         const prompt = needed(args, 'prompt');
         const path = landing('video', args.out, 'mp4');
-        /* 尺寸与帧数走 Tela 自己的网格：宽高只要 32 的倍数（ComfyUI 那边要 64），帧数同样是 17k+5。
-           12 GB 卡上 124 帧（约 5 秒）是这里的上限——采样时间随帧数线性涨，而权重装载是固定的 0.5 秒。 */
-        const sec = Math.max(1, Math.min(15, Math.round(number(args.duration) ?? 2)));
-        const frames = Math.min(telaFrames(sec), 124);
+        /* 尺寸与帧数走 Tela 自己的网格：宽高只要 32 的倍数，帧数走 17k+5。5 秒（124 帧）是 12 GB 卡承诺的上限；
+           超 5 秒在上面已明确报 bad-request，绝不静默截断。 */
+        const sec = Math.max(1, Math.round(number(args.duration) ?? number(args.seconds) ?? 5));
+        const frames = telaFrames(sec);
         const realSec = Math.round((frames / 24) * 10) / 10;
         const ratio = typeof args['aspect-ratio'] === 'string' ? args['aspect-ratio'] : '16:9';
         const resLong = TELA_LONG_SIDES[String(args.resolution ?? '')] || 480;
         const dims = telaSize(ratio, resLong);
-        /* 首帧：先认 --first-frame，没有时把连线图当首帧（FL2VA 只有首尾帧能力，接住比丢掉有用） */
+        const absOf = (/** @type {string} */ s) => (s ? (isAbsolute(s) ? s : join(ctx.root, s)) : '');
+        const isRef2 = model.base === 'tela-ref2va-int8' || recipeAsked?.base === 'tela-ref2va-int8';
+        /* Ref2VA：参考图走 refs（--ref，收集 input-reference / reference / ref），不传 firstFrame/lastFrame；
+           FL2VA：--first-frame 优先，没给时接住连线的参考图作首帧，--last-frame 给末帧。 */
+        const refPaths = [...new Set([...list(args['input-reference']), ...list(args.reference), ...list(args.ref)].map(absOf).filter(Boolean))];
         const refGiven = Array.isArray(args['input-reference'])
           ? args['input-reference'].find((one) => typeof one === 'string' && one)
           : '';
         const firstRaw = (typeof args['first-frame'] === 'string' && args['first-frame']) || refGiven || '';
         const firstFromRef = Boolean(firstRaw) && !(typeof args['first-frame'] === 'string' && args['first-frame']);
         const lastRaw = typeof args['last-frame'] === 'string' ? args['last-frame'] : '';
-        const absOf = (/** @type {string} */ s) => (s ? (isAbsolute(s) ? s : join(ctx.root, s)) : '');
         const loraStrength = number(args['lora-strength']) ?? 1;
-        const fromPicture = firstRaw ? (firstFromRef ? '，以连线的那张图为首帧' : '，以首帧图开头') : '，纯文生';
+        const fromPicture = isRef2
+          ? (refPaths.length ? `，参考图 ${refPaths.length} 张` : '')
+          : (firstRaw ? (firstFromRef ? '，以连线的那张图为首帧' : '，以首帧图开头') : '，纯文生');
         ctx.say(`用 Tela 引擎生成视频（${dims.width}×${dims.height}，${frames} 帧，${recipeAsked?.short ?? 'Turbo 8步'}${fromPicture}）…`);
         const made = await generateTelaVideo({
           prompt, width: dims.width, height: dims.height, frames,
           base: model.base, accel: recipeAsked?.accel ?? '', loraStrength,
           seed: number(args.seed) ?? -1,
-          firstFrame: absOf(firstRaw), lastFrame: absOf(lastRaw),
+          ...(isRef2 ? { refs: refPaths } : { firstFrame: absOf(firstRaw), lastFrame: absOf(lastRaw) }),
           /* 音频先关：Tela 的 audio VAE 已就位，--audio generate 这条路还没在本机实测过，
              等测过再默认打开，免得用户拿到一条音轨可疑的片子。 */
           audio: 'none',
@@ -478,7 +503,8 @@ export default {
           files: [file],
           index: [{ src: path, kind: 'video', dur: realSec, hasAudio: false, from: {
             mode: 'generate', prompt, provider: 'local', model: model.id, seed: made.seed, sec: realSec, quality: 'quality',
-            ...(firstRaw ? { firstFrame: firstRaw } : {}), ...(lastRaw ? { lastFrame: lastRaw } : {}),
+            ...(!isRef2 && firstRaw ? { firstFrame: firstRaw } : {}), ...(!isRef2 && lastRaw ? { lastFrame: lastRaw } : {}),
+            ...(isRef2 && refPaths.length ? { inputReference: refPaths } : {}),
           } }],
           receipt: { provider: 'local', model: model.id, src: path, dur: realSec, hasAudio: false, seed: made.seed,
             size: made.size, frames: made.frames, quality: 'quality', steps: recipeAsked?.steps ?? 8,

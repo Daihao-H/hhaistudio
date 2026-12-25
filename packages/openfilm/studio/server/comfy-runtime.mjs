@@ -151,24 +151,33 @@ export function copyRuntimeInBackground(shared, log = () => {}) {
     });
     child.stdout.on('data', () => { said += 1; if (said % 40 === 0) log(`[comfy-runtime] 复制中… ${said} 行`); });
     child.stderr.on('data', () => {});
+    let settled = false;
+    const finish = (value) => { if (settled) return; settled = true; copying = null; resolve(value); };
     child.on('error', (e) => {
       log(`[comfy-runtime] 复制没有做成：${e instanceof Error ? e.message : String(e)}`);
-      resolve('');
+      finish('');
     });
     child.on('exit', async (code) => {
       copying = null;
       if (code === null || code > 7) {
         log(`[comfy-runtime] 复制没有做成（robocopy exit ${code}），继续用共享盘`);
-        resolve('');
+        finish('');
         return;
       }
       if (!existsSync(join(at, 'python_embeded', 'python.exe'))) {
         log('[comfy-runtime] 复制完但 python.exe 不在，忽略这份副本');
-        resolve('');
+        finish('');
         return;
       }
-      /* 拷完再叠 cu128：这台机器驱动不到 580 时，共享盘那份 cu130 用不了显卡（见 TORCH_TAG） */
-      const overlaid = await overlayTorch(shared, at, log);
+      let overlaid = false;
+      try {
+        /* 拷完再叠 cu128：这台机器驱动不到 580 时，共享盘那份 cu130 用不了显卡（见 TORCH_TAG） */
+        overlaid = await overlayTorch(shared, at, log);
+      } catch (e) {
+        log(`[comfy-runtime] 显卡库适配失败：${e instanceof Error ? e.message : String(e)}`);
+        finish('');
+        return;
+      }
       try {
         mkdirSync(at, { recursive: true });
         writeFileSync(join(at, MARK), JSON.stringify({
@@ -179,11 +188,11 @@ export function copyRuntimeInBackground(shared, log = () => {}) {
       } catch { /* 戳写不下去也不致命：只是下次会再拷一遍 */ }
       looked = null;
       if (!overlaid) {
-        resolve('');
+        finish('');
         return;
       }
       log(`[comfy-runtime] 本机副本就绪：${at}（下次启动 ComfyUI 用它）`);
-      resolve(at);
+      finish(at);
     });
   });
   return copying;

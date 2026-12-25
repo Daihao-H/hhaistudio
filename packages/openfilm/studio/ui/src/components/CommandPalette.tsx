@@ -91,7 +91,10 @@ export function CommandPalette({ open, onClose, commands, computer = null, onImp
     const timer = window.setTimeout(() => { void search(); }, 320);
     return () => window.clearTimeout(timer);
   }, [open, computer, search]);
-  React.useEffect(() => { setActive(rows.length ? 0 : -1); }, [query]); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { setActive(0); }, [query]);
+  React.useEffect(() => {
+    setActive((was) => Math.min(was, Math.max(0, rows.length - 1)));
+  }, [rows.length]);
 
   if (!open) return null;
 

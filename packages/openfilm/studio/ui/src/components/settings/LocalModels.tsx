@@ -458,6 +458,24 @@ function TelaRow() {
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
     finally { setBusy(null); }
   };
+  const chooseModels = async () => {
+    const path = await api.pickFolder('选择 Tela 权重目录（含 diffusion_models / text_encoders / vae / loras 子目录）', status?.models || undefined).catch(() => null);
+    if (!path) return;
+    setBusy('folder'); setProblem(null);
+    try {
+      await api.setPrefs({ telaModelsDir: path });
+      await read();
+    } catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
+  const resetModels = async () => {
+    setBusy('folder'); setProblem(null);
+    try {
+      await api.setPrefs({ telaModelsDir: null });
+      await read();
+    } catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+    finally { setBusy(null); }
+  };
   /* doctor 会真加载 CUDA、要几秒：只在点的时候跑，结果留在下面一块等宽文字里 */
   const runDoctor = async () => {
     setBusy('doctor'); setProblem(null); setDoctor(null);
@@ -507,6 +525,14 @@ function TelaRow() {
         <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.tela.license')}</div>
         {/* 一份 H3 权重和一个 MOSS 权重不可能同时躺在 12 GB 里：这一行说的就是这件事怎么被处理 */}
         <div className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.tela.lease')}</div>
+        {status ? (
+          <div className="mt-1 space-y-0.5 text-[12.5px] leading-relaxed text-[var(--text-faint)]">
+            <div className="truncate font-mono" title={status.models}>权重目录：{status.models}</div>
+            {status.modelDirs && status.modelDirs.length > 1 ? <div className="break-all">合并查找：{status.modelDirs.join(' ； ')}</div> : null}
+            <div>权重放 C 盘 SSD：放进 C:\AI\tela-models 会被自动找到（或在右侧“权重目录”手动指定任意 SSD 目录）；没指定时会按 安装目录 models → C:\AI\tela-models → 库内 video\minimax-h3 合并查找。</div>
+          </div>
+        ) : null}
+        {status?.gpuIssue ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--warn,#e0a458)]">{status.gpuIssue}</p> : null}
         {status && status.missing.length ? (
           <ul className="mt-1 space-y-0.5 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
             {status.missing.map((one) => <li key={one.file} className="truncate">· {one.folder}/{one.file}</li>)}
@@ -520,6 +546,8 @@ function TelaRow() {
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
         <SettingsButton onClick={() => void choose()} disabled={busy !== null}>{t('settings.local.tela.pick')}</SettingsButton>
+        <SettingsButton onClick={() => void chooseModels()} disabled={busy !== null}>权重目录</SettingsButton>
+        <SettingsButton variant="quiet" onClick={() => void resetModels()} disabled={busy !== null}>自动找权重</SettingsButton>
         <SettingsButton onClick={() => void runDoctor()} disabled={busy !== null || !status?.installed}>
           {busy === 'doctor' ? t('settings.local.tela.doctoring') : t('settings.local.tela.doctor')}
         </SettingsButton>
@@ -615,7 +643,7 @@ function MossRow() {
       idleMs: typeof p.mossIdleReleaseMs === 'number' ? p.mossIdleReleaseMs : 15 * 60 * 1000,
     })).catch(() => { /* 读不到就按默认显示，不挡这一行 */ });
     void api.prefs().then((p) => setReserve(p.reserveVram === true)).catch(() => setReserve(false));
-    void api.prefs().then((p) => setStayLaunched(p.mossWarmOnLaunch === true)).catch(() => setStayLaunched(false));
+    void api.prefs().then((p) => setStayLaunched(p.mossStayLaunched === true)).catch(() => setStayLaunched(false));
   }, []);
   const saveReserve = async (on: boolean) => {
     const was = reserve === true;
@@ -639,7 +667,7 @@ function MossRow() {
   const saveStayLaunched = async (on: boolean) => {
     const was = stayLaunched === true;
     setStayLaunched(on);
-    try { await api.setPrefs({ mossWarmOnLaunch: on }); }
+    try { await api.setPrefs({ mossStayLaunched: on }); }
     catch (e) { setStayLaunched(was); setProblem(e instanceof Error && e.message ? e.message : String(e)); }
   };
   /* 立即卸载模型、把显存还回去；不动用户自己启动的 ComfyUI 进程（studio/server/moss.mjs 的 releaseIdleVram） */

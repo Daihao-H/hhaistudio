@@ -171,7 +171,9 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       'aspect-ratio': { value: 'ratio', choices: ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9', '9:21', '3:2', '2:3', 'adaptive'] },
       'first-frame': { value: 'path', path: 'picture' }, 'last-frame': { value: 'path', path: 'picture' },
       'input-reference': { value: 'path', path: 'picture', repeat: true }, video: { value: 'path', path: 'clip' },
-      audio: { value: 'path', path: 'speech' }, voice: { value: 'path', path: 'speech' } },
+      audio: { value: 'path', path: 'speech' }, voice: { value: 'path', path: 'speech' },
+      /* local video engines' progress id (same as image / asr / cutout), forwarded to args.taskId */
+      taskId: { value: 'text' } },
   },
   'seed-audio': {
     help: 'Doubao Seed Audio 1.5: --mode text makes audio from a script (which may carry [2.7s:5.7s]"line" timings), --mode dub speaks lines with a project video and recordings as voice references (@音频1 names the first), --mode translate dubs a project video into --target-language and lands the dubbed video with both subtitle tracks. A project video (4–360 s, mp4/mov) is uploaded with your ARK_API_KEY to the Ark Files API and fetched back from a temporary address; --video-url skips that upload with a public HTTP(S)/tos:// address. Returns src, dur and mode for each sound (and the dubbed video).',

@@ -15,7 +15,7 @@
  *
  * Paths come back relative to their root, with `/`, exactly as the scanner (`studio/server/sfx-weights.mjs`) gives them.
  */
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { architecture, duplicateHints } from './model-inventory.mjs';
 import { readdir, lstat, stat as inspect } from 'node:fs/promises';
 import { detectService } from '../studio/server/service-manifests.mjs';
@@ -31,6 +31,13 @@ const EXTS = new Set(['gguf', 'pth', 'ckpt', 'pt', 'safetensors', 'onnx']);
 /** Folders never worth looking in（含 Python 运行时：ComfyUI 的 python_embeded 一个就有五万多个文件，进去只有白等）。 */
 const SKIP = new Set(['node_modules', '__pycache__', 'site-packages', 'dist-packages', 'venv', '.venv',
   'python_embeded', 'python', 'dlls', 'libs', 'include', 'scripts', 'tcl', 'tcl8', 'tk', 'doc', 'fonts']);
+/** 目录名是否跳过：Python/Node 运行时，加上 torch-cu128 之类独立运行时与 Studio 的 _config-backup-* 配置备份。 */
+/** @param {string} name */
+function skippable(name) {
+  const low = String(name).toLowerCase();
+  if (SKIP.has(low)) return true;
+  return /^torch(?:[-_]cu\d+|audio|vision|gen)?$/i.test(low) || low.startsWith('_config-backup');
+}
 /** The most files one root's scan reads, and the most time it takes; past either the answer is partial (§3.3-3). */
 export const MAX_SCAN_FILES = 20_000;
 export const MAX_SCAN_MS = 5_000;
@@ -97,7 +104,7 @@ function isFolder(path) {
 }
 
 /** Whether a folder is worth looking in. @param {string} name */
-const worthLookingIn = (name) => !name.startsWith('.') && !SKIP.has(name.toLowerCase());
+const worthLookingIn = (name) => !name.startsWith('.') && !skippable(name);
 
 /** A file's extension, lowercased. @param {string} name */
 const extOf = (name) => {
@@ -212,7 +219,11 @@ export function scanModelRoot(root, opts = {}) {
       try { if (lstatSync(file).isSymbolicLink()) continue; } catch { continue; }
       if (item.isDirectory()) {
         /* a service's own folder (VoiceLab, IndexTTS 2) is not a folder of weights: its checkpoints belong to it */
-        if (depth < MAX_DEPTH && worthLookingIn(item.name) && !isServiceInstall(file)) walk(file, depth + 1);
+        /* 目录深度超限时标 partial，不再静默当“没搜到”；服务目录（ComfyUI/ACE/TTS/Tela）不进 */
+        if (worthLookingIn(item.name)) {
+          if (depth < MAX_DEPTH && !isServiceInstall(file)) walk(file, depth + 1);
+          else if (depth >= MAX_DEPTH) partial = true;
+        }
         continue;
       }
       if (!item.isFile() || !EXTS.has(extOf(item.name))) continue;
@@ -256,7 +267,11 @@ function rememberListing(dir,stamp,items) {
  * Manual import yields between folders. Never publish an incomplete index.
  * @param {string} root @param {{limit?:number,signal?:AbortSignal}} [options]
  */
-export async function discoverLibrary(root, { limit = MAX_SCAN_FILES, signal } = {}) {
+export async function discoverLibrary(root, { limit, signal } = {}) {
+  /* 显式传 limit 时按旧语义计所有条目（调用方用它强制限制扫描量）；默认扫描只按模型文件计配额，
+     避免 python_embeded / torch-cu128 等运行时里的几万个非模型文件把整库标成 partial */
+  const explicitLimit = typeof limit === 'number';
+  const budget = limit ?? MAX_SCAN_FILES;
   const at = resolve(root);
   const start = await inspect(at);
   /** @type {ModelEntry[]} */
@@ -297,6 +312,11 @@ export async function discoverLibrary(root, { limit = MAX_SCAN_FILES, signal } =
         && (await inspect(join(dir,'ComfyUI','main.py')).catch(() => null))?.isFile()) {
       services.push({ kind: 'comfy', path: dir }); return;
     }
+    /* Tela 引擎目录：记录为 tela 服务后不再下钻 app/src2（含 fuzz 语料坏 safetensors、测试文件与缓存）；
+       Tela 大权重由 tela.mjs 按权重搜索目录单独解析 */
+    if (names.has('app') && (existsSync(join(dir, 'app', 'bin', 'tela.exe')) || existsSync(join(dir, 'app', 'bin', 'tela')))) {
+      services.push({ kind: 'tela', path: dir }); return;
+    }
     if (items.some(i=>i.isFile() && EXTS.has(extOf(i.name)))) {
       const config = items.find(i=>i.isFile() && i.name.toLowerCase()==='config.json');
       if (config) {
@@ -306,7 +326,9 @@ export async function discoverLibrary(root, { limit = MAX_SCAN_FILES, signal } =
     }
     for (const item of items) {
       signal?.throwIfAborted();
-      if (++visited > limit) { partial = true; return; }
+      if (!item.name.startsWith('.') && !worthLookingIn(item.name) && item.isDirectory()) continue;
+      const isModelFile = item.isFile() && EXTS.has(extOf(item.name));
+      if ((explicitLimit || isModelFile) && ++visited > budget) { partial = true; return; }
       const file = join(dir,item.name);
       if (item.isDirectory() && worthLookingIn(item.name)) {
         if (depth < MAX_DEPTH) await visit(file, depth + 1);

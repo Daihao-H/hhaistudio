@@ -42,8 +42,8 @@ export interface CanvasNode {
    */
   tool?: ToolKind;
   toolOpts?: ToolOptions;
-  /** what a modelling node made: the task it came from and the file in it (it is not a project file: its URL is `api.model3dAssetUrl`) */
-  asset?: { taskId: string; file: string; kind?: 'glb' | 'fbx' };
+  /** what a modelling node made or a local GLB brought in: a task plus file, or a path under assets/3d (its URL is `api.model3dAssetUrl`) */
+  asset?: { taskId?: string; file?: string; path?: string; kind?: 'glb' | 'fbx' };
   prompt?: string;
   via?: string;
   model?: string;
@@ -79,10 +79,31 @@ export interface ToolOptions {
   /** the upscaler: Kandinsky SR 2.0 or RelayVSR, and twice or four times */
   engine?: 'kandinsky' | 'relayvsr';
   scale?: 2 | 4;
-  /** the modeller: how many faces the mesh is kept to, whether it is textured, and whether it is rigged */
+  /** the modeller: face budget (one of MESH_FACES), texture map resolution (one of MESH_TEXTURES; old boards kept a boolean switch), and rig */
   faces?: number;
-  texture?: boolean;
-  rig?: 'none' | 'human' | 'generic';
+  texture?: number | boolean;
+  rig?: 'none' | 'human';
+}
+
+/* What the 3D engine's workflow accepts (server/model3d.mjs FACES and TEXTURES) */
+export const MESH_FACES: readonly number[] = [100000, 300000, 700000];
+export const MESH_TEXTURES: readonly number[] = [1024, 2048, 4096];
+export const DEFAULT_MESH_FACES = 100000;
+export const DEFAULT_MESH_TEXTURE = 1024;
+
+export function meshFacesOf(opts: ToolOptions | undefined): number {
+  const faces = opts?.faces;
+  return typeof faces === 'number' && MESH_FACES.includes(faces) ? faces : DEFAULT_MESH_FACES;
+}
+
+/** Legacy boolean `texture` (both on and off) means the standard 1024 texture map; baking cannot be switched off safely. */
+export function meshTextureOf(opts: ToolOptions | undefined): number {
+  const texture = opts?.texture;
+  return typeof texture === 'number' && MESH_TEXTURES.includes(texture) ? texture : DEFAULT_MESH_TEXTURE;
+}
+
+export function meshParamsOf(opts: ToolOptions | undefined): { faces: number; texture: number; removeBg: boolean } {
+  return { faces: meshFacesOf(opts), texture: meshTextureOf(opts), removeBg: true };
 }
 /**
  * a picture's shape and quality, a clip's length or a sound's, and whether the pictures wired into a video are its first
@@ -282,14 +303,19 @@ function readTool(n: Record<string, unknown>): Omit<CanvasNode, 'id' | 'x' | 'y'
     ...(o.engine === 'kandinsky' || o.engine === 'relayvsr' ? { engine: o.engine } : {}),
     ...(o.scale === 2 || o.scale === 4 ? { scale: o.scale } : {}),
     ...(num(o.faces) && o.faces > 0 && o.faces <= 2_000_000 ? { faces: Math.round(o.faces) } : {}),
-    ...(o.texture === true ? { texture: true } : {}),
-    ...(o.rig === 'none' || o.rig === 'human' || o.rig === 'generic' ? { rig: o.rig } : {}),
+    ...(typeof o.texture === 'boolean' || num(o.texture) ? { texture: o.texture } : {}),
+    ...(o.rig === 'none' || o.rig === 'human' ? { rig: o.rig } : {}),
   };
   const versions = Array.isArray(n.versions) ? n.versions.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
   const a = (n.asset && typeof n.asset === 'object' ? n.asset : null) as Record<string, unknown> | null;
+  const rawAssetPath = a && typeof a.path === 'string' ? a.path : '';
+  const assetPath = /^assets\/3d\/[^\s]+\.(glb|fbx)$/i.test(rawAssetPath) && !rawAssetPath.startsWith('/') && !rawAssetPath.includes('\\') && !rawAssetPath.split('/').includes('..') ? rawAssetPath : '';
+  const assetKind = a && (a.kind === 'glb' || a.kind === 'fbx') ? { kind: a.kind } : {};
   const asset = a && str(a.taskId) && str(a.file)
-    ? { taskId: a.taskId as string, file: a.file as string, ...(a.kind === 'glb' || a.kind === 'fbx' ? { kind: a.kind } : {}) }
-    : undefined;
+    ? { taskId: a.taskId as string, file: a.file as string, ...assetKind, ...(assetPath ? { path: assetPath } : {}) }
+    : assetPath
+      ? { path: assetPath, ...assetKind }
+      : undefined;
   const fields = {
     toolOpts: Object.keys(toolOpts).length ? toolOpts : undefined,
     versions: versions.length ? versions : undefined,
@@ -298,6 +324,59 @@ function readTool(n: Record<string, unknown>): Omit<CanvasNode, 'id' | 'x' | 'y'
     made: str(n.made),
   };
   return Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as Omit<CanvasNode, 'id' | 'x' | 'y' | 'tool'>;
+}
+
+export type MeshAsset = NonNullable<CanvasNode['asset']>;
+
+/** A 3D model's project-relative file (assets/3d/...), used to show it in the file manager. */
+export function meshAssetPath(asset: MeshAsset): string {
+  if (asset.path) return asset.path;
+  return asset.taskId && asset.file ? `assets/3d/${asset.taskId}/${asset.file}` : '';
+}
+
+/** The target api.model3dAssetUrl serves for a 3D model's asset. */
+export function meshAssetTarget(asset: MeshAsset): { taskId: string; file: string } | { path: string } {
+  return asset.taskId && asset.file ? { taskId: asset.taskId, file: asset.file } : { path: asset.path ?? '' };
+}
+
+/** What a tool node's run writes onto its card's data (kept on the board it started on). */
+export type ToolNodePatch = Partial<Pick<CanvasNode, 'path' | 'versions' | 'asset' | 'made'>>;
+
+/** Merge a run's result patch into one tool node of a board document; null when the node is gone or not a tool node. */
+export function patchToolNodeDoc(doc: CanvasDoc, nodeId: string, patch: ToolNodePatch): CanvasDoc | null {
+  if (!doc.nodes.some((n) => n.id === nodeId && n.tool)) return null;
+  return { ...doc, nodes: doc.nodes.map((n) => (n.id === nodeId && n.tool ? { ...n, ...patch } : n)) };
+}
+
+export type ToolPatchRoute = 'live' | 'stored' | 'missing';
+
+/**
+ * Route a tool run's result to the board it started on: straight onto the cards on screen when that board is still
+ * the one shown (and ready, which is what `currentBoard` answers), or read-patched-written back into its saved file
+ * when the person has moved to another board. Concurrent calls for one board are serialized by the caller.
+ */
+export async function routeToolPatch(
+  args: { currentBoard: () => string | undefined; startBoard: string; nodeId: string; patch: ToolNodePatch },
+  io: {
+    applyLive: (nodeId: string, patch: ToolNodePatch) => void;
+    readBoard: (board: string) => Promise<CanvasDoc>;
+    writeBoard: (board: string, doc: CanvasDoc) => Promise<void>;
+  },
+): Promise<ToolPatchRoute> {
+  if (args.currentBoard() === args.startBoard) {
+    io.applyLive(args.nodeId, args.patch);
+    return 'live';
+  }
+  const doc = await io.readBoard(args.startBoard);
+  const next = patchToolNodeDoc(doc, args.nodeId, args.patch);
+  if (!next) return 'missing';
+  /* the person came back to this board while it was being read: its live cards (and their autosave) own it now */
+  if (args.currentBoard() === args.startBoard) {
+    io.applyLive(args.nodeId, args.patch);
+    return 'live';
+  }
+  await io.writeBoard(args.startBoard, next);
+  return 'stored';
 }
 
 /** What a board says, as one string: two boards that say the same are written once. */

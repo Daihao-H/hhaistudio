@@ -128,7 +128,13 @@ const sizeOf = (file) => {
 };
 
 /** Whether a folder is worth looking in. @param {string} name */
-const worthLookingIn = (name) => !name.startsWith('.') && !SKIP.has(name.toLowerCase());
+const worthLookingIn = (name) => {
+  const low = name.toLowerCase();
+  if (!name || name.startsWith('.') || SKIP.has(low)) return false;
+  /* 独立 PyTorch 运行时（如 runtime\torch-cu128 里几万个头文件）和配置备份目录不是模型权重目录 */
+  if (/^torch(?:[-_]cu\d+|audio|vision|gen)?$/i.test(name) || low.startsWith('_config-backup')) return false;
+  return true;
+};
 
 /**
  * Whether `dir` is a whole service install rather than a folder of weights: VoiceLab (Breeze TTS 2) keeps its own
@@ -140,7 +146,16 @@ const worthLookingIn = (name) => !name.startsWith('.') && !SKIP.has(name.toLower
  * @param {string} dir
  */
 export function isServiceInstall(dir) {
-  return detectService(dir) !== null;
+  if (detectService(dir) !== null) return true;
+  /* ComfyUI / ACE Music / Tela 也是整套独立服务：custom_nodes、app、源码、venv 下的文件不是模型库要列的权重 */
+  /** @param {string} rel */
+  const hasFile = (rel) => { try { return statSync(join(dir, ...rel.split('/'))).isFile(); } catch { return false; } };
+  /** @param {string} rel */
+  const hasDir = (rel) => { try { return statSync(join(dir, ...rel.split('/'))).isDirectory(); } catch { return false; } };
+  if ((hasFile('python_embeded/python.exe') || hasFile('python/python.exe')) && hasFile('ComfyUI/main.py')) return true;
+  if ((hasFile('acemusic.exe') || hasFile('acemusic-windows-amd64/acemusic.exe')) && hasDir('models')) return true;
+  if (hasFile('app/bin/tela.exe') || hasFile('app/bin/tela')) return true;
+  return false;
 }
 
 /**
@@ -183,10 +198,9 @@ function scan(root, exts) {
  * @type {Map<string, { at: number, found: { path: string, family: string, bytes: number }[] }>}
  */
 const scans = new Map();
-/** How long a scan is believed. 2026-12-23：库里放了 ComfyUI 运行时之后，一次整库 walk 在 Z: 上约 9 s，
- *  而列一次模型要按族问十几遍 —— 5 s 的期限等于每遍都重走（实测一次列表 144 s）。期限放到 30 s，
- *  并且扫描/导入这类「刚放进去的权重」动作会主动 forgetScans()，不必靠期限过期。 */
-const SCAN_TTL_MS = 30_000;
+/** 扫描结果不过期：改配置、添加/删除目录、手动扫描与手动刷新都会显式调用 forgetScans()。
+ *  不靠 TTL 在后台反复重扫（库里放了 ComfyUI 运行时时一次整库 walk 非常慢，TTL 到期就等于周期性自动重扫）。 */
+const SCAN_TTL_MS = Number.POSITIVE_INFINITY;
 
 /**
  * Forget every kept scan: the next ask walks the folders again. Called when the library itself changed

@@ -240,6 +240,24 @@ export function uiToApi(workflow, objectInfo) {
  * @param {'image2mesh'|'autorig'} kind @param {Record<string, any>} graph
  * @param {{ taskId: string, image?: string, faces?: number, texture?: number, removeBg?: boolean, meshInput?: string }} params
  */
+/**
+ * image2mesh 的 HTTP 参数归一：faces 只认 FACES 三档（默认 100000），texture 只认 TEXTURES 三档分辨率（默认 1024，
+ * 旧版的布尔开关 true/false 也落到 1024——工作流里 288 号节点同时喂烘焙与 UV 展开，不能靠它关掉烘焙）。
+ * @param {unknown} raw
+ * @returns {{ faces: number, texture: number, removeBg: boolean }}
+ */
+export function readModel3dParams(raw) {
+  const p = /** @type {Record<string, unknown>} */ (raw && typeof raw === 'object' ? raw : {});
+  const faces = typeof p.faces === 'number' || (typeof p.faces === 'string' && p.faces.trim() !== '') ? Number(p.faces) : NaN;
+  const texture = typeof p.texture === 'number' || (typeof p.texture === 'string' && p.texture.trim() !== '') ? Number(p.texture) : NaN;
+  return {
+    faces: Number.isFinite(faces) && FACES.includes(faces) ? faces : FACES[0],
+    texture: Number.isFinite(texture) && TEXTURES.includes(texture) ? texture : TEXTURES[0],
+    removeBg: p.removeBg !== false,
+  };
+}
+
+/** @param {string} kind @param {Record<string, any>} graph @param {Record<string, any>} params */
 export function injectParams(kind, graph, params) {
   if (kind === 'image2mesh') {
     if (graph['122']) graph['122'].inputs.image = params.image;
@@ -755,9 +773,7 @@ export async function model3dRoute(req, res, parts, url) {
     /* 任务号在 upload 时就定了，临时图就叫 {taskId}.png，任务结束好精确清理 */
     const taskId = String(body?.taskId ?? '');
     if (!safeId(taskId) || basename(upload, extname(upload)) !== taskId) return fail(res, 400, 'E_BAD_REQUEST', 'taskId');
-    const faces = FACES.includes(Number(body?.params?.faces)) ? Number(body.params.faces) : FACES[0];
-    const texture = TEXTURES.includes(Number(body?.params?.texture)) ? Number(body.params.texture) : TEXTURES[0];
-    const removeBg = body?.params?.removeBg !== false;
+    const { faces, texture, removeBg } = readModel3dParams(body?.params);
     let graph;
     try {
       const made = await graphOf(body?.workflow);

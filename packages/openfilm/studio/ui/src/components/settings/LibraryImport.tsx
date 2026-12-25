@@ -4,13 +4,13 @@ import { useLanguage } from '@/i18n';
 import { SettingsButton } from './ui';
 
 const messages = {
-  'zh-CN': ['扫描模型总目录', '不用输路径：自动在每块磁盘里找 MX，按用途添加权重目录并把服务一次接上。','扫描中…','未完整扫描，未添加目录。请选择更小的子目录。','没有发现支持的模型','使用此目录','已配置','取消','识别的权重文件','未识别','音乐','音效','配音','克隆','图片','视频','3D','抠图','按用途分开的清单（点开看文件名）','已自动接上（不用再点）'],
-  en: ['Scan model library','No path needed: finds MX on every disk, adds folders by category and wires the services in one go.','Scanning…','Incomplete scan. Nothing added. Choose a smaller folder.','No supported models found','Use folder','Configured','Cancel','Weight files','Unknown','Music','SFX','Speech','Clone','Pictures','Video','3D','Cutout','What was found, by use (open for file names)','Wired automatically'],
+  'zh-CN': ['扫描模型总目录', '自动在各磁盘找 HMXK / MX，也可点右侧「手动添加 HMXK 文件夹」选一次；扫到的服务和权重会自动接上，平时只读已建好的索引，不反复重扫。','扫描中…','部分深层子目录未展开（只列了前一部分），已识别出的服务和模型已经自动接上；后续放入新文件后可点「重新扫描」。','没有发现支持的模型','使用此目录','已配置','取消','识别的权重文件','未识别','音乐','音效','配音','克隆','图片','视频','3D','抠图','按用途分开的清单（点开看文件名）','已自动接上（不用再点）'],
+  en: ['Scan model library','Finds HMXK / MX on disks automatically, or pick it once with "Add HMXK folder manually". Services and weights are wired automatically; indexed results are cached instead of re-scanned.','Scanning…','Some deep subfolders were not fully expanded, but recognized services and models have been wired. Use Rescan after adding new files.','No supported models found','Use folder','Configured','Cancel','Weight files','Unknown','Music','SFX','Speech','Clone','Pictures','Video','3D','Cutout','What was found, by use (open for file names)','Wired automatically'],
   ja: ['モデルを一括検索','パス不要：各ドライブで MX を探し、種類別に追加してサービスまで一度に接続します。','検索中…','検索未完了。追加せず終了。小さいフォルダーを選択してください。','対応モデルなし','使用','設定済み','キャンセル','重みファイル','不明','音楽','効果音','音声','複製','画像','動画','3D','切り抜き','用途別の一覧（開くとファイル名）','自動で接続済み'],
   ko: ['모델 폴더 검색','경로 입력 없이 모든 드라이브에서 MX를 찾아 종류별로 추가하고 서비스까지 한 번에 연결합니다.','검색 중…','검색 미완료. 추가하지 않았습니다. 하위 폴더를 선택하세요.','지원 모델 없음','폴더 사용','설정됨','취소','가중치 파일','미확인','음악','효과음','음성','복제','이미지','영상','3D','오려내기','용도별 목록 (열면 파일 이름)','자동 연결됨'],
   es: ['Explorar biblioteca','Sin ruta: busca MX en cada disco, añade carpetas por tipo y conecta los servicios de una vez.','Buscando…','Búsqueda incompleta. No se añadió nada. Elige una subcarpeta.','Sin modelos compatibles','Usar carpeta','Configurado','Cancelar','Archivos de pesos','Sin identificar','Música','Efectos','Voz','Clonación','Imágenes','Vídeo','3D','Recorte','Lo encontrado, por uso (abre para ver los nombres)','Conectado automáticamente'],
 };
-const services = { ace: 'ACE Music', indextts2: 'IndexTTS 2', breeze: 'Breeze', comfy: 'ComfyUI' };
+const services = { ace: 'ACE Music', indextts2: 'IndexTTS 2', breeze: 'Breeze', comfy: 'ComfyUI', tela: 'Tela' };
 type Service = keyof typeof services;
 const refreshLabels = {
   'zh-CN':['重新扫描','读取目录','复用目录'],
@@ -67,12 +67,18 @@ export function LibraryImport({ onRefresh }: {onRefresh: () => Promise<void>}) {
     if (!res.ok) throw Error(result.error ?? String(res.status));
     setLibrary(String(result.root ?? current ?? ''));
     setReport(result);
-    if (!result.partial) await onRefresh();
+    await onRefresh();
+  });
+  const pickManual = () => run(async () => {
+    const picked = await api.pickFolder('选择 HMXK / MX 模型库文件夹');
+    if (!picked) return;
+    await discover(picked);
   });
   const choose = (kind: Service, path: string) => run(async () => {
     if (kind === 'ace') await api.aceMusicSetFolder(path);
     else if (kind === 'indextts2') await api.indexttsSetFolder(path);
     else if (kind === 'comfy') await api.mossFolder(path);
+    else if (kind === 'tela') await api.telaFolder(path);
     else if (kind === 'breeze') {
       const res = await fetch('/api/breeze/folder', {method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({path})});
       if (!res.ok) throw Error((await res.json()).error ?? String(res.status));
@@ -89,7 +95,8 @@ export function LibraryImport({ onRefresh }: {onRefresh: () => Promise<void>}) {
   const foundKinds = order.filter((kind) => (report?.found?.[kind]?.length ?? 0) > 0);
   const foundTotal = foundKinds.reduce((n,kind) => n + (report?.found?.[kind]?.length ?? 0), 0);
   return <section className="mt-4 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-field)] p-3 text-[13px] text-[var(--text-muted)]">
-    <div className="flex items-center gap-3"><SettingsButton disabled={busy} onClick={()=>discover()}>{scan ? w[2] : w[0]}</SettingsButton>
+    <div className="flex flex-wrap items-center gap-3"><SettingsButton disabled={busy} onClick={()=>discover()}>{scan ? w[2] : w[0]}</SettingsButton>
+      <SettingsButton disabled={busy} onClick={pickManual}>{lang === 'zh-CN' ? '手动添加 HMXK 文件夹' : 'Add HMXK folder manually'}</SettingsButton>
       {scan ? <SettingsButton onClick={() => scan.abort()}>{w[7]}</SettingsButton> : <span>{w[1]}</span>}</div>
     {library && <div className="flex min-w-0 items-center gap-3">
       <span dir="auto" title={library} className="min-w-0 flex-1 truncate">{library}</span>
@@ -104,7 +111,7 @@ export function LibraryImport({ onRefresh }: {onRefresh: () => Promise<void>}) {
       {/* 这一次自动接上了什么：服务、权重根、缓存、总库根、提示词助手 —— 不用逐个再点「使用此目录」 */}
       {(report?.wired?.length ?? 0) > 0 && <div data-scan-wired>{w[19]} · {report?.wired?.map((one) => one.label).join(' · ')}</div>}
     </div>
-    {report && !report.partial && <>
+    {report && (report.found || report.readFolders !== undefined) && <>
       {report.readFolders !== undefined && <div>{refresh[1]} {report.readFolders} · {refresh[2]} {report.reusedFolders ?? 0}</div>}
       {foundTotal > 0 && <details>
         <summary className="cursor-pointer">{w[18]} · {foundTotal}</summary>
@@ -127,9 +134,12 @@ export function LibraryImport({ onRefresh }: {onRefresh: () => Promise<void>}) {
       </details>}
       {(report.reused > 0 || report.unreadable > 0) && <div>{labelsExtra[2]} {report.reused} · {labelsExtra[3]} {report.unreadable}</div>}
     </>}
-    {report?.services.map(({kind,path}) => <div key={path} className="flex items-center gap-2">
-      <strong>{services[kind]}</strong><span className="min-w-0 flex-1 truncate" title={path}>{path}</span>
-      <SettingsButton disabled={busy || used[kind] === path} onClick={() => choose(kind,path)}>{used[kind] === path ? w[6] : w[5]}</SettingsButton>
-    </div>)}
+    {report?.services.map(({kind,path}) => {
+      const already = used[kind] === path || (report.wired ?? []).some((w) => w.path === path);
+      return <div key={path} className="flex items-center gap-2">
+        <strong>{services[kind] ?? kind}</strong><span className="min-w-0 flex-1 truncate" title={path}>{path}</span>
+        <SettingsButton disabled={busy || already} onClick={() => choose(kind,path)}>{already ? w[6] : w[5]}</SettingsButton>
+      </div>;
+    })}
   </section>;
 }

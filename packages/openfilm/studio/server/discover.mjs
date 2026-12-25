@@ -14,8 +14,8 @@
  *   findFolders — only the folders a predicate accepts, and it stops descending into a hit; the settings page's scan
  */
 
-import { readdirSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, realpathSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 /**
  * Folders never worth opening while looking. Big trees, system folders, and this account's AppData (where Electron's
@@ -28,40 +28,59 @@ export const DEFAULT_SKIP =
 /** @typedef {string | Root} Rootish */
 
 /**
- * @param {{ roots: Rootish[], maxDepth?: number, maxDirs?: number,
+ * @param {{ roots: Rootish[], maxDepth?: number, maxDirs?: number, signal?: AbortSignal,
  *   skip?: RegExp | ((name: string) => boolean),
  *   visit: (dir: string) => boolean }} opts `visit` returns true to stop descending into that folder
  * @returns {{ visited: number, truncated: boolean }}
  */
-function traverse({ roots, maxDepth = 3, maxDirs = 20_000, skip = DEFAULT_SKIP, visit }) {
+function traverse({ roots, maxDepth = 3, maxDirs = 20_000, skip = DEFAULT_SKIP, signal, visit }) {
   const shouldSkip = typeof skip === 'function' ? skip : (/** @type {string} */ name) => skip.test(name);
-  /** Real paths already opened: a junction back into a tree we came from must not be walked twice. */
-  const seen = new Set();
+  /* Real paths already scanned → the largest remaining depth they were scanned with. Reaching a folder again with
+     MORE depth left (a deep parent root after a shallow child root) must still walk it deeper; reaching it with the
+     same or less depth never teaches us anything new. Cycles are cut by the ancestor chain, not by `seen`. */
+  const seen = new Map();
+  /** @type {Set<string>} */
+  const ancestors = new Set();
   let visited = 0;
   let truncated = false;
   /** @param {string} dir @param {number} left levels still allowed below `dir` */
   const walk = (dir, left) => {
-    if (visited >= maxDirs) { truncated = true; return; }
+    if (truncated) return;
+    if (signal?.aborted) { truncated = true; return; }
     /* realpathSync fails on a folder that is gone or unreadable, which is also the answer: nothing to look at */
     let real = '';
     try { real = realpathSync(dir); } catch { return; }
     const key = real.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
+    if (ancestors.has(key)) return;
+    const best = seen.get(key);
+    if (best !== undefined && left <= best) return;
+    if (visited >= maxDirs) { truncated = true; return; }
+    seen.set(key, left);
+    ancestors.add(key);
     visited += 1;
-    /* 用调用方给的路径上报，不用 realpath：这些路径要显示给人看、要写回 prefs */
-    if (visit(dir)) return;
-    if (left <= 0) return;
-    /** @type {import('node:fs').Dirent[]} */
-    let entries = [];
-    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      if (shouldSkip(entry.name)) continue;
-      walk(join(dir, entry.name), left - 1);
+    try {
+      /* 用调用方给的路径上报，不用 realpath：这些路径要显示给人看、要写回 prefs */
+      if (visit(dir)) return;
+      if (left <= 0) return;
+      /** @type {import('node:fs').Dirent[]} */
+      let entries = [];
+      try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        if (truncated) break;
+        if (signal?.aborted) { truncated = true; break; }
+        /* Windows junctions have isDirectory() === false on their Dirent; follow symbolic links and stat the target */
+        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+        if (shouldSkip(entry.name)) continue;
+        const child = join(dir, entry.name);
+        try { if (!statSync(child).isDirectory()) continue; } catch { continue; }
+        walk(child, left - 1);
+      }
+    } finally {
+      ancestors.delete(key);
     }
   };
   for (const one of roots) {
+    if (truncated || signal?.aborted) { if (signal?.aborted) truncated = true; break; }
     const dir = typeof one === 'string' ? one : one?.root;
     const depth = typeof one === 'string' ? maxDepth : (one?.depth ?? maxDepth);
     if (typeof dir === 'string' && dir) walk(dir, depth);
@@ -72,28 +91,42 @@ function traverse({ roots, maxDepth = 3, maxDirs = 20_000, skip = DEFAULT_SKIP, 
 /**
  * Every folder reached from `roots`, in walk order (a root before its children, children in name order as the OS lists
  * them). `dirs` carries the caller's own paths, not real paths, so they can be shown and saved as they were given.
- * @param {{ roots: Rootish[], maxDepth?: number, maxDirs?: number, skip?: RegExp | ((name: string) => boolean) }} opts
+ * @param {{ roots: Rootish[], maxDepth?: number, maxDirs?: number, signal?: AbortSignal, skip?: RegExp | ((name: string) => boolean) }} opts
  */
 export function walkFolders(opts) {
   /** @type {string[]} */
   const dirs = [];
-  const { visited, truncated } = traverse({ ...opts, visit: (dir) => { dirs.push(dir); return false; } });
+  const listed = new Set();
+  const { visited, truncated } = traverse({
+    ...opts,
+    visit: (dir) => {
+      const key = resolve(dir).toLowerCase();
+      if (!listed.has(key)) { listed.add(key); dirs.push(dir); }
+      return false;
+    },
+  });
   return { dirs, visited, truncated };
 }
 
 /**
  * Only the folders `accept` says yes to. A hit is not descended into: an install's own tree (weights, caches) is
  * exactly the part worth not walking.
- * @param {{ roots: Rootish[], maxDepth?: number, maxDirs?: number, skip?: RegExp | ((name: string) => boolean),
+ * @param {{ roots: Rootish[], maxDepth?: number, maxDirs?: number, signal?: AbortSignal, skip?: RegExp | ((name: string) => boolean),
  *   accept: (dir: string) => boolean }} opts
  */
 export function findFolders(opts) {
   /** @type {string[]} */
   const found = [];
+  const listed = new Set();
   const { accept, ...rest } = opts;
   const { visited, truncated } = traverse({
     ...rest,
-    visit: (dir) => { if (accept(dir)) { found.push(dir); return true; } return false; },
+    visit: (dir) => {
+      if (!accept(dir)) return false;
+      const key = resolve(dir).toLowerCase();
+      if (!listed.has(key)) { listed.add(key); found.push(dir); }
+      return true;
+    },
   });
   return { found, visited, truncated };
 }

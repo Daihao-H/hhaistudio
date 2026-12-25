@@ -75,6 +75,19 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '' }: 
     return () => window.clearInterval(timer);
   }, [installing, open, optimizer]);
 
+  /* 焦点不在框里（比如还没装模型、没有输入框可聚焦）时 Esc 也要关得掉，并且不许冒到画布当成取消节点 */
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const ready = Boolean(state?.ready);

@@ -10,13 +10,14 @@ import { zhCN } from '../../../i18n/zh-CN.ts';
 const panel = readFileSync(new URL('./SeedAudioPanel.tsx', import.meta.url), 'utf8');
 const drawer = readFileSync(new URL('../LibraryDrawer.tsx', import.meta.url), 'utf8');
 const view = readFileSync(new URL('../../ProjectView.tsx', import.meta.url), 'utf8');
-const aiAudio = readFileSync(new URL('../../ai/AudioSection.tsx', import.meta.url), 'utf8');
+const canvasPanels = readFileSync(new URL('../../canvas/panels.tsx', import.meta.url), 'utf8');
 
-test('the Seed Audio workbench moves from the assets drawer to the AI page', () => {
+test('the Seed Audio workbench moves from the assets drawer to the canvas seed-audio node', () => {
   /* the drawer's categories no longer carry it */
   assert.doesNotMatch(drawer, /'voice', 'seed-audio'/);
-  /* the AI page's sound section opens the same panel */
-  assert.match(aiAudio, /<SeedAudioPanel/);
+  /* AI page 撤下后，画布的 seed-audio make 节点面板承接同一面板 */
+  assert.match(canvasPanels, /<SeedAudioPanel/);
+  assert.match(canvasPanels, /make === 'seed-audio'/);
 });
 
 test('SeedAudio accepts timeline clips and places generated audio at the original cut', () => {

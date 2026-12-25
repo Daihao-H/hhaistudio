@@ -962,6 +962,59 @@ async function waitReady(waitMs, signal) {
   return false;
 }
 
+/** 共享启动 Promise：并发请求复用同一次装环境 + spawn + 等待就绪，避免两个并发 prepareAceRuntime / spawn 互相踩踏。 */
+/** @type {Promise<void> | null} */
+let startingAce = null;
+
+/** @param {number} waitMs */
+function startAceShared(waitMs) {
+  if (startingAce) return startingAce;
+  const prefetch = new AbortController();
+  startingAce = (async () => {
+    try {
+      await claimEngine('ace');
+      /* ACE 的语言模型 + DiT + 解码器加起来 5 GB 上下：先要卡，把 ComfyUI 那边的权重卸掉，别让两边挤一张 12 GB 的卡 */
+      const now = await aceMusicHealth();
+      if (!now.ready) {
+        /* the service picks the next port itself when its default is taken; a busy default is not a refusal */
+        if (!now.up) {
+          const { folder, exe } = mustFolder();
+          if (await portOpen(DEFAULT_PORT) && !(await portOpen(FALLBACK_PORT))) {
+            /* 23765 is someone else's: the service will take 23784, which is fine */
+            logLine('default port busy; the service will fall back');
+          }
+          if (!own.child && process.env.HHAI_ACE_READ_AHEAD === '1') {
+            void readAheadAce(aceModelsFolder(folder), { signal: prefetch.signal })
+              .then((r) => logLine('read ahead ' + JSON.stringify(r)))
+              .catch(() => logLine('read ahead unavailable'));
+          }
+          /* 换一台电脑第一次用：先把这台电脑的 Python 环境装起来（uv 从模型库拷，源走清华镜像），再起服务 */
+          if (!(await prepareAceRuntime(folder, exe))) {
+            throw new LocalError('runtime-missing', '这台电脑上 ACE Music 的 Python 环境没装成（第一次用它要联网装一次，约 2–4 GB）。',
+              '装的时候的日志在 ~/.hhai-studio/logs/ace-music-setup.log；确认这台电脑能访问 https://pypi.tuna.tsinghua.edu.cn（清华镜像），再点一次生成重试。');
+          }
+          /* 环境就位后再问一句：这台电脑的 torch 看不看得见显卡。看不见就直接说清是驱动旧还是没卡，别起一个注定加载失败的服务 */
+          const device = await aceDevice(folder);
+          if (device.state !== 'cuda' && String(process.env.HHAI_ACE_DEVICE || '').toLowerCase() !== 'cpu') {
+            throw new LocalError(device.code, device.message, device.fix);
+          }
+          if (!own.child && !(await aceMusicHealth()).up) {
+            spawnSidecar(folder, exe, device.state === 'cuda' ? 'cuda' : 'cpu');
+          }
+        }
+        if (!(await waitReady(waitMs, prefetch.signal))) {
+          const said = readlogTail();
+          throw new LocalError('timeout', `ACE Music V1 Flash 在 ${Math.round(waitMs / 1000)} 秒内没有就绪。${said ? ` ${said}` : ''}`,
+            '这台电脑上第一次用它时，装 Python 环境（acemusic setup，走清华镜像）与加载 5 GB 权重都算在内；装到一半失败的话看 ~/.hhai-studio/logs/ace-music-setup.log 与 ace-music-service.log，装着的时候别点第二次。');
+        }
+      }
+    } finally {
+      prefetch.abort();
+    }
+  })().finally(() => { startingAce = null; });
+  return startingAce;
+}
+
 /**
  * Start the service if it is not already answering, waiting for the model (a first start bootstraps Python and torch,
  * so 20 minutes at most; an instance already answering is reused).
@@ -969,50 +1022,26 @@ async function waitReady(waitMs, signal) {
  * @returns {Promise<AceMusicStatus & { ok: true }>}
  */
 export async function startAceMusic({ waitMs = START_BUDGET_MS, signal } = {}) {
-  const prefetch=new AbortController();
   checkWakeCancelled(signal);
   activeAceJobs++;
   try {
-    await claimEngine('ace');
-    /* ACE 的语言模型 + DiT + 解码器加起来 5 GB 上下：先要卡，把 ComfyUI 那边的权重卸掉，别让两边挤一张 12 GB 的卡 */
-    const now = await aceMusicHealth();
-    if (!now.ready) {
-      /* the service picks the next port itself when its default is taken; a busy default is not a refusal */
-      if (!now.up) {
-        checkWakeCancelled(signal);
-        const { folder, exe } = mustFolder();
-        if (await portOpen(DEFAULT_PORT) && !(await portOpen(FALLBACK_PORT))) {
-          /* 23765 is someone else's: the service will take 23784, which is fine */
-          logLine('default port busy; the service will fall back');
-        }
-        checkWakeCancelled(signal);
-        if (!own.child && process.env.HHAI_ACE_READ_AHEAD === '1') {
-          void readAheadAce(aceModelsFolder(folder),{signal:prefetch.signal})
-            .then(r=>logLine('read ahead '+JSON.stringify(r)))
-            .catch(()=>logLine('read ahead unavailable'));
-        }
-        checkWakeCancelled(signal);
-        /* 换一台电脑第一次用：先把这台电脑的 Python 环境装起来（uv 从模型库拷，源走清华镜像），再起服务 */
-        if (!(await prepareAceRuntime(folder, exe))) {
-          throw new LocalError('runtime-missing', '这台电脑上 ACE Music 的 Python 环境没装成（第一次用它要联网装一次，约 2–4 GB）。',
-            '装的时候的日志在 ~/.hhai-studio/logs/ace-music-setup.log；确认这台电脑能访问 https://pypi.tuna.tsinghua.edu.cn（清华镜像），再点一次生成重试。');
-        }
-        /* 环境就位后再问一句：这台电脑的 torch 看不看得见显卡。看不见就直接说清是驱动旧还是没卡，别起一个注定加载失败的服务 */
-        const device = await aceDevice(folder);
-        if (device.state !== 'cuda' && String(process.env.HHAI_ACE_DEVICE || '').toLowerCase() !== 'cpu') {
-          throw new LocalError(device.code, device.message, device.fix);
-        }
-        spawnSidecar(folder, exe, device.state === 'cuda' ? 'cuda' : 'cpu');
-      }
-      if (!(await waitReady(waitMs, signal))) {
-        const said = readlogTail();
-        throw new LocalError('timeout', `ACE Music V1 Flash 在 ${Math.round(waitMs / 1000)} 秒内没有就绪。${said ? ` ${said}` : ''}`,
-          '这台电脑上第一次用它时，装 Python 环境（acemusic setup，走清华镜像）与加载 5 GB 权重都算在内；装到一半失败的话看 ~/.hhai-studio/logs/ace-music-setup.log 与 ace-music-service.log，装着的时候别点第二次。');
-      }
+    const shared = startAceShared(waitMs);
+    if (signal) {
+      await new Promise((done, fail) => {
+        const onAbort = () => fail(new LocalError('cancelled', '这次生成被停掉了。', '（不用做什么；改了参数可以再来一次。）'));
+        if (signal.aborted) { onAbort(); return; }
+        signal.addEventListener('abort', onAbort, { once: true });
+        shared.then(
+          (v) => { signal.removeEventListener('abort', onAbort); done(v); },
+          (e) => { signal.removeEventListener('abort', onAbort); fail(e); },
+        );
+      });
+    } else {
+      await shared;
     }
+    checkWakeCancelled(signal);
     return { ok: true, ...(await aceMusicStatus()) };
   } finally {
-    prefetch.abort();
     await finishAceJob();
   }
 }

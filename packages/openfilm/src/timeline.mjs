@@ -1538,6 +1538,30 @@ function degrade(c, why) {
 let progress = 0;
 
 /**
+ * A clip's src as the page can actually read it: a file named by an absolute path on this computer whose imported
+ * copy sits in `assets/` plays that copy. Pure with respect to the input row — `load` and `change`'s `kept` both call
+ * this same function (cached per raw src + projectDir) so their comparison keys always agree.
+ * `asset:` and ordinary relative addresses are returned unchanged.
+ */
+const timelineSrcCache = new Map();
+function resolveTimelineSrc(src, projectDir = '') {
+  const raw = typeof src === 'string' ? src : '';
+  const key = `${projectDir}\0${raw}`;
+  if (timelineSrcCache.has(key)) return timelineSrcCache.get(key);
+  const pending = (async () => {
+    if (!raw || raw.startsWith('asset:')) return raw;
+    if (!/^(?:[a-zA-Z]:[\\/]|\\\\)/.test(raw)) return raw;
+    const name = raw.split(/[\\/]/).pop();
+    if (!name) return raw;
+    const beside = projectDir ? `${projectDir.replace(/\/+$/, '')}/assets/${name}` : `assets/${name}`;
+    const res = await fetch(url(beside), { method: 'HEAD' }).catch(() => null);
+    return res?.ok ? beside : raw;
+  })();
+  timelineSrcCache.set(key, pending);
+  return pending;
+}
+
+/**
  * Take over one clip's element (`el`, the file's own, or one an update made): read its source and make its record.
  * A video's file is read for its length and size only; it loads when the playhead comes near (see near).
  */
@@ -1546,17 +1570,11 @@ async function load(row, track, ti, el) {
   /* a film that names a file by its own place on the computer (a sound imported from a library and written with the
      library's path) while the copy it brought into the project's assets/ is what a page can read: the copy is the
      same recording, and the only one that plays — and whose length can be read (a sound written that way had no
-     length to trim against, and the film would not be ready) */
-  if (/^(?:[a-zA-Z]:[\\/]|\\\\)/.test(row.src)) {
-    const name = row.src.split(/[\\/]/).pop();
-    if (name) {
-      const beside = `assets/${name}`;
-      const res = await fetch(url(beside), { method: 'HEAD' }).catch(() => null);
-      if (res?.ok) row.src = beside;
-    }
-  }
+     length to trim against, and the film would not be ready). The runtime row is a copy: never mutate `row`. */
+  const src = await resolveTimelineSrc(row.src);
+  const runtimeRow = { ...row, src };
   /* the element's own style as the file wrote it, its place (left, top…) included: place() writes over that */
-  const c = { kind, id: row.id, src: row.src, track: ti, el, node: el, touched: new Map(), found: [], drawn: false, shown: false, css: el.getAttribute('style') ?? '',
+  const c = { kind, id: row.id, src, track: ti, el, node: el, touched: new Map(), found: [], drawn: false, shown: false, css: el.getAttribute('style') ?? '',
     /* a rendered page's source and the seconds of it the file holds (film-doc T0): a separate dimension from kind,
        which stays 'video' so the sound's volume, speed and separation are untouched. sourceFrame is set once the
        source page is actually carrying the picture; it is cleared if the source falls back to the file. */
@@ -1566,17 +1584,17 @@ async function load(row, track, ti, el) {
     el.pause?.();
     el.preload = 'none';
     c.el = null;
-    const facts = await factsOf(row.src);
-    if (!facts && !(await mustBeThere(row.src))) c.missing = true;
+    const facts = await factsOf(src);
+    if (!facts && !(await mustBeThere(src))) c.missing = true;
     c.native = facts?.duration ?? 0;
   } else if (kind === 'still') {
     /* its file as the film names it: a name written with a bare `?` or `%` asks the browser for another file */
-    const href = url(row.src).href;
+    const href = url(src).href;
     el.__filmAnim?.decoder.close();
     el.__filmAnim = null;
     if (el.src.replace(/#.*$/, '') !== href) el.src = href;
     await el.decode().catch(() => {});
-    if (!el.naturalWidth && !(await mustBeThere(row.src))) c.missing = true;
+    if (!el.naturalWidth && !(await mustBeThere(src))) c.missing = true;
     c.nw = el.naturalWidth || stage.w; c.nh = el.naturalHeight || stage.h;
     /* a moving picture: drawn frame by frame at the film's t (see animate), never left to play by itself */
     if (!c.missing) {
@@ -1588,14 +1606,15 @@ async function load(row, track, ti, el) {
     /* while c.el is still the file's <video>, let go of any file the browser started for it: the sound is mixed from
        row.src, not played here, and the picture will be the source page's */
     rest(c);
-    const facts = await factsOf(row.src);
-    if (!facts && !(await mustBeThere(row.src))) c.missing = true;
+    const facts = await factsOf(src);
+    if (!facts && !(await mustBeThere(src))) c.missing = true;
     c.native = facts?.duration ?? NaN;
     c.videoNw = facts?.w || stage.w; c.videoNh = facts?.h || stage.h;
     c.nw = c.videoNw; c.nh = c.videoNh;
     if (c.source && !c.missing) {
+      c.row = runtimeRow;
       if (await attachSource(c, c.source)) {
-        c.row = row;
+        c.row = runtimeRow;
         try {
           await wakePage(c);
           /* the source page is one of the pages kept open: a film of many sources never holds more than PAGES_AWAKE
@@ -1606,14 +1625,14 @@ async function load(row, track, ti, el) {
         }
       } else degrade(c, new Error('the source page is not on this film\'s site, or is not there'));
     }
-  } else if (!(await mustBeThere(row.src))) {
+  } else if (!(await mustBeThere(src))) {
     /* a page that is not there: its clip keeps its time, at the stage's size */
     c.missing = true;
     c.nw = stage.w; c.nh = stage.h;
-  } else if (nestedFilm(row.src)) {
+  } else if (nestedFilm(src)) {
     /* a film in the film (its own folder's film.html): opened now, as it is loaded, for its sound, heard in this one
        (see hear) wherever the playhead is */
-    c.row = row;
+    c.row = runtimeRow;
     await wakePage(c);
     const length = c.child.duration;
     c.native = Number.isFinite(length) && length > 0 ? length : undefined;
@@ -1622,11 +1641,11 @@ async function load(row, track, ti, el) {
   } else if (SKIP_MISSING && row.time?.length === 2) {
     /* an editor's preview: a page whose #t= is its length opens when the playhead comes near (see near), its own
        length and size learned then (see wakePage); the film is up without waiting for every page of a long film */
-    c.row = row;
+    c.row = runtimeRow;
     c.unread = true;
   } else {
     /* opened to read its length (the host serves it unopened, see holdPages; filmStart gives it the stage's size) */
-    c.row = row;
+    c.row = runtimeRow;
     await wakePage(c);
     /* a page without a duration has no end: its clip's #t= is its length, as a still's */
     const length = c.child.duration;
@@ -1634,7 +1653,7 @@ async function load(row, track, ti, el) {
     /* more pages than are kept open: the ones read later close again until the playhead comes near (see near) */
     if ([...pagesAwake].filter((p) => p.child).length > PAGES_AWAKE) restPage(c);
   }
-  settle(c, row, track, ti);
+  settle(c, runtimeRow, track, ti);
   progress++;
   return c;
 }
@@ -2121,15 +2140,18 @@ async function change(value, look) {
   const next = parseFilm(value);
   keyframesNow(value.keyframes);
   const rows = next.tracks.flatMap((track, ti) => track.clips.map((row) => ({ row, track, ti })));
+  /* Same resolution rule as load(): comparing a resolved c.src against raw row.src rebuilt every clip whose src was
+     mapped to assets/, and settling a kept clip with raw row.src lost that resolved path again. */
+  const sources = await Promise.all(rows.map(({ row }) => resolveTimelineSrc(row.src)));
   const byId = new Map(clips.map((c) => [c.id, c]));
   /* a clip whose data-source changed is a new clip: its page, not its file, is what is shown, so it opens again */
-  const kept = (row) => { const c = byId.get(row.id); return c && c.src === row.src && c.kind === kindOf(row) && c.sourceRow === sourceOf(row) ? c : null; };
+  const kept = (row, src) => { const c = byId.get(row.id); return c && c.src === src && c.kind === kindOf(row) && c.sourceRow === sourceOf(row) ? c : null; };
   /* each new element right after the one before it on its track, where that one is */
   const fresh = [];
   let before = null;
   rows.forEach(({ row, track, ti }, i) => {
     if (i === 0 || rows[i - 1].ti !== ti) before = null;
-    const c = kept(row);
+    const c = kept(row, sources[i]);
     /* a sourced clip's picture is an iframe made here; the film's own element, whose attributes the file keeps, is
        the <video> still held in c.node */
     if (c) { keepAttrs(c.sourceFrame ? c.node : c.el, c.row, row); if (c.node.parentElement === sections[ti]) before = c.node; return; }
@@ -2141,16 +2163,16 @@ async function change(value, look) {
   let made;
   try { made = new Map((await loadAll(fresh)).map((c) => [c.id, c])); }
   catch { for (const f of fresh) f.el.remove(); return false; }
-  const records = rows.map(({ row }) => made.get(row.id) ?? kept(row));
+  const records = rows.map(({ row }, i) => made.get(row.id) ?? kept(row, sources[i]));
   if (shownT != null) {
     const t = shownT;
     let timer;
     const late = new Promise((done) => { timer = setTimeout(done, CUE_MS); });
-    const ready = Promise.all(rows.map(({ row, track }, i) => cue(records[i], row, track, t, made.has(row.id)).catch(() => {})));
+    const ready = Promise.all(rows.map(({ row, track }, i) => cue(records[i], { ...row, src: sources[i] }, track, t, made.has(row.id)).catch(() => {})));
     await Promise.race([ready, late]);
     clearTimeout(timer);
   }
-  try { reshape(next.stage); doc = next; rows.forEach(({ row, track, ti }, i) => settle(records[i], row, track, ti)); await syncCaptions(next); }
+  try { reshape(next.stage); doc = next; rows.forEach(({ row, track, ti }, i) => settle(records[i], { ...row, src: sources[i] }, track, ti)); await syncCaptions(next); }
   catch { return false; }
   if (shownT != null) drawCaptions(shownT);
   const now = new Set(records);

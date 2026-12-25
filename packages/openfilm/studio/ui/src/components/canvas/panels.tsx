@@ -10,7 +10,7 @@ import {
   AlignLeft, ArrowUp, AudioLines, Brush, Palette, UserRound, Eraser, Film, Grid2x2, LayoutDashboard, Orbit, Check, ChevronDown, Clapperboard, CopyPlus, Download, FolderSearch, Group, Images, LayoutGrid, Maximize2, Mic, Minimize2, Music, Plus, Search, Sparkles, Square, Trash2, Ungroup, Video, X,
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
-import { GIF_FRAMES, GIF_FRAME_MS, IMAGE_RATIOS, MAKE_COUNTS, MAKE_MEDIA, SEED_KINDS, TOOL_TAKES, VIDEO_MODES, VIDEO_RATIOS, frameRatio, lengthOf, lengthRange, modeOf, modesFor, ratioOf, type ToolOptions, type VideoMode } from '@/lib/canvas';
+import { GIF_FRAMES, GIF_FRAME_MS, IMAGE_RATIOS, MAKE_COUNTS, MAKE_MEDIA, MESH_FACES, MESH_TEXTURES, SEED_KINDS, TOOL_TAKES, VIDEO_MODES, VIDEO_RATIOS, frameRatio, lengthOf, lengthRange, meshFacesOf, meshTextureOf, modeOf, modesFor, ratioOf, type ToolOptions, type VideoMode } from '@/lib/canvas';
 import { PRESETS, PRESET_GROUPS, presetOf, type CanvasPreset } from '@/lib/canvas-presets';
 import type { WorkspaceResource } from '@/lib/workspace-resources';
 import { studioHost } from '@/lib/host';
@@ -353,8 +353,10 @@ export function ToolPanel({ id, data }: { id: string; data: ToolData }) {
   const setOpts = (patch: Partial<ToolOptions>) => { board.willChange(); board.setData(id, { toolOpts: { ...data.toolOpts, ...patch } }); };
   const engine = data.toolOpts?.engine ?? 'kandinsky';
   const scale = data.toolOpts?.scale ?? 2;
-  const faces = data.toolOpts?.faces ?? 30000;
-  const texture = data.toolOpts?.texture === true;
+  const faces = meshFacesOf(data.toolOpts);
+  const textureSize = meshTextureOf(data.toolOpts);
+  const rig = data.toolOpts?.rig === 'human' ? 'human' : 'none';
+  const faceLabels: Record<number, string> = { 100000: t('canvas.tool.faces100k'), 300000: t('canvas.tool.faces300k'), 700000: t('canvas.tool.faces700k') };
   return (
     <Composer id={id} shown={shown} expanded={expanded} setExpanded={setExpanded}>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -372,17 +374,23 @@ export function ToolPanel({ id, data }: { id: string; data: ToolData }) {
           </>
         ) : (
           <>
-            <label className="flex h-7 shrink-0 items-center gap-1 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12px] text-[var(--cv-ink-2)]">
-              {t('canvas.tool.faces')}
-              <input
-                type="number" min={2000} max={300000} step={1000} value={faces}
-                onChange={(event) => {
-                  const n = Number(event.target.value);
-                  setOpts({ faces: Number.isFinite(n) ? Math.max(2000, Math.min(300000, Math.round(n))) : undefined });
-                }}
-                className="h-5 w-16 bg-transparent text-[12px] tabular-nums text-[var(--cv-ink)] outline-none" />
+            <span className="shrink-0 text-[12px] text-[var(--cv-ink-3)]">{t('canvas.tool.faces')}</span>
+            {MESH_FACES.map((f) => (
+              <Chip key={f} label={faceLabels[f] ?? String(f)} on={faces === f} onClick={() => setOpts({ faces: f })} />
+            ))}
+            <label className="nodrag flex h-7 shrink-0 items-center gap-1 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12px] text-[var(--cv-ink-2)]">
+              {t('canvas.tool.texture')}
+              <select
+                value={textureSize}
+                onChange={(event) => setOpts({ texture: Number(event.target.value) })}
+                className="nodrag h-5 bg-transparent text-[12px] text-[var(--cv-ink)] outline-none [&>option]:bg-[var(--cv-float)]">
+                {MESH_TEXTURES.map((size) => <option key={size} value={size}>{size}</option>)}
+              </select>
             </label>
-            <Chip label={t('canvas.tool.texture')} on={texture} onClick={() => setOpts({ texture: !texture })} />
+            <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--cv-line)]" />
+            <span className="shrink-0 text-[12px] text-[var(--cv-ink-3)]">{t('canvas.tool.rig')}</span>
+            <Chip label={t('canvas.tool.rigNone')} on={rig === 'none'} onClick={() => setOpts({ rig: 'none' })} />
+            <Chip label={t('canvas.tool.rigHuman')} on={rig === 'human'} onClick={() => setOpts({ rig: 'human' })} />
           </>
         )}
         <span className="flex-1" />

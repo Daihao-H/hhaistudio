@@ -392,15 +392,16 @@ export function ClipCurveOverlay({
       if (!Number.isFinite(value)) continue;
       const x = xOfAt(midAt);
       if (x < 3 || x > plotW - 3) continue;
-      /* the zone starts inside the keyframes' own grab discs and stops short of the next point: a right press on the
-         line between them still adds a point where it is pressed */
+      /* the zone stays clear of both keyframes' grab discs (and well outside POINT_R + 2); when two points sit too
+         close for a zone of its own, offer no zone rather than one lying on top of the points */
       const fromX = xOfAt(a.at) + HIT + 2;
       const toX = xOfAt(b.at) - HIT - 2;
-      const left = Math.max(fromX, x - 36);
-      const right = Math.min(toX, x + 36);
+      const leftBound = Math.max(fromX, x - 36);
+      const rightBound = Math.min(toX, x + 36);
+      if (rightBound - leftBound < 10) continue;
       bends.push({
         index: i, x, y: yOfValue(value), fraction: (value - a.value) / span,
-        left: right - left >= 8 ? left : x - 6, right: right - left >= 8 ? right : x + 6,
+        left: leftBound, right: rightBound,
       });
     }
   }
@@ -503,40 +504,6 @@ export function ClipCurveOverlay({
             }}
           />
         ) : null}
-        {showPoints ? points.map((point, index) => {
-          const x = xOfAt(point.at);
-          if (x < -HIT || x > plotW + HIT) return null;
-          const y = yOfValue(point.value);
-          const on = selected === index;
-          return (
-            <g key={`point-${index}`}>
-              {editable ? (
-                <circle
-                  cx={x} cy={y} r={HIT} fill="transparent"
-                  pointerEvents="all"
-                  className="cursor-grab active:cursor-grabbing"
-                  onPointerDown={(event) => dragPoint(event, index)}
-                  onContextMenu={(event) => {
-                    event.preventDefault(); event.stopPropagation();
-                    setSelected(index);
-                    setMenu({ x: event.clientX, y: event.clientY, index });
-                  }}
-                />
-              ) : null}
-              <rect
-                data-clip-curve-point={index}
-                x={x-POINT_R} y={y-POINT_R} width={POINT_R*2} height={POINT_R*2} transform={'rotate(45 '+x+' '+y+')'}
-                fill="var(--bg-panel)"
-                stroke={on ? 'var(--text)' : colorOf(channel.key)}
-                strokeWidth={on ? 2 : 1.6}
-                vectorEffect="non-scaling-stroke"
-                pointerEvents="none"
-              >
-                <title>{`${timeText(point.at)} \u00b7 ${labelOf()} \u00b7 ${valueText(point.value)}`}</title>
-              </rect>
-            </g>
-          );
-        }) : null}
         {showPoints && bends.length ? bends.map((bend) => {
           const hot = hoverBend === bend.index;
           return (
@@ -580,6 +547,41 @@ export function ClipCurveOverlay({
                   />
                 </g>
               ) : null}
+            </g>
+          );
+        }) : null}
+        {/* keyframes last: above both the line's grab band and the bend zones, so a press on a point grabs the point */}
+        {showPoints ? points.map((point, index) => {
+          const x = xOfAt(point.at);
+          if (x < -HIT || x > plotW + HIT) return null;
+          const y = yOfValue(point.value);
+          const on = selected === index;
+          return (
+            <g key={`point-${index}`}>
+              {editable ? (
+                <circle
+                  cx={x} cy={y} r={HIT} fill="transparent"
+                  pointerEvents="all"
+                  className="cursor-grab active:cursor-grabbing"
+                  onPointerDown={(event) => dragPoint(event, index)}
+                  onContextMenu={(event) => {
+                    event.preventDefault(); event.stopPropagation();
+                    setSelected(index);
+                    setMenu({ x: event.clientX, y: event.clientY, index });
+                  }}
+                />
+              ) : null}
+              <rect
+                data-clip-curve-point={index}
+                x={x-POINT_R} y={y-POINT_R} width={POINT_R*2} height={POINT_R*2} transform={'rotate(45 '+x+' '+y+')'}
+                fill="var(--bg-panel)"
+                stroke={on ? 'var(--text)' : colorOf(channel.key)}
+                strokeWidth={on ? 2 : 1.6}
+                vectorEffect="non-scaling-stroke"
+                pointerEvents="none"
+              >
+                <title>{`${timeText(point.at)} \u00b7 ${labelOf()} \u00b7 ${valueText(point.value)}`}</title>
+              </rect>
             </g>
           );
         }) : null}

@@ -6,7 +6,7 @@
 import React from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import { api, receiptOf } from '@/api';
-import { AUDIO_W, CARD_H, CUT_W, FILE_W, MAKE_MEDIA, NOTE_H, NOTE_W, TOOL_W, cardWidth, makeSize, readCanvasDoc, withVersion, type CanvasDoc, type CanvasNode, type GroupColor, type MakeKind, type MediaOf, type ModelSpec, type ToolKind, type ToolOptions, makeRequest } from '@/lib/canvas';
+import { AUDIO_W, CARD_H, CUT_W, FILE_W, MAKE_MEDIA, NOTE_H, NOTE_W, TOOL_W, cardWidth, makeSize, readCanvasDoc, routeToolPatch, withVersion, type CanvasDoc, type CanvasNode, type GroupColor, type MakeKind, type MediaOf, type ModelSpec, type ToolKind, type ToolNodePatch, type ToolOptions, makeRequest } from '@/lib/canvas';
 import type { ProvidersState } from '@/lib/providers';
 import type { MediaSources, WorkspaceResource } from '@/lib/workspace-resources';
 
@@ -243,7 +243,7 @@ export function defaultChoice(state: ProvidersState | null, kind: MakeKind): Cho
 
 /* ── what is being made ── */
 
-export interface Run { started: number; abort: AbortController }
+export interface Run { started: number; abort: AbortController; stage?: string; percent?: number }
 type Made = { path: string; made: string };
 /** by `project/node` */
 export const runs = new Map<string, Run>();
@@ -274,7 +274,35 @@ export function timeLabel(seconds: number): string {
 }
 
 /** each project's board shown now (which of its boards, and how what is made comes onto it) */
-export const shownBoards = new Map<string, { board: string; take: (node: string, made: Made) => void }>();
+export const shownBoards = new Map<string, { board: string; take: (node: string, made: Made) => void; patchTool?: (node: string, patch: ToolNodePatch) => void }>();
+
+/** Queued per project/board so two tool runs finishing together never read-write over each other. */
+const toolPatchQueues = new Map<string, Promise<unknown>>();
+
+/**
+ * Put a tool node's result patch on the board it started on (`startBoard`): onto its cards when that board is shown and
+ * ready, or into its saved board file when the person has switched to another board meanwhile.
+ */
+export function queueToolPatch(project: string, startBoard: string, node: string, patch: ToolNodePatch): Promise<void> {
+  const key = `${project}/${startBoard}`;
+  const prev = toolPatchQueues.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(async () => {
+    await routeToolPatch(
+      { currentBoard: () => shownBoards.get(project)?.board, startBoard, nodeId: node, patch },
+      {
+        applyLive: (id, p) => {
+          const shown = shownBoards.get(project);
+          if (shown?.board === startBoard) shown.patchTool?.(id, p);
+        },
+        readBoard: async (b) => readCanvasDoc(await api.canvas(project, b)),
+        writeBoard: async (b, doc) => { await api.putCanvas(project, doc, b); },
+      },
+    );
+  });
+  toolPatchQueues.set(key, next);
+  void next.finally(() => { if (toolPatchQueues.get(key) === next) toolPatchQueues.delete(key); });
+  return next;
+}
 let runsVersion = 0;
 const runWatchers = new Set<() => void>();
 export const runsChanged = () => { runsVersion += 1; for (const watch of runWatchers) watch(); };
@@ -314,6 +342,8 @@ export async function startRun(project: string, folder: string, node: string, re
 }
 
 /* ── what the nodes need of the board around them ── */
+
+export type MeshToolAction = { type: 'upload'; path: string } | { type: 'rig'; source: { kind: 'fromMesh'; taskId: string } | { kind: 'local'; path: string } };
 
 /** What is wired into a node, in its order, as its panel shows it. */
 export interface InputView { edge: string; from: string; text?: string; path?: string; media?: 'image' | 'video' | 'audio' }
@@ -381,6 +411,8 @@ export interface Board {
   unused: ReadonlyMap<string, number>;
   make: (id: string) => void;
   stop: (id: string) => void;
+  /** 3D 建模节点的额外动作：把已上传到 assets/3d/uploads 的本地 GLB 放上卡（按需绑骨），或对卡上的模型做人形绑骨 */
+  meshAction?: (id: string, action: MeshToolAction) => void;
   /** what is wired into a node, in order; a wire taken out */
   inputs: (id: string) => InputView[];
   unwire: (edge: string) => void;

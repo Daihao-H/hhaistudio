@@ -125,9 +125,10 @@ export function homeModelsRoot() {
 
 /**
  * The folders to look for weights in, first to last, whether or not they are there: the environment's, else the
- * person's kept ones, else this computer's own; then (v04) the model root and folders; then each kind's own; then the
- * weights the installer brought; and last the home folder (`~/.hhai-studio/models`). A `source` says where each came
- * from, so a folder that is gone can be reported without stopping the chain (E3-c).
+ * person's kept ones; then the kind's explicit folders, the global modelFolders, the kind's own root, the global
+ * modelRoot and defaultModelRoot() (all kinds' own folders also join the kind-less chain); then the weights the
+ * installer brought; and last the home folder (`~/.hhai-studio/models`). A `source` says where each came from, so a
+ * folder that is gone can be reported without stopping the chain (E3-c).
  * @param {string} [kind] 只要某一类的链（与 weightRootsFor 同口径）；省略为通用链
  * @returns {{ root: string, source: string }[]}
  */
@@ -137,19 +138,28 @@ export function weightRootChain(kind) {
   /* 人自己配过的（环境变量 / 设置里 kept）排最前；都没有时**不再**先看老目录 —— 见下面 legacy 那一段 */
   const existing = named.length ? named : kept;
   const one = kind ? byKind[kind] : null;
-  /* v04 B：有 kind 时只用该类自己的根目录/文件夹；没有时各类自己的也进通用链 */
+  /* v04 B：某一类的配置只是比通用链多几个靠前的目录（该类 folders / root），不能挤掉全局 modelFolders /
+     modelRoot / defaultModelRoot —— 否则自检（带 kind）和实际生成（不带 kind）看的核心库根就不一致了。
+     defaultModelRoot 排在真实配置的目录后面，不压过人扫描/配置出来的库。 */
+  const globalFolders = folders.map((root) => ({ root, source: 'prefs' }));
+  const globalRoot = modelRoot ? [{ root: modelRoot, source: 'prefs' }] : [];
+  const fallback = [{ root: defaultModelRoot(), source: 'prefs' }];
+  const allKindFolders = Object.values(byKind).flatMap((each) => each.folders.map((root) => ({ root, source: 'kind' })));
+  const allKindRoots = Object.values(byKind).flatMap((each) => (each.root ? [{ root: each.root, source: 'kind' }] : []));
   const scoped = one
-    ? [one.root ?? defaultModelRoot(), ...one.folders].map((root) => ({ root, source: 'kind' }))
-    : [...Object.values(byKind).flatMap((each) => [each.root ?? defaultModelRoot(), ...each.folders].map((root) => ({ root, source: 'kind' })))];
-  /* 有该类自己的配置时不再重复全局的 modelRoot/folders（旧行为：两类互不串） */
-  const global = (kind && one ? [] : [modelRoot ?? defaultModelRoot(), ...folders])
-    .map((root) => ({ root, source: 'prefs' }));
+    ? [
+      ...one.folders.map((root) => ({ root, source: 'kind' })),
+      ...globalFolders,
+      ...(one.root ? [{ root: one.root, source: 'kind' }] : []),
+      ...globalRoot,
+      ...fallback,
+    ]
+    : [...globalFolders, ...globalRoot, ...fallback, ...allKindFolders, ...allKindRoots];
   /* 安装器随包的权重（链尾兜底）：打包后从 resources 取；dev 从本包的 library/models 取（同一份文件） */
   const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
   const bundled = resources ? PACKAGED_WEIGHTS.map(path=>join(resolve(resources),path)).filter(existsSync) : [join(PACKAGE_ROOT, 'library', 'models')];
   const chain = [
     ...existing.map((root) => ({ root, source: 'named' })),
-    ...global,
     ...scoped,
     /* 老目录最后才看：库里（modelRoot，例如 F:\HMXK）已经有同一份时，不该再从旧安装目录里拿一份出来 */
     ...stillThere(LEGACY_ROOTS).map((root) => ({ root, source: 'legacy' })),
@@ -177,8 +187,8 @@ export function weightRoots() {
 }
 
 /**
- * 某一类的权重根目录链（v04 B 批）：老的 env/用户 kept 链在前，再接该类自己的根目录与添加文件夹。
- * 该类没有单独配过时退回全局 modelRoot/folders（旧行为），保证老配置仍生效；三类互不串。
+ * 某一类的权重根目录链：老的 env/用户 kept 链在前，再接该类自己的添加文件夹、全局 modelFolders、该类 root、
+ * 全局 modelRoot 与 defaultModelRoot（与不带 kind 的链共享同一套核心库根；其他类的专属 folders 不串进来）。
  * @param {string} kind @returns {string[]}
  */
 export function weightRootsFor(kind) {
@@ -342,7 +352,7 @@ export function externalModels() {
      老权重照旧出现在「已下载」里；引擎发现（weightFor/familyWeights）仍吃这些新根目录，不受影响。 */
   const { modelRoot, folders, byKind } = prefsRoots();
   /* v04 B：各类自己的目录也算「本地文件夹」的地盘，externalModels 不认领，否则同一份权重两边都不显示 */
-  const owned = [modelRoot ?? defaultModelRoot(), ...folders,
+  const owned = [modelRoot ?? defaultModelRoot(), defaultModelRoot(), ...folders,
     ...Object.values(byKind).flatMap((one) => [one.root ?? defaultModelRoot(), ...one.folders])].map((p) => p.toLowerCase());
   return EXTERNAL.flatMap(([family, id]) => {
     const weight = weightFor(family);

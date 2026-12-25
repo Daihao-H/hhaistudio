@@ -110,6 +110,9 @@ id_ed25519*
 
 # 本地打包出的安装器（GB 级，单个 exe 超 GitHub 100MB 上限，随发布通道分发）
 *.Setup-x64.exe
+apps/desktop/*-setup.exe
+apps/desktop/latest.yml
+apps/desktop/update.json
 
 # 根规则 runtime/ 与 asar-extract-tmp/ 不带前导斜杠，会连带命中仓库里
 # 同名的源码目录；那里的新文件会被 git 静默忽略，公开仓库就会缺文件。

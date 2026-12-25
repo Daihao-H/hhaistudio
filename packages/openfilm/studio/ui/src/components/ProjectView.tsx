@@ -5690,13 +5690,23 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     if (!ok) throw new Error(String(answer.error ?? t('assets.uploadFailed')));
     return Array.isArray(answer.landed) ? answer.landed.map(String) : [];
   }, [projectApi, postJson, t]);
+  /* 导入失败只说一次具体原因（toast.showError），再抛给调用方收尾（面板清 busy / 菜单 catch 住），不会变成未处理拒绝 */
+  const paletteImportError = React.useCallback((error: unknown) => {
+    const why = error instanceof Error ? error.message : String(error ?? '');
+    toast.showError(why ? `${t('assets.uploadFailed')}：${why}` : t('assets.uploadFailed'));
+  }, [t, toast]);
   /* 命令面板里的本机文件：按素材面板自己的导入搬进工程（复制一份进 assets），再让素材面板重读一遍；不另建导入路径 */
   const paletteImportFile = React.useCallback(async (path: string) => {
-    await onBring([path], 'assets', 'copy');
+    try {
+      await onBring([path], 'assets', 'copy');
+    } catch (error) {
+      paletteImportError(error);
+      throw error;
+    }
     await api.files(projectId).then(setRawListing, () => {});
     const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
     toast.show(t('commandPalette.added').replace('{name}', name));
-  }, [onBring, projectId, setRawListing, t, toast]);
+  }, [onBring, paletteImportError, projectId, setRawListing, t, toast]);
   /** 面板里的「选择文件夹」：问一个人要哪个文件夹；取消是 null。 */
   const paletteChooseFolder = React.useCallback(async (): Promise<string | null> => {
     const got = await onPick(t('commandPalette.folder'), true);
@@ -5705,10 +5715,16 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   }, [onPick, t]);
   /** 整个文件夹导进来：server 的 files/bring 认得文件夹，按素材面板的复制模式搬。 */
   const paletteImportFolder = React.useCallback(async (path: string) => {
-    const landed = await onBring([path], 'assets', 'copy');
+    let landed: string[];
+    try {
+      landed = await onBring([path], 'assets', 'copy');
+    } catch (error) {
+      paletteImportError(error);
+      throw error;
+    }
     await api.files(projectId).then(setRawListing, () => {});
     toast.show(t('commandPalette.folderAdded').replace('{n}', String(landed.length)));
-  }, [onBring, projectId, setRawListing, t, toast]);
+  }, [onBring, paletteImportError, projectId, setRawListing, t, toast]);
   /* the screen the app recorded: into the project's media by the path an import takes (a copy, under a name no other
      file has), the media pane reads the folder again, and a toast says where it landed. Never the timeline: the person
      places it, as with any file brought in. */
@@ -6624,6 +6640,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   }, [documentHost, t, toast]);
   /* 没有 app 桥时的退路：还是原来那个「复制整份项目文件夹」的对话框 */
   const saveAsCopy = React.useCallback(() => {
+    stageControl.current?.flushPending?.();
     setSaveAsOpen(false);
     void api.duplicateProject(projectId, t('menuBar.saveAsName').replace('{name}', title)).then((copy) => {
       toast.show(t('menuBar.savedAs').replace('{name}', copy.name));
@@ -6631,6 +6648,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     }, (error: unknown) => toast.showError(t('menuBar.saveAsFailed').replace('{error}', error instanceof Error ? error.message : String(error))));
   }, [onProject, projectId, t, title, toast]);
   const saveAsNow = React.useCallback(() => {
+    stageControl.current?.flushPending?.();
     if (!documentHost) { setSaveAsOpen(true); return; }
     void documentHost.saveAs(title).then((result) => {
       if (result.cancelled) return;

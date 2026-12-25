@@ -43,13 +43,18 @@ $officialOut = Join-Path $officialWork 'out'
 $artifacts = Join-Path $desktop '.release\artifacts'
 $cacheDir = Join-Path $desktop '.release\cache'
 $shimDir = Join-Path $desktop '.release\shim'
-# electron-builder 的产物名带版本（HHAIStudio-v1.0.0-setup.exe），按名字前缀匹配，不写死版本。
-$installerPattern = 'HHAIStudio-*-setup.exe'
+# electron-builder 的产物名带版本：新名 HHAI-Studio-v1.1.28-setup.exe（release.mjs 的 artifactName），兼容旧名 HHAIStudio-v1.0.0-setup.exe。
+# 排除本脚本生成的指纹副本 HHAIStudio-Setup-*，同一档里多个候选取修改时间最新的一个。
+$installerPattern = 'HHAI-Studio-v*-setup.exe'
 function Find-Installer($dir) {
   if (-not (Test-Path $dir)) { return $null }
-  $found = @(Get-ChildItem $dir -Filter $installerPattern -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
-  if ($found.Count -eq 0) { return $null }
-  return $found[0].FullName
+  $primary = @(Get-ChildItem $dir -Filter $installerPattern -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -notlike 'HHAIStudio-Setup-*' } | Sort-Object LastWriteTime -Descending)
+  if ($primary.Count -gt 0) { return $primary[0].FullName }
+  $legacy = @(Get-ChildItem $dir -Filter 'HHAIStudio-*-setup.exe' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -notlike 'HHAIStudio-Setup-*' } | Sort-Object LastWriteTime -Descending)
+  if ($legacy.Count -gt 0) { return $legacy[0].FullName }
+  return $null
 }
 
 function Fail($message) { Write-Host "[FAIL] $message" -ForegroundColor Red; exit 1 }
@@ -105,7 +110,7 @@ $env:OPENFILM_FFMPEG_CACHE_DIR = $cacheDir
 
 $buildArgs = @('scripts\release.mjs', '--platform=win', "--arch=$Arch", "--work-dir=$work")
 
-$version = (Get-Content (Join-Path $root 'packages\openfilm\package.json') -Raw | ConvertFrom-Json).version
+$version = (Get-Content (Join-Path $desktop 'package.json') -Raw | ConvertFrom-Json).version
 
 Write-Host ''
 Write-Host '构建计划'
@@ -156,7 +161,7 @@ Info "构建完成：$work"
 # --- 构建后：指纹三件套 ---
 $out = Join-Path $work 'out'
 $installer = Find-Installer $out
-if (-not $installer) { Fail "构建说成功，但 $out 里没有匹配 $installerPattern 的安装包。" }
+if (-not $installer) { Fail "构建说成功，但 $out 里没有安装包（期望 $installerPattern，兼容旧名 HHAIStudio-*-setup.exe）。" }
 
 if (-not $SkipFingerprint) {
   $item = Get-Item $installer

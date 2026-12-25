@@ -20,7 +20,7 @@
  * line in Chinese with what to do; Python's traceback stays in `~/.hhai-studio/logs/moss.log`.
  */
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -29,6 +29,7 @@ import { readPrefs, writePrefs } from './prefs.mjs';
 import { findLibraryRoots } from './library-wiring.mjs';
 import { claimEngine, leaseState, releaseEngine } from './gpu-lease.mjs';
 import { COMFY_CATEGORIES, expandWeightRoots } from './weights-roots.mjs';
+import { isServiceInstall } from './sfx-weights.mjs';
 import { auditCache, cacheBudgetBytes, cacheDir, cacheStatus, isNetworkDrive, sweepPartials, warmCache, yamlSection } from './weight-cache.mjs';
 import { preferLocalRuntime } from './comfy-runtime.mjs';
 import { studioHome } from './projects.mjs';
@@ -138,13 +139,15 @@ const own = /** @type {{ pid: number | null, child: import('node:child_process')
 /** Concurrent panels share one startup instead of spawning duplicate Python processes on the same port. */
 /** @type {Promise<{ ok: boolean } & MossStatus> | null} */
 let starting = null;
+/** 每次 stop/dispose 递增：正在等待 ComfyUI 应答的 startMossOnce 发现代数变了就立刻放弃，不再空等或复活。 */
+let stopEpoch = 0;
 /** @type {string[]} */
 let saidLines = [];
 /** Where pictures are, by the taskId the asker gave. */
 const runs = new Map();
 
 /** Whether a path is a ComfyUI folder: its own Python and main.py. @param {string} folder */
-function hasComfyUI(folder) {
+export function hasComfyUI(folder) {
   const file = (/** @type {string} */ p) => { try { return statSync(p).isFile(); } catch { return false; } };
   return (file(join(folder, 'python_embeded', 'python.exe')) || file(join(folder, 'python', 'python.exe')))
     && file(join(folder, 'ComfyUI', 'main.py'));
@@ -303,22 +306,20 @@ function weightRoots() {
   const prefs = readPrefs();
   /** @type {string[]} */
   const list = [];
+  const push = (/** @type {unknown} */ one) => { if (typeof one === 'string' && one.trim()) list.push(one.trim()); };
   const held = prefs.imageWeightRoots;
   if (Array.isArray(held)) list.push(...held.filter((one) => typeof one === 'string' && one));
   else if (typeof held === 'string' && held) list.push(held);
   if (typeof process.env.HHAI_IMAGE_WEIGHTS === 'string' && process.env.HHAI_IMAGE_WEIGHTS) list.push(process.env.HHAI_IMAGE_WEIGHTS);
-  /** 人自己点过名的根有几个（0 = 这台机器从没配过权重目录） */
-  const named = list.length;
+  /* 图片权重根（imageWeightRoots）与模型总库根（modelRoot / libraryRoot）必须一起看：总库里不只有 image，
+     还有 video\<家族>（H3 视频）、超分模型、Ideogram-4.6、3D。以前只把 image 子目录写进 imageWeightRoots 时
+     named>0 就不再摊平总库根，videoWeightsNow() 便再也找不到 video\minimax-h3 下的视频权重。 */
+  for (const one of prefs.modelFolders ?? []) push(one);
+  push(prefs.modelRoot);
+  push(libraryRootNow());
   /* the models folder of the ComfyUI that was found: its loaders look there, and a download goes there too */
   const comfy = mossFolder();
   if (comfy) list.push(join(comfy, 'ComfyUI', 'models'));
-  /* 2026-12-24：一个权重目录都没点名时（新机器、从没在设置里点过、prefs 丢了），把模型总库自己当总仓摊平一次
-     —— `MX\HHMX\image`、`MX\video\<家族>`、`MX\超分模型` 这些摆着类别目录的地方才认（weights-roots.mjs）。
-     不写死盘符：库根由 libraryRootNow() 认（prefs 里那个，或扫盘找到的 MX）。 */
-  if (!named) {
-    const root = libraryRootNow();
-    if (root) list.push(root);
-  }
   /** @type {string[]} */
   const out = [];
   for (const one of list) for (const root of expandWeightRoots(one)) out.push(resolve(root));
@@ -446,8 +447,13 @@ const MODEL_LINKS = [['3D/unirig', 'unirig'], ['3D/mia', 'mia']];
  */
 function modelSections(root) {
   const prefs = readPrefs();
-  const roots = [root, ...(prefs.modelFolders ?? []), ...(prefs.imageWeightRoots ?? [])]
-    .filter((one) => typeof one === 'string' && one && existsSync(one));
+  const isSvc = (/** @type {string} */ p) => { try { return isServiceInstall(p); } catch { return false; } };
+  /** @type {string[]} */
+  const roots = [];
+  for (const one of [root, prefs.modelRoot, prefs.libraryRoot, ...(prefs.modelFolders ?? []), ...(prefs.imageWeightRoots ?? []), ...weightRoots()]) {
+    if (typeof one !== 'string' || !one || !existsSync(one) || isSvc(one)) continue;
+    roots.push(one);
+  }
   /** @type {Set<string>} */
   const seen = new Set();
   /** @type {Array<{ at: string, cats: string[], preferred?: boolean }>} */
@@ -461,10 +467,14 @@ function modelSections(root) {
     const cats = MODEL_CATEGORIES.filter((cat) => existsSync(join(at, cat)));
     if (cats.length) list.push({ at, cats, ...(preferred ? { preferred: true } : {}) });
   };
+  const DIR_SKIP = new Set(['node_modules', '__pycache__', '.git', 'python_embeded', 'src', 'src2', 'bin', 'lib', 'include']);
   /** @param {string} dir */
   const dirs = (dir) => {
     try {
-      return readdirSync(dir, { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => join(dir, one.name));
+      return readdirSync(dir, { withFileTypes: true })
+        .filter((one) => (one.isDirectory() || one.isSymbolicLink()) && !one.name.startsWith('.') && !DIR_SKIP.has(one.name.toLowerCase()))
+        .map((one) => join(dir, one.name))
+        .filter((p) => { try { return statSync(p).isDirectory() && !isSvc(p); } catch { return false; } });
     } catch { return []; }
   };
   /* 热权重缓存挂最前，且写成 is_default：ComfyUI 自带的 extra_model_paths.yaml 先被读、总仓已经登记在里面，
@@ -503,7 +513,7 @@ function cacheWorthIt() {
 /** A file ComfyUI reads its models through, pointing at the weights where they are (they are never copied): passed as
  * `--extra-model-paths-config`. @param {string} root
  */
-function extraModelPaths(root) {
+export function extraModelPaths(root) {
   const at = join(studioHome(), 'moss-extra-model-paths.yaml');
   mkdirSync(dirname(at), { recursive: true });
   const lines = ['# HHAIStudio 生成：ComfyUI 的权重都挂在这几个目录（删掉无妨：下次生成会重建）'];
@@ -564,13 +574,26 @@ export function ensureModelLinks(folder = mossFolder()) {
   /** @type {string[]} */
   const done = [];
   const models = folder ? join(folder, 'ComfyUI', 'models') : '';
-  const root = String(readPrefs().modelRoot || '');
+  const root = String(readPrefs().modelRoot || readPrefs().libraryRoot || '');
   if (!models || !root || !existsSync(models)) return done;
   for (const [rel, name] of MODEL_LINKS) {
     const from = join(root, ...rel.split('/'));
     const at = join(models, name);
-    if (!existsSync(from) || existsSync(at)) continue;
+    if (!existsSync(from)) continue;
     try {
+      /* 换盘符拷库时，旧的 junction 可能还指着 F:\...（已失效或指错根）：
+         联接本体要用 lstat 判断（existsSync 对断链 junction 返回 false 却会占着名字让 symlinkSync 报 EEXIST）。
+         真实目录不动；是 junction/软链且指向不对时才删掉联接本身重建。 */
+      const stat = lstatSync(at, { throwIfNoEntry: false });
+      if (stat) {
+        if (!stat.isSymbolicLink()) continue;
+        let target = '';
+        try { target = realpathSync(at); } catch { /* broken junction */ }
+        let wanted = '';
+        try { wanted = realpathSync(from); } catch { wanted = resolve(from); }
+        if (target && resolve(target).toLowerCase() === resolve(wanted).toLowerCase()) continue;
+        rmSync(at, { force: true });
+      }
       symlinkSync(from, at, 'junction');
       done.push(`${name} -> ${from}`);
       logLine(`model link: ${name} -> ${from}`);
@@ -623,7 +646,7 @@ const CACHE_RESTART_IDLE_MS = 30_000;
 async function restartForCache() {
   if (!own.child || !own.pid) return 'skipped:not-ours';
   await sleep(CACHE_RESTART_IDLE_MS);
-  if (activeRuns > 0) return 'skipped:busy';
+  if (activeRuns > 0 || leaseState().holder !== 'comfy') return 'skipped:busy';
   if (!own.child || !own.pid) return 'skipped:not-ours';
   const port = mossPort();
   logLine('cache: weights are in place — restarting ComfyUI so the next picture reads them');
@@ -770,9 +793,16 @@ async function startMossOnce({ waitMs = START_WAIT_MS, needImageWeights = true, 
     if (!ours && (await portOpen(port))) throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，ComfyUI 没法启动。`, '关掉占用该端口的程序，或在设置里换一个端口。');
     if (!ours) spawnSidecar(folder, python, port, root, smartMemory);
   }
+  const epoch = stopEpoch;
   const until = Date.now() + waitMs;
   while (Date.now() < until) {
+    if (own.stopping || stopEpoch !== epoch) {
+      throw new LocalError('engine-stopped', 'ComfyUI 的启动已取消。', '应用正在关闭或引擎刚被手动停止；需要使用时再点启动。');
+    }
     if (await live(port)) {
+      if (own.stopping || stopEpoch !== epoch) {
+        throw new LocalError('engine-stopped', 'ComfyUI 的启动已取消。', '应用正在关闭或引擎刚被手动停止；需要使用时再点启动。');
+      }
       own.error = null;
       /* 引擎已经能应答、盘空出来了，这时候才搬缓存：先起后搬，启动窗里没有第二个读盘的进程 */
       if (needImageWeights) void warmHotWeights();
@@ -894,6 +924,7 @@ function spawnSidecar(folder, python, port, weightsRoot, smartMemory = false) {
 /** Stop the instance Studio started itself, when Studio goes away. */
 export function dispose() {
   cancelIdleRelease();
+  stopEpoch += 1;
   const child = own.child;
   const pid = own.pid;
   own.stopping = true;
@@ -911,6 +942,7 @@ export function dispose() {
 /** Stop the instance Studio started itself; an instance the person started is left alone. */
 export async function stopMoss() {
   cancelIdleRelease();
+  stopEpoch += 1;
   const port = mossPort();
   const child = own.child;
   const pid = own.pid;
@@ -1211,11 +1243,9 @@ function scheduleIdleRelease() {
   idleTimer = setTimeout(() => {
     idleTimer = null;
     if (activeRuns > 0 || leaseState().holder !== 'comfy') return;
-    /* B1（2026-12-24 定案）：空闲到点后默认连进程一起停，只留下「要用时再冷启」。
-       留下的意义已经没有了——本机盘上 ComfyUI 从零起到能出图约 45 s，而权重装载在 NVMe 上只要半秒；
-       反过来，一台常驻的 Python + torch 在 12 GB 的卡上随时会被 Tela / ACE 抢卡的步骤折腾一遍。
-       想回到旧行为（进程一直在，只 /free 模型）就把设置里的「保持常驻」打开。 */
-    if (readPrefs().mossWarmOnLaunch === true) { void releaseEngine('comfy'); return; }
+    /* 空闲到点后默认连进程一起停；「保持常驻」（mossStayLaunched，独立于启动预热的 mossWarmOnLaunch）
+       打开时只 /free 卸模型、留着 ComfyUI 进程。 */
+    if (readPrefs().mossStayLaunched === true) { void releaseEngine('comfy'); return; }
     void stopMoss().then(() => releaseEngine('comfy')).catch(() => { void releaseEngine('comfy'); });
   }, ms);
   idleTimer.unref?.();
