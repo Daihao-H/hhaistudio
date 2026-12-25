@@ -37,7 +37,7 @@ test('SeedAudio accepts timeline clips and places generated audio at the origina
 test('generation defaults to automatic backfill and keeps a bounded result history', () => {
   assert.match(panel, /localStorage\.getItem\('openfilm\.seedAudio\.autoBackfill'\) !== '0'/);
   assert.match(panel, /if \(autoBackfill\)/);
-  assert.match(panel, /await insert\(made\.audios\[0\]\.path, made\.audios\[0\]\.dur, made\.source, true\)/);
+  assert.match(panel, /await insert\(made\.audios\[0\]\.path, made\.audios\[0\]\.dur, made\.source, true, runOrigin\)/);
   assert.match(panel, /setHistory\(\(prev\) => \[made, \.\.\.prev\]\.slice\(0, 12\)\)/);
   assert.match(panel, /disabled=\{result\.backfilledPaths\.includes\(one\.path\) \|\| inserting\.has\(one\.path\)\}/);
   assert.match(panel, /markBackfilled\(result\.id, one\.path\)/);

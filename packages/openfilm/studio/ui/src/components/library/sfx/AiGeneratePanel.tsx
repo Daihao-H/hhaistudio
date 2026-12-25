@@ -34,6 +34,8 @@ import { SparkleMenu } from '../../ai/SparkleMenu';
 import { PromptOptimizeButton } from '../../PromptOptimizeButton';
 import { preferredAudioModel } from './lib/audioModelDefault';
 import { cancelLocalModelRun, extendLocalModelRun, fetchLocalModelRun, startLocalModelRun } from '@/lib/local-models';
+import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
+import { recallAudioOrigin, rememberAudioOrigin, workbenchAudioOrigin } from '@/lib/audio-node/audio-origin';
 
 type Verb = 'sfx' | 'music';
 
@@ -80,7 +82,7 @@ const LABEL = 'block text-[11.5px] font-medium text-[var(--text-faint)]';
 
 /** Where a run is: 'running' says its step by how long it has taken; 'write' is the response read and Saved listed. */
 type Phase = 'running' | 'write' | 'done' | 'failed' | 'cancelled';
-interface Run { phase: Phase; path?: string; error?: string }
+interface Run { phase: Phase; path?: string; error?: string; origin?: AudioOrigin }
 
 const STAGE_TEXT = { prepare: 'aiAudio.stagePrepare', load: 'aiAudio.stageLoad', run: 'aiAudio.stageRun', write: 'aiAudio.stageWrite' } as const;
 
@@ -93,9 +95,9 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
   /** the project the made file belongs to: whether it is still there is asked of it */
   projectId?: string | null;
   /** put the made file on the film at the playhead */
-  onAdd?: (path: string, durationMs?: number) => void;
-  /** the file made, as the project names it (`audio/sfx/…wav`) */
-  onGenerated?: (path: string) => void;
+  onAdd?: (path: string, durationMs?: number, origin?: AudioOrigin) => void;
+  /** the file made, as the project names it (`audio/sfx/…wav`), and the exact request that made it */
+  onGenerated?: (path: string, origin?: AudioOrigin) => void;
   /** Words brought from another entry (e.g. a timeline clip); applied once per `n`. */
   initialPrompt?: { text: string; n: number };
 }) {
@@ -154,6 +156,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
   /** 正在跑的这件还剩多久、还能再等几次；到点前两分钟才把「继续等待」摆出来（§3.2-D） */
   const [wait, setWait] = React.useState<{ deadlineAt: number; extended: number; extendMax: number } | null>(null);
   const taskId = React.useRef<string | null>(null);
+  const runOrigin = React.useRef<AudioOrigin | null>(null);
   /* POST 还没回来之前 busy 还是 false：连点两下会开出两个同样的任务，抢同一张卡、写同一个文件 */
   const submitting = React.useRef(false);
 
@@ -174,9 +177,10 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
   /* 回来时接着看同一次运行：面板重挂载（切界面、关抽屉、换项目回来）也还在 */
   React.useEffect(() => {
     if (music) return undefined; /* music keeps N records; its own effect below reads them */
-    let held: { taskId?: string; at?: number } | null = null;
-    try { held = JSON.parse(sessionStorage.getItem(runKey(verb, root)) ?? 'null') as { taskId?: string; at?: number } | null; } catch { held = null; }
+    let held: { taskId?: string; at?: number; origin?: AudioOrigin } | null = null;
+    try { held = JSON.parse(sessionStorage.getItem(runKey(verb, root)) ?? 'null') as { taskId?: string; at?: number; origin?: AudioOrigin } | null; } catch { held = null; }
     if (held?.taskId) {
+      if (held.origin) runOrigin.current = held.origin;
       taskId.current = held.taskId;
       setClock(held.at ?? Date.now());
       setStartedAt(held.at ?? Date.now());
@@ -323,9 +327,11 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
       setStartedAt(null);
       if (data.state === 'done') {
         const path = typeof data.result?.path === 'string' ? data.result.path : '';
-        setRun({ phase: 'done', path });
+        const origin = runOrigin.current ?? undefined;
+        if (path && origin) rememberAudioOrigin(path, origin);
+        setRun({ phase: 'done', path, ...(origin ? { origin } : {}) });
         refreshSaved();
-        if (path) onGeneratedRef.current?.(path);
+        if (path) onGeneratedRef.current?.(path, origin);
       } else if (data.state === 'failed') {
         setRun(data.error?.code === 'cancelled'
           ? { phase: 'cancelled' }
@@ -484,6 +490,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
           ...(style.trim() ? { style: style.trim() } : {}),
           steps,
         };
+        const origin = workbenchAudioOrigin({ verb: 'music', model: chosen, prompt: style.trim() || asked, body: request });
+        rememberAudioOrigin(request.out, origin);
         /* params 一定要带 seed 与 out：队列的 isQueued 按 JSON.stringify(params) 去重，缺了就会静默丢掉第二条 */
         const job = audioTaskQueue.submit({
           kind: 'generate', label: `${i + 1}/${rows.length}`,
@@ -492,8 +500,9 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
             const outcome = await runMusicUnit(request, signal, progress);
             setSongs((current) => current.map((one) => one.taskId === row.taskId
               ? { ...one, path: outcome.localPath, durationMs: outcome.durationMs } : one));
+            rememberAudioOrigin(outcome.localPath, origin);
             refreshSaved();
-            onGeneratedRef.current?.(outcome.localPath);
+            onGeneratedRef.current?.(outcome.localPath, origin);
             return { localPath: outcome.localPath,
               duration: outcome.durationMs ? outcome.durationMs / 1000 : undefined,
               data: { seed: row.seed, out: row.out } };
@@ -531,6 +540,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
       ...(verb === 'music' && instrumental ? { instrumental: true } : {}),
       ...(verb === 'music' && style.trim() ? { style: style.trim() } : {}),
     };
+    const origin = workbenchAudioOrigin({ verb: 'sfx', model: chosen, prompt: asked, body });
+    runOrigin.current = origin;
 
     void (async () => {
       try {
@@ -538,7 +549,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
         /* 202：任务已经登记，进度与结果由上面的轮询接手（不在这里等）。采用服务端的 taskId，再开始读计时 */
         const id = answer.taskId || task;
         taskId.current = id;
-        try { sessionStorage.setItem(runKey(verb, root), JSON.stringify({ taskId: id, at })); } catch { /* 记不住也只是回来时看不到这次进度 */ }
+        try { sessionStorage.setItem(runKey(verb, root), JSON.stringify({ taskId: id, at, origin })); } catch { /* 记不住也只是回来时看不到这次进度 */ }
         setStartedAt(at);
       } catch (e) {
         if (taskId.current !== task && taskId.current !== null) return;
@@ -809,7 +820,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
                     ) : null}
                     <div className="mt-1 flex items-center gap-2">
                       <AddToTimelineButton path={path} present={present[path] === true}
-                        onAdd={onAdd && present[path] ? () => onAdd(path, one.durationMs) : undefined} />
+                        onAdd={onAdd && present[path] ? () => onAdd(path, one.durationMs, recallAudioOrigin(path, one.out)) : undefined} />
                       <button type="button" data-music-retry="" onClick={() => { if (one.id) audioTaskQueue.retry(one.id); }}
                         className="text-[11px] text-[var(--accent)] hover:underline">{t('aiAudio.result.retry')}</button>
                     </div>
@@ -857,7 +868,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
               <div className="mt-0.5 break-all font-mono text-[11px] text-[var(--text-muted)]">{run.path}</div>
               <div className="mt-1 flex">
                 <AddToTimelineButton path={madePath} present={madePath ? present[madePath] : false}
-                  onAdd={onAdd && madePath ? () => onAdd(madePath, undefined) : undefined} />
+                  onAdd={onAdd && madePath ? () => onAdd(madePath, undefined, run.origin ?? recallAudioOrigin(madePath)) : undefined} />
               </div>
             </>
           ) : run.phase === 'failed' ? (

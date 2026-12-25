@@ -3,6 +3,8 @@
  * drawing, so the three modes' arguments can be checked without a browser: a form of one mode is never sent as another.
  */
 
+import type { AudioOrigin } from './audio-node/audio-node-meta.ts';
+
 export type SeedAudioMode = 'text' | 'dub' | 'translate';
 
 export const SEED_AUDIO_MODES: readonly SeedAudioMode[] = ['text', 'dub', 'translate'];
@@ -89,12 +91,32 @@ export interface SeedAudioInitial {
   mode: SeedAudioMode;
   text?: string;
   video?: string;
+  videoUrl?: string;
+  refAudio?: string[];
   targetLanguage?: string;
   n: number;
 }
 
 /** Which reference audio a `@音频N` in a script names (one-based, as shown in the panel). */
 export const refAudioLabel = (index: number) => `@音频${index + 1}`;
+
+/** How an outside `initial` request updates one mode's form and its timeline-video anchor. Pure so it is unit-testable. */
+export function applySeedAudioInitial(
+  form: SeedAudioForm,
+  initial: SeedAudioInitial,
+): { form: SeedAudioForm; anchor: 'match-video' | 'clear' | 'keep' } {
+  const clearVideoForUrl = Boolean(initial.videoUrl?.trim());
+  const next: SeedAudioForm = {
+    ...form,
+    ...(initial.text != null ? { text: initial.text } : {}),
+    ...(initial.video ? { video: initial.video, videoUrl: '' } : {}),
+    ...(initial.videoUrl != null ? { videoUrl: initial.videoUrl, ...(clearVideoForUrl ? { video: '' } : {}) } : {}),
+    ...(initial.refAudio ? { refAudio: [...initial.refAudio] } : {}),
+    ...(initial.targetLanguage ? { targetLanguage: initial.targetLanguage } : {}),
+  };
+  const anchor = initial.video && !clearVideoForUrl ? 'match-video' : clearVideoForUrl ? 'clear' : 'keep';
+  return { form: next, anchor };
+}
 
 /** The source that is both shown and sent for this mode; a URL or a changed project file cancels the old anchor. */
 export function seedAudioRunSource(mode: SeedAudioMode, form: SeedAudioForm, source: SeedAudioTimelineSource | null | undefined): SeedAudioTimelineSource | null {
@@ -129,13 +151,14 @@ export function seedAudioReady(mode: SeedAudioMode, form: SeedAudioForm, root: s
  */
 export async function insertSeedAudioOnce(
   inFlight: Set<string>, inserted: Set<string>, path: string,
-  onAdd: ((path: string, durationMs?: number, placement?: SeedAudioPlacement) => void | Promise<boolean>) | undefined,
+  onAdd: ((path: string, durationMs?: number, placement?: SeedAudioPlacement, origin?: AudioOrigin) => void | Promise<boolean>) | undefined,
   durationMs: number | undefined, placement: SeedAudioPlacement,
+  origin?: AudioOrigin,
 ): Promise<boolean> {
   if (!onAdd || inFlight.has(path) || inserted.has(path)) return false;
   inFlight.add(path);
   try {
-    const ok = await onAdd(path, durationMs, placement);
+    const ok = await onAdd(path, durationMs, placement, origin);
     if (ok !== true) return false;
     inserted.add(path);
     return true;

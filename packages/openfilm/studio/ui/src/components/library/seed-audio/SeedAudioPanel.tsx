@@ -7,10 +7,12 @@ import { useT } from '@/i18n';
 import { useProviders } from '@/lib/providers';
 import { useMediaPresence } from '../../ai/media-presence';
 import {
-  emptySeedAudioForm, insertSeedAudioOnce, receiptPaths, refAudioLabel, seedAudioArgs, seedAudioBackfillPaths, seedAudioPlacement, seedAudioReady, seedAudioRunSource,
+  applySeedAudioInitial, emptySeedAudioForm, insertSeedAudioOnce, receiptPaths, refAudioLabel, seedAudioArgs, seedAudioBackfillPaths, seedAudioPlacement, seedAudioReady, seedAudioRunSource,
   SEED_AUDIO_FORMATS, SEED_AUDIO_LANGUAGES, SEED_AUDIO_MODES,
   type SeedAudioForm, type SeedAudioInitial, type SeedAudioMode, type SeedAudioPlacement, type SeedAudioTimelineSource,
 } from '@/lib/seed-audio';
+import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
+import { rememberAudioOrigin, seedAudioOriginOf } from '@/lib/audio-node/audio-origin';
 
 const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
 const LABEL = 'mb-1 block text-[11.5px] font-medium text-[var(--text-faint)]';
@@ -25,6 +27,7 @@ type Result = {
   mode: SeedAudioMode;
   source: SeedAudioTimelineSource | null;
   backfilledPaths: string[];
+  origin: AudioOrigin;
 };
 
 /** What a run made, told to the page that opened the drawer. */
@@ -33,13 +36,14 @@ export type SeedAudioMade = {
   mode: SeedAudioMode;
   durationMs?: number;
   source?: SeedAudioTimelineSource | null;
+  origin?: AudioOrigin;
 };
 
 export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSettings, stacked = false, timelineSources = [], automaticInsert = true, notify = true, initial }: {
   folder?: string | null;
   projectId?: string | null;
   /** Put an audio file on the film at the playhead, or at its source clip when a placement is given. */
-  onAdd?: (path: string, durationMs?: number, placement?: SeedAudioPlacement) => void | Promise<boolean>;
+  onAdd?: (path: string, durationMs?: number, placement?: SeedAudioPlacement, origin?: AudioOrigin) => void | Promise<boolean>;
   onMade?: (made: SeedAudioMade) => void;
   onOpenSettings?: (card?: string) => void;
   stacked?: boolean;
@@ -119,18 +123,12 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
     const nextMode = initial.mode;
     setMode(nextMode);
     setError(null);
-    setForms((prior) => ({
-      ...prior,
-      [nextMode]: {
-        ...prior[nextMode],
-        ...(initial.text != null ? { text: initial.text } : {}),
-        ...(initial.video ? { video: initial.video, videoUrl: '' } : {}),
-        ...(initial.targetLanguage ? { targetLanguage: initial.targetLanguage } : {}),
-      },
-    }));
-    if (initial.video) {
+    setForms((prior) => ({ ...prior, [nextMode]: applySeedAudioInitial(prior[nextMode], initial).form }));
+    if (initial.video && !initial.videoUrl?.trim()) {
       const match = timelineSources.find((one) => one.path === initial.video);
       setSelectedSourceIds((prior) => ({ ...prior, [nextMode]: match?.clipId ?? null }));
+    } else if (initial.videoUrl?.trim()) {
+      setSelectedSourceIds((prior) => ({ ...prior, [nextMode]: null }));
     }
   }, [initial, timelineSources]);
   const [result, setResult] = React.useState<Result | null>(null);
@@ -164,12 +162,12 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
     setResult((prev) => prev ? mark(prev) : prev);
     setHistory((prev) => prev.map(mark));
   };
-  const insert = async (path: string, dur: number | undefined, source: SeedAudioTimelineSource | null, automatic: boolean): Promise<boolean> => {
+  const insert = async (path: string, dur: number | undefined, source: SeedAudioTimelineSource | null, automatic: boolean, origin?: AudioOrigin): Promise<boolean> => {
     if (!onAdd || insertInFlight.current.has(path) || insertedPaths.current.has(path)) return false;
     setInserting((prior) => new Set(prior).add(path));
     try {
       const ok = await insertSeedAudioOnce(insertInFlight.current, insertedPaths.current, path, onAdd,
-        dur && dur > 0 ? Math.round(dur * 1000) : undefined, seedAudioPlacement(source));
+        dur && dur > 0 ? Math.round(dur * 1000) : undefined, seedAudioPlacement(source), origin);
       if (!ok) {
         if (!automatic && notify) toast.showError(t('seedAudio.backfillFailed'));
         return false;
@@ -180,7 +178,7 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
   };
   const manualInsert = async (one: { path: string; dur?: number }): Promise<void> => {
     if (!result || result.backfilledPaths.includes(one.path) || inserting.has(one.path)) return;
-    if (await insert(one.path, one.dur, result.source, false)) markBackfilled(result.id, one.path);
+    if (await insert(one.path, one.dur, result.source, false, result.origin)) markBackfilled(result.id, one.path);
   };
 
   const generate = async () => {
@@ -191,8 +189,10 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
     abort.current = controller;
     try {
       const out = `seed-audio-${Date.now()}`;
-      const runSource = seedAudioRunSource(mode, form, selectedSource);
-      const args = seedAudioArgs(mode, form, out, runSource);
+      const runForm = { ...form, refAudio: [...form.refAudio] };
+      const runOrigin = seedAudioOriginOf(mode, runForm);
+      const runSource = seedAudioRunSource(mode, runForm, selectedSource);
+      const args = seedAudioArgs(mode, runForm, out, runSource);
       const text = await api.make(root, 'seed-audio', args, { via: 'doubao-ark' }, controller.signal);
       const receipt = receiptOf(text);
       const made: Result = {
@@ -205,15 +205,17 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
         mode,
         source: runSource,
         backfilledPaths: [],
+        origin: runOrigin,
       };
+      made.audios.forEach((one) => rememberAudioOrigin(one.path, runOrigin));
       setResult(made);
       setHistory((prev) => [made, ...prev].slice(0, 12));
       if (projectId) void api.files(projectId).then((listing) => setFiles(listing.files), () => {});
       toast.show(t('seedAudio.done'));
       if (made.audios[0]) {
-        onMade?.({ path: made.audios[0].path, mode, durationMs: made.audios[0].dur, source: made.source });
+        onMade?.({ path: made.audios[0].path, mode, durationMs: made.audios[0].dur, source: made.source, origin: runOrigin });
         if (autoBackfill) {
-          const ok = await insert(made.audios[0].path, made.audios[0].dur, made.source, true);
+          const ok = await insert(made.audios[0].path, made.audios[0].dur, made.source, true, runOrigin);
           if (ok) markBackfilled(made.id, made.audios[0].path);
           else setError(t('seedAudio.backfillFailed'));
         }

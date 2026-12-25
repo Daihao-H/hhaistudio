@@ -42,6 +42,7 @@ import { MossImagePanel } from '../image/MossImagePanel';
 import { SeedAudioPanel, type SeedAudioMade } from './seed-audio/SeedAudioPanel';
 import type { SeedAudioInitial, SeedAudioPlacement, SeedAudioTimelineSource } from '@/lib/seed-audio';
 import type { AudioJumpRequest } from '@/lib/audio-node/audio-jump';
+import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
 
 type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | 'image' | 'seed-audio' | 'prompt' | LibraryCategory;
 /* OpenFilm's order (the person's own in Settings › Advanced, lib/library-categories): the media, the skills, then the
@@ -100,7 +101,7 @@ export interface LibraryActions {
   /** A click: tried in the viewer (null: no longer). */
   tryOut: (item: LibraryItem | null) => void;
   /** A file the project already has, put on the film at the playhead (the audio workbench's made pieces). */
-  addFile?: (file: { path: string; name: string; kind?: 'audio' | 'image'; durationMs?: number; placement?: SeedAudioPlacement }) => void | Promise<boolean>;
+  addFile?: (file: { path: string; name: string; kind?: 'audio' | 'image'; durationMs?: number; placement?: SeedAudioPlacement; origin?: AudioOrigin }) => void | Promise<boolean>;
 }
 
 /** The skills shown from outside the drawer (the app's chat): Discover, or one skill's page; `n` tells one request from the next. */
@@ -299,9 +300,19 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   React.useEffect(() => {
     if (audioStart && cat === audioStart.target) setAudioStart(null);
   }, [audioStart, cat]);
-  const audioPrefill = audioStart?.prompt != null ? { prompt: audioStart.prompt, n: audioStart.n } : undefined;
+  const audioPrefill = audioStart && (audioStart.prompt != null || audioStart.voiceId != null)
+    ? { prompt: audioStart.prompt ?? '', n: audioStart.n, ...(audioStart.voiceId ? { voiceId: audioStart.voiceId } : {}) }
+    : undefined;
   const seedAudioInitial: SeedAudioInitial | undefined = audioStart?.target === 'seed-audio'
-    ? { mode: audioStart.seedMode ?? 'text', ...(audioStart.prompt != null ? { text: audioStart.prompt } : {}), n: audioStart.n }
+    ? {
+      mode: audioStart.seedMode ?? 'text',
+      ...(audioStart.prompt != null ? { text: audioStart.prompt } : {}),
+      ...(audioStart.video ? { video: audioStart.video } : {}),
+      ...(audioStart.videoUrl ? { videoUrl: audioStart.videoUrl } : {}),
+      ...(audioStart.refAudio ? { refAudio: audioStart.refAudio } : {}),
+      ...(audioStart.targetLanguage ? { targetLanguage: audioStart.targetLanguage } : {}),
+      n: audioStart.n,
+    }
     : undefined;
   const fold = () => { SHOWN.folded = !folded; setFolded(!folded); };
   const bar = useSideways();
@@ -476,11 +487,12 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
     });
   };
   /* a piece of music made here, by a model of this computer (or a picture made by MOSS-Image) */
-  const addMade = (path: string, durationMs?: number, placement?: SeedAudioPlacement) => {
+  const addMade = (path: string, durationMs?: number, placement?: SeedAudioPlacement, origin?: AudioOrigin) => {
     const name = path.split('/').pop() ?? path;
     const kind = /\.(png|jpe?g|webp|gif|avif|bmp)$/i.test(name) ? 'image' as const : 'audio' as const;
-    return actions.addFile?.({ path, name, kind, durationMs, placement });
+    return actions.addFile?.({ path, name, kind, durationMs, placement, ...(origin ? { origin } : {}) });
   };
+  const addWorkbenchMade = (path: string, durationMs?: number, origin?: AudioOrigin) => addMade(path, durationMs, undefined, origin);
   /* a long list (thousands of sounds) is drawn a page at a time, from its top again when what it lists changes */
   const pageSize = cat === 'sticker' ? STICKER_PAGE : PAGE;
   const pageKey = JSON.stringify([cat, group, query, source]);
@@ -624,9 +636,9 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
             /* 图片、音乐、音效、配音都是工作台：没有另一半栏 */
             : cat === 'image' ? <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+12px)] pt-2.5"><MossImagePanel folder={projectFolder} projectId={projectId} onAdd={(path) => addMade(path)} onOpenSettings={() => onServices('local')} /></div>
             : cat === 'seed-audio' ? <SeedAudioPanel folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onSeedAudioMade} onOpenSettings={onServices} stacked={stacked} timelineSources={seedAudioSources} initial={seedAudioInitial} />
-            : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onMusicMade} initial={workbenchStart ?? undefined} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
-            : cat === 'sfx' ? <AudioWorkbench domain="sfx" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
-            : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
+            : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} onMade={onMusicMade} initial={workbenchStart ?? undefined} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
+            : cat === 'sfx' ? <AudioWorkbench domain="sfx" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
+            : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addWorkbenchMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'captions' ? <CaptionsPane actions={captions} />
             /* 提示词是这个人自己留着的，全局一份：搜索 / 新建 / 编辑 / 复制 / 删除 / 收藏 */
             : cat === 'prompt' ? <PromptPane /> : (

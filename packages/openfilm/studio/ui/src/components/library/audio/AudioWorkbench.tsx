@@ -32,6 +32,9 @@ import {
 } from '@/lib/local-models';
 import { useProviders, modelChoiceHint } from '@/lib/providers';
 import { AiGeneratePanel } from '../sfx/AiGeneratePanel';
+import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
+import { recallAudioOrigin, rememberAudioOrigin, workbenchAudioOrigin } from '@/lib/audio-node/audio-origin';
+import { workbenchPrefillTarget } from '@/lib/audio-node/audio-jump';
 import { SfxLibraryPanel } from '../sfx/SfxLibraryPanel';
 import { OnlineMusicPanel, type OnlineMusicRefresh } from './OnlineMusicPanel';
 import { AudioDropZone } from './AudioDropZone';
@@ -62,6 +65,7 @@ export interface AudioMade {
   durationMs?: number;
   seconds: number;
   mode: 'clone' | 'continue' | 'style';
+  origin?: AudioOrigin;
 }
 
 /** One mode: what is being made, the words for it, the file it takes (if any), and how the server is asked. */
@@ -221,13 +225,13 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   /** Settings → Services → Local services, where a model is made ready */
   onOpenSettings?: () => void;
   /** put a made thing on the film at the playhead */
-  onAdd?: (path: string, durationMs?: number) => void;
+  onAdd?: (path: string, durationMs?: number, origin?: AudioOrigin) => void | Promise<boolean>;
   /** a made piece of music: the page opened from a clip uses it to fill in a continuation */
   onMade?: (made: AudioMade) => void;
   /** open on this mode, with this audio as the reference (a timeline clip's menu); applied once per object */
   initial?: AudioWorkbenchInitial;
   /** Open with these words already typed in the prompt / speech / style field; applied once per `n`. */
-  prefill?: { prompt: string; n: number };
+  prefill?: { prompt: string; n: number; voiceId?: string };
   /** the voices this computer has cloned (read from the server here when it is not given) */
   myVoices?: MyVoice[];
   onMakeVoice?: () => void;
@@ -404,11 +408,15 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
     prefillSeen.current = prefill.n;
     setProblem(null);
     setSource('make');
-    if (domain === 'tts') setModeId('speak');
-    else if (domain === 'sfx') setModeId('generate');
-    if (mode.panel) setPanelPrefill({ text: prefill.prompt, n: prefill.n });
-    else setWords(prefill.prompt);
-  }, [prefill, domain, mode.panel]);
+    /* 不看闭包里的旧 mode.panel：音乐无论之前在复刻/续写/风格哪一页，都切回 generate 并把词交给 AiGeneratePanel 的 style */
+    const target = workbenchPrefillTarget(domain);
+    setModeId(target.modeId);
+    if (target.viaPanel) setPanelPrefill({ text: prefill.prompt, n: prefill.n });
+    else {
+      setWords(prefill.prompt);
+      if (prefill.voiceId) setVoiceId(prefill.voiceId);
+    }
+  }, [prefill, domain]);
 
   /* what has been made (the server's own list), asked again when something new lands.
      Only this workbench's own generations are listed: Saved is flat, so filter by the filename prefix of `domain`. */
@@ -696,7 +704,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
 
   /* 回来时接着看同一次运行：面板重挂载（切界面、关抽屉、换项目回来）也还在，任务本来就在服务端跑着 */
   React.useEffect(() => {
-    type Held = { taskId?: string; runId?: string; name?: string; at?: number };
+    type Held = { taskId?: string; runId?: string; name?: string; at?: number; origin?: AudioOrigin };
     const held = ((): Held | null => {
       try { return JSON.parse(sessionStorage.getItem(workbenchRunKey(domain, root)) ?? 'null') as Held | null; } catch { return null; }
     })();
@@ -715,10 +723,12 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
       if (stopped) return;
       if (made.cancelled) { settle(runId, { state: 'failed', error: t('audioWork.result.cancelled') }); return; }
       if (made.path) {
+        if (held.origin) { rememberAudioOrigin(made.path, held.origin); rememberAudioOrigin(made.saved, held.origin); }
         settle(runId, {
           state: 'done', path: made.path, play: made.saved ?? made.path,
           name: made.path.split('/').pop() ?? made.path,
           summary: [t(`audioWork.mode.${mode.word}`), ...(made.warnings ?? [])].join(' · '),
+          ...(held.origin ? { origin: held.origin } : {}),
         });
         setMade((n) => n + 1);
         void lengthOf(made.path).then((ms) => { if (ms) settle(runId, { durationMs: ms }); });
@@ -730,11 +740,11 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   }, [domain, root]);
 
   /** One request, and what the list says of it: running until it answers, then made — or why not. */
-  const send = async (id: string, ask: (signal: AbortSignal | undefined) => Promise<Response>) => {
+  const send = async (id: string, ask: (signal: AbortSignal | undefined) => Promise<Response>, origin?: AudioOrigin) => {
     const cloud = mode.voice;
     const controller = cloud ? new AbortController() : null;
     if (controller) abort.current = controller;
-    replays.current.set(id, () => void send(id, ask));
+    replays.current.set(id, () => void send(id, ask, origin));
     try {
       const res = await ask(controller?.signal);
       let answer = await res.json().catch(() => ({})) as { taskId?: string; path?: string; saved?: string; error?: string; warnings?: string[] };
@@ -750,6 +760,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
         answer = { ...answer, ...made };
       }
       /* a voice is not a file of the film: it is the voice list that changed, and it says so itself */
+      if (origin) { rememberAudioOrigin(answer.path, origin); rememberAudioOrigin(answer.saved, origin); }
       if (mode.voice) setRuns((list) => list.filter((one) => one.id !== id));
       else settle(id, {
         state: 'done',
@@ -757,6 +768,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
         play: answer.saved ?? answer.path,
         ...(answer.path ? { name: answer.path.split('/').pop() ?? answer.path } : {}),
         summary: [t(`audioWork.mode.${mode.word}`), ...(answer.warnings ?? [])].join(' · '),
+        ...(origin ? { origin } : {}),
       });
       /* 时长要问服务端探针：拖到时间轴时按它定长，不然只落 1 秒 */
       if (!mode.voice && answer.path) {
@@ -794,22 +806,27 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
       setWait(null);
     }
     const id = `run-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    const origin = mode.voice ? undefined : mode.verb === 'tts'
+      ? workbenchAudioOrigin({ verb: 'tts', model: body.model ?? chosenModel, prompt: typeof body.text === 'string' ? body.text : words.trim(), body, voiceId: typeof body.voiceId === 'string' ? body.voiceId : undefined })
+      : mode.verb === 'music'
+        ? workbenchAudioOrigin({ verb: 'music', model: body.model ?? chosenModel, prompt: (typeof body.style === 'string' && body.style.trim()) || words.trim(), body })
+        : workbenchAudioOrigin({ verb: 'sfx', model: body.model ?? chosenModel, prompt: typeof body.prompt === 'string' ? body.prompt : words.trim(), body });
     const called = name.trim() || words.trim().slice(0, 60) || t(`audioWork.mode.${mode.word}`);
     /* what it is made from, for the row's details: the file it follows, or the voice it speaks with */
     const from = files[0]?.name ?? given?.name ?? mine.find((voice) => voice.id === voiceId)?.name ?? '';
-    setRuns((list) => [{ id, name: called, state: 'running', summary: t(`audioWork.mode.${mode.word}`), ...(mode.verb ? { verb: mode.verb } : {}), ...(from ? { from } : {}) }, ...list]);
+    setRuns((list) => [{ id, name: called, state: 'running', summary: t(`audioWork.mode.${mode.word}`), ...(mode.verb ? { verb: mode.verb } : {}), ...(from ? { from } : {}), ...(origin ? { origin } : {}) }, ...list]);
     if (!mode.voice) {
-      try { sessionStorage.setItem(workbenchRunKey(domain, root), JSON.stringify({ taskId: taskRef.current, runId: id, name: called, at: Date.now() })); } catch { /* 记不住也只是回来时看不到这次进度 */ }
+      try { sessionStorage.setItem(workbenchRunKey(domain, root), JSON.stringify({ taskId: taskRef.current, runId: id, name: called, at: Date.now(), ...(origin ? { origin } : {}) })); } catch { /* 记不住也只是回来时看不到这次进度 */ }
     }
     const url = mode.voice ? '/api/voices' : '/api/local-models/generate';
-    const answer = await send(id, (signal) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal }));
+    const answer = await send(id, (signal) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal }), origin);
     /* 续写的真实切点（X4）：fork 事件只有 {source, seed}，这里从请求值说 —— 「接在原歌第 N 秒后」 */
     if (answer?.path && aceSource && mode.mode === 'continue') {
       settle(id, { summary: `${t('audioWork.mode.continue')} · ${t('aiAudio.extend.done').replace('{n}', String(keepSeconds))}` });
     }
     if (answer?.path && mode.mode && onMade) {
       const durationMs = await lengthOf(answer.path);
-      onMade({ path: answer.path, seconds, mode: mode.mode, ...(durationMs ? { durationMs } : {}) });
+      onMade({ path: answer.path, seconds, mode: mode.mode, ...(durationMs ? { durationMs } : {}), ...(origin ? { origin } : {}) });
     }
   };
 
@@ -846,8 +863,9 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
 
   /** Put it on the film: one made now is already the project's; one of the older Saved ones is brought in first. */
   const addToFilm = (item: AudioResultItem) => {
-    const at = item.path;
+    const at = item.path ?? item.play;
     if (!at || !onAdd) return;
+    const origin = item.origin ?? recallAudioOrigin(item.path, item.play);
     void (async () => {
       let path = at;
       if (path.startsWith('saved/') && projectId) {
@@ -855,7 +873,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
         if (!taken || !('path' in taken)) return;
         path = taken.path;
       }
-      onAdd(path, await lengthOf(path));
+      onAdd(path, item.durationMs ?? await lengthOf(path), origin);
     })();
   };
 
@@ -978,7 +996,8 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
             <AiGeneratePanel
               verb={domain === 'music' ? 'music' : 'sfx'}
               folder={folder ?? undefined}
-              onGenerated={() => setMade((n) => n + 1)}
+              onAdd={onAdd ? (path, durationMs, origin) => onAdd(path, durationMs, origin ?? recallAudioOrigin(path)) : undefined}
+              onGenerated={(path, origin) => { rememberAudioOrigin(path, origin); setMade((n) => n + 1); }}
               initialPrompt={panelPrefill ?? undefined}
             />
           ) : (

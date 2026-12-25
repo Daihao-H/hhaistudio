@@ -72,5 +72,14 @@ test('the hidden gesture stays: double-clicking an audio clip opens its matching
   assert.match(timeline, /onSeedAudioClip\(meta\?\.origin \?\? null, block\.clipId \?\? block\.id\)/);
   assert.match(timeline, /AUDIO_DOUBLE_CLICK_MS/);
   assert.match(projectView, /onSeedAudioClip=\{openAudioClipWorkbench\}/);
-  assert.match(projectView, /audioClipJumpIntent\(origin\)/);
+  assert.match(projectView, /audioClipJumpIntent\(origin, videoPath \? \{ videoPath \} : \{\}\)/);
+  assert.match(projectView, /contextVideoForAudioClip\(timelineTracks, clipId\)/);
+});
+
+test('generated audio placed from the library writes its origin back onto the clip data-audio record', () => {
+  assert.match(projectView, /how\.origin \? withAudioMetaOps\(plan\.ops, audioMetaFor\(/);
+  assert.match(projectView, /\.\.\.\(file\.origin \? \{ origin: file\.origin \} : \{\}\)/);
+  assert.match(projectView, /clip\.attrs = audioMetaAttrs\(audioMetaFor\(/);
+  assert.match(libraryDrawer, /addWorkbenchMade = .*addMade\(path, durationMs, undefined, origin\)/);
+  assert.match(libraryDrawer, /onAdd=\{addWorkbenchMade\}/);
 });

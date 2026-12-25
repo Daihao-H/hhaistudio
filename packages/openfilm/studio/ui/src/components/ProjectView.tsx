@@ -62,8 +62,9 @@ import { VideoSfxPanelHost } from '@/components/audio-node/VideoSfxPanelHost.tsx
 import { useVideoSfxPanel } from '@/lib/audio-node/video-sfx-panel-store.ts';
 import type { VideoSfxAnchor } from '@/lib/audio-node/video-sfx-panel-store.ts';
 import type { VideoSfxFacts } from '@/lib/audio-node/video-sfx-range.ts';
-import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
-import { audioClipJumpIntent, audioPageSeedAudioJumpIntent, timelineSfxJumpIntent, type AudioJumpRequest } from '@/lib/audio-node/audio-jump.ts';
+import { audioMetaAttrs, type AudioOrigin } from '@/lib/audio-node/audio-node-meta';
+import { audioMetaFor, withAudioMetaOps } from '@/lib/audio-node/audio-gen-place';
+import { audioClipJumpIntent, audioPageSeedAudioJumpIntent, contextVideoForAudioClip, timelineSfxJumpIntent, type AudioJumpRequest } from '@/lib/audio-node/audio-jump.ts';
 import { SfxMatchPopover } from '@/components/library/SfxMatchPopover';
 import type { AudioMade } from '@/components/library/audio/AudioWorkbench';
 import { fileUrl, libraryPage, matchSfx, type SfxAsset } from '@/components/library/sfx/lib/api';
@@ -2726,7 +2727,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
    * (at the playhead, which stays where it is), the source viewer's `,` and `.` (insert or overwrite the part marked, at
    * the playhead; the playhead then goes to its end: `follow`); a cut of the canvas, at the end of the film.
    */
-  const addMedia = React.useCallback(async (file: WorkspaceResource, how: { mode?: EditMode; range?: SourceRange | null; atPlayhead?: boolean; follow?: boolean; atMs?: number; track?: number; sourceClipId?: string } = {}) => {
+  const addMedia = React.useCallback(async (file: WorkspaceResource, how: { mode?: EditMode; range?: SourceRange | null; atPlayhead?: boolean; follow?: boolean; atMs?: number; track?: number; sourceClipId?: string; origin?: AudioOrigin } = {}) => {
     const target = how.track ?? timelineCommands.current?.target() ?? null;
     const at = how.atMs != null ? snapToFrame(how.atMs) : how.atPlayhead || target != null ? snapToFrame(timeRef.current) : 'end';
     const sourceTrack = how.sourceClipId ? tracksRef.current.find((row) => row.blocks.some((block) => block.kind === 'video' && block.clipId === how.sourceClipId))?.docIndex : undefined;
@@ -2737,7 +2738,10 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     const plan = placeMedia(editModel(), { file, range: how.range ?? null, target, at, ...(sourceTrack != null ? { fromTrack: sourceTrack } : {}), ...detachSpecOf(file.path), ...(how.mode ? { mode: how.mode } : {}), ...switchesOf(readTimelinePrefs()), stage: follows ?? stage, autoCrossfade: readTimelinePrefs().autoCrossfade });
     if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return false; }
     const fitStage: Op[] = follows ? [{ op: 'stage', w: follows.w, h: follows.h }] : [];
-    const failed = await edit([...fitStage, ...plan.ops], 'history.stepDrop');
+    /* 生成音频落轨时把来源写进片段的 data-audio，双击才能回到原工作台并预填（与旧 placeGenerated 同一套属性） */
+    const metaId = `audio-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const placed = how.origin ? withAudioMetaOps(plan.ops, audioMetaFor(metaId, how.origin)) : plan.ops;
+    const failed = await edit([...fitStage, ...placed], 'history.stepDrop');
     if (failed) { toast.show(failed); return false; }
     if (how.follow) {
       const end = plan.startMs + plan.durMs;
@@ -3067,6 +3071,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
           ...(file.placement?.atMs != null ? { atMs: file.placement.atMs } : {}),
           ...(file.placement?.track != null ? { track: file.placement.track } : {}),
           ...(file.placement?.sourceClipId ? { sourceClipId: file.placement.sourceClipId } : {}),
+          ...(file.origin ? { origin: file.origin } : {}),
         });
       },
     };
@@ -3364,7 +3369,10 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   }, []);
   const openAudioPageSeedAudio = React.useCallback(() => askAudioJump(audioPageSeedAudioJumpIntent()), [askAudioJump]);
   const openTimelineSfx = React.useCallback(() => askAudioJump(timelineSfxJumpIntent()), [askAudioJump]);
-  const openAudioClipWorkbench = React.useCallback((origin: AudioOrigin | null) => askAudioJump(audioClipJumpIntent(origin)), [askAudioJump]);
+  const openAudioClipWorkbench = React.useCallback((origin: AudioOrigin | null, clipId?: string) => {
+    const videoPath = contextVideoForAudioClip(timelineTracks, clipId);
+    askAudioJump(audioClipJumpIntent(origin, videoPath ? { videoPath } : {}));
+  }, [askAudioJump, timelineTracks]);
   const musicSeq = React.useRef(0);
   const continueFill = React.useRef<MusicWorkbenchAsk['fill'] | null>(null);
   const askMusic = React.useCallback((ask: MusicWorkbenchAsk) => {
@@ -3407,6 +3415,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     /* make room at that spot first, so nothing already there is covered; the insert and the ripple are one edit */
     const room = fill.track == null ? null : planRoom(editModel(), [{ track: fill.track, startMs: atMs, endMs: atMs + durMs }], { mode: 'insert', linkage: false });
     const clip: Partial<Clip> & { src: string } = { src: made.path, time: [0, durMs / 1000] as [number, number] };
+    if (made.origin) clip.attrs = audioMetaAttrs(audioMetaFor(`audio-${Date.now().toString(36)}`, made.origin));
     void editOps([...(room?.ops ?? []), { op: 'insert', clip, after: fill.clipId, at: atMs / 1000 }], `history.stepContinued|${fill.clipId}`).then((failed) => {
       if (failed) { toast.showError(failed); return; }
       toast.show(t('audioWork.continueFilled'));

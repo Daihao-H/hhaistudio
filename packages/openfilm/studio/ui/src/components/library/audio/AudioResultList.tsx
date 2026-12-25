@@ -23,6 +23,7 @@ import type { AudioPreviewItem } from './AudioPreview';
 import type { Player } from '../AudioList';
 import { AddToTimelineButton } from '../../ai/AddToTimelineButton';
 import { useMediaPresence } from '../../ai/media-presence';
+import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
 
 export type AudioResultState = 'running' | 'done' | 'failed';
 
@@ -46,6 +47,8 @@ export interface AudioResultItem {
   verb?: AudioDomain;
   /** how long the made file is, in ms: a drag onto the timeline puts the clip down at its real length */
   durationMs?: number;
+  /** the exact request that made this file, written onto the clip as `data-audio` when added to the film */
+  origin?: AudioOrigin;
 }
 
 /** How long a first click on the bin waits for the second, in ms. */
