@@ -1168,7 +1168,7 @@ export const es: Words = {
     cat_template: 'Plantillas',
     cat_skill: 'Habilidades',
     cat_prompt: 'Indicaciones',
-    'cat_seed-audio': 'Seed Audio NEW',
+    'cat_seed-audio': 'Seed Audio',
     captionsNoSpeech: "Aún no se dice nada",
     captionsNoTranscriber: "Los clips sin transcripción necesitan un servicio de transcripción; el resto se hace subtítulos sin ellos.",
     captionsConnect: "Conectar un servicio",

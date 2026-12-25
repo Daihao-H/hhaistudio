@@ -58,14 +58,12 @@ import type { PlacementPreview } from '@/lib/timeline/placement-ops';
 import { NO_SOURCE_PATCH, patchRoleOf, patchTargetOf, type PatchTrack, type SourcePatch } from '@/lib/source-patch';
 import { BUILT_IN, TEXT_COMPONENT, builtInItem, cutTrack, cutsOf, defaultTextWords, fromLibrary, isLibraryClip, isTextClip, libraryItemOfClip, libraryBox, libraryDragItem, libraryUrl, nameOf, onCut, pageUrl, placedGroup, useLibraryIndex, withLook, withRootVars, type LibraryItem } from '@/lib/library';
 import { LibraryDrawer, type LibraryActions, type MusicWorkbenchRequest, type SkillsRequest } from '@/components/library/LibraryDrawer';
-import { SeedAudioPanelHost, type AudioGenDone } from '@/components/audio-node/SeedAudioPanelHost.tsx';
 import { VideoSfxPanelHost } from '@/components/audio-node/VideoSfxPanelHost.tsx';
 import { useVideoSfxPanel } from '@/lib/audio-node/video-sfx-panel-store.ts';
 import type { VideoSfxAnchor } from '@/lib/audio-node/video-sfx-panel-store.ts';
 import type { VideoSfxFacts } from '@/lib/audio-node/video-sfx-range.ts';
-import { audioMetaFor, newSoundTrackAt, withAudioMetaOps } from '@/lib/audio-node/audio-gen-place';
-import { audioMetaAttrs } from '@/lib/audio-node/audio-node-meta';
-import { useSeedAudioPanel } from '@/lib/audio-node/seed-audio-panel-store.ts';
+import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
+import { audioClipJumpIntent, audioPageSeedAudioJumpIntent, timelineSfxJumpIntent, type AudioJumpRequest } from '@/lib/audio-node/audio-jump.ts';
 import { SfxMatchPopover } from '@/components/library/SfxMatchPopover';
 import type { AudioMade } from '@/components/library/audio/AudioWorkbench';
 import { fileUrl, libraryPage, matchSfx, type SfxAsset } from '@/components/library/sfx/lib/api';
@@ -1112,8 +1110,6 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   /* the caption tracks' files, read: their cues are blocks of their rows (lib/caption-blocks) */
   const captionSrcs = React.useMemo(() => (shadowFilm?.tracks ?? []).flatMap((tr) => (tr.captions ? [tr.captions.src] : [])), [shadowFilm]);
   const cuesOf = useCaptionTracksOf(projectId, captionSrcs);
-  /* every cue of the project's caption tracks, in film seconds: what the SeedAudio panel's dubbing reads its pieces from */
-  const captionCues = React.useMemo(() => captionSrcs.flatMap((src) => cuesOf(src)?.cues ?? []), [captionSrcs, cuesOf]);
   /* the film on disk as an edit model (the baseline a person's edits apply to, even while a shadow is shown) */
   const baseTracks = React.useMemo<TimelineTrack[]>(() => {
     if (!film.film) return [];
@@ -1127,13 +1123,6 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   }, [shadowFilm, info, mediaFacts, pendingDrops, previewError, cuesOf]);
   const tracksRef = React.useRef(baseTracks);
   tracksRef.current = baseTracks;
-  /* the clip the SeedAudio panel was opened from, and where it sits: dubbing's 仅选中片段 reads inside it */
-  const audioGenSource = useSeedAudioPanel((s) => s.sourceClipId);
-  const audioGenRange = React.useMemo(() => {
-    if (!audioGenSource) return null;
-    const block = timelineTracks.flatMap((row) => row.blocks).find((one) => one.clipId === audioGenSource);
-    return block ? { startMs: block.startMs, endMs: block.endMs } : null;
-  }, [audioGenSource, timelineTracks]);
   /* the clips' links (`data-link`, by clip id): clips sharing one are edited together (lib/timeline-edit) */
   const clipLinks = React.useMemo(() => new Map((shadowFilm?.tracks ?? []).flatMap((tr) => tr.clips.flatMap((c) => (
     c.attrs?.['data-link'] ? [[c.id, c.attrs['data-link']] as const] : []
@@ -1232,8 +1221,6 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timelineTracks, selectedKeys]);
   const selectedIds = React.useMemo(() => selectedBlocks.map((b) => b.id), [selectedBlocks]);
-  /** The SeedAudio panel, opened with no clip of its own: the audio page's own fixed entry (SPEC §1). */
-  const openSeedAudioPanel = useSeedAudioPanel((s) => s.openPanel);
   /**
    * M3-8 示波器的来源：播放头下的一段画面，读的是**播放器此刻显示的那一帧**（`scopeFrameMs` → `compareFrameMs`，变速与曲线都算在内），
    * 以及**播放器此刻画在它上面的样子**（`paintedLookOf`）：手里那段片段的效果链，或对比切到「调色前」时片段自己的
@@ -2761,49 +2748,6 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     return true;
   }, [editModel, edit, pause, seek, t, toast, noPictureOnFilm]);
   /**
-   * A sound the SeedAudio panel made (components/audio-node/SeedAudioPanelHost), put on the film the way the
-   * panel's 插入方式 asked (SPEC §9.3, §15.14) and born with the record of what made it, so double-clicking it
-   * fills the panel back in (SPEC §12, §15.10).
-   *
-   * `playhead` and `newTrack` go through the same planner a dropped asset does; `replace` takes the clip it
-   * replaces off the film and puts the new sound exactly where it was.
-   */
-  const placeGenerated = React.useCallback(async (done: AudioGenDone): Promise<boolean> => {
-    const file = {
-      path: done.path, name: done.path.split('/').pop() ?? done.path, dir: '', size: 0,
-      kind: 'audio' as const, mtimeMs: 0, ...(done.durationMs ? { durationMs: done.durationMs } : {}),
-    };
-    const meta = audioMetaFor(done.taskId, done.origin);
-    const sourceBlock = done.sourceClipId ? blocksRef.current.find((block) => block.clipId === done.sourceClipId) : undefined;
-    const sourceTrack = done.sourceClipId ? tracksRef.current.find((row) => row.blocks.some((block) => block.clipId === done.sourceClipId)) : undefined;
-
-    if (done.insertMode === 'replace' && done.sourceClipId && sourceBlock && sourceTrack) {
-      const element = assetClipElement(file, stageRef.current);
-      if (!element) { toast.show(t('timeline.dropNotClip')); return false; }
-      const ops: Op[] = [
-        { op: 'remove', clip: done.sourceClipId },
-        { op: 'insert', clip: { ...element, attrs: audioMetaAttrs(meta) } as never, at: sourceBlock.startMs / 1000, track: sourceTrack.docIndex },
-      ];
-      const failed = await edit(ops, 'history.stepDrop');
-      if (failed) { toast.show(failed); return false; }
-      return true;
-    }
-
-    const plan = placeMedia(editModel(), {
-      file, range: null,
-      target: done.insertMode === 'newTrack' ? null : (timelineCommands.current?.target() ?? null),
-      at: snapToFrame(timeRef.current),
-      mode: 'place',
-      ...(done.insertMode === 'newTrack' ? { openAt: newSoundTrackAt(editModel()) } : {}),
-      stage: stageRef.current, autoCrossfade: false,
-    });
-    if ('error' in plan) { toast.show(plan.error === 'locked' ? t('timeline.trackLocked') : t('timeline.dropNotClip')); return false; }
-    const failed = await edit(withAudioMetaOps(plan.ops, meta), 'history.stepDrop');
-    if (failed) { toast.show(failed); return false; }
-    return true;
-  }, [editModel, edit, t, toast]);
-
-  /**
    * 「AI 音效」做好的那一条放到时间轴上（V3.6 D2）：以这一段的起点对齐，音效自己的长度就是它的
    * 长度（不变速、不循环填满、不截断），落在一根空闲且没锁的音轨上，放不下才开新轨——原声不动、
    * 原剪辑不挤。这一步是一步撤销（history.stepDrop）。
@@ -3411,6 +3355,16 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   /* R5：时间轴音频片段右键 → AI 音乐复刻/续写。请求留在这里（source 与回填信息），素材库打开 music 页签后消费一次；
      续写生成成功时回填：源片段右侧首尾相接处、同轨道，一个 edit 即一次撤销。复刻只留在音乐列表，不回填。 */
   const [musicAsk, setMusicAsk] = React.useState<MusicWorkbenchRequest | null>(null);
+  /* Seed Audio / AI 音频入口合一：不再弹第二套生成弹窗，统一预填参数并打开素材库对应唯一工作台 */
+  const [audioJump, setAudioJump] = React.useState<AudioJumpRequest | null>(null);
+  const audioJumpSeq = React.useRef(0);
+  const askAudioJump = React.useCallback((intent: Omit<AudioJumpRequest, 'n'>) => {
+    audioJumpSeq.current += 1;
+    setAudioJump({ ...intent, n: audioJumpSeq.current });
+  }, []);
+  const openAudioPageSeedAudio = React.useCallback(() => askAudioJump(audioPageSeedAudioJumpIntent()), [askAudioJump]);
+  const openTimelineSfx = React.useCallback(() => askAudioJump(timelineSfxJumpIntent()), [askAudioJump]);
+  const openAudioClipWorkbench = React.useCallback((origin: AudioOrigin | null) => askAudioJump(audioClipJumpIntent(origin)), [askAudioJump]);
   const musicSeq = React.useRef(0);
   const continueFill = React.useRef<MusicWorkbenchAsk['fill'] | null>(null);
   const askMusic = React.useCallback((ask: MusicWorkbenchAsk) => {
@@ -4164,6 +4118,13 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   React.useEffect(() => {
     if (musicAsk && libraryOpen) setMusicAsk(null);
   }, [musicAsk, libraryOpen]);
+  React.useEffect(() => {
+    if (audioJump) openLibrary(true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioJump]);
+  React.useEffect(() => {
+    if (audioJump && libraryOpen) setAudioJump(null);
+  }, [audioJump, libraryOpen]);
   const insetStyle = ({ inset }: typeof dockGeometry): React.CSSProperties => ({ marginLeft: inset.left, marginRight: inset.right, marginBottom: inset.bottom });
   const layersRoom = rowWidth - (inspectorShown ? inspectorShownWidth : 0) - MIN_VIEWER - 16;
   const layersShownWidth = editFree?.panels.layers?.width ?? (rowWidth ? Math.min(layersWidth, layersRoom) : layersWidth);
@@ -6992,7 +6953,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               {workspacePage === 'audio' ? (
                 <button type="button" data-audio-node-generate=""
                   title={t('audioGen.entry')} aria-label={t('audioGen.entry')}
-                  onClick={() => openSeedAudioPanel()}
+                  onClick={openAudioPageSeedAudio}
                   className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
                   <Sparkles size={13} />
                   {t('audioGen.entry')}
@@ -7489,8 +7450,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                     smartCut={{ onOpen: () => setSmartCutOpen(true), disabled: structureLocked }}
                     /* 「AI 音效」：范围由时间轴算，面板在 ProjectView 那边做事（V3.6 D2） */
                     onVideoSfx={openVideoSfx}
-                    /* 「AI 音频生成」：和音频页那颗按钮同一个动作，面板只挂了一处（SeedAudioPanelHost） */
-                    onSeedAudio={openSeedAudioPanel}
+                    /* 「AI 音效」与双击音频片段：都跳到素材库唯一工作台并预填参数，不再弹第二套生成面板 */
+                    onSeedAudio={openTimelineSfx}
+                    onSeedAudioClip={openAudioClipWorkbench}
                     {...(hostHover ? { onHoverBlock: hoverBlock } : {})}
                     /* the range (I / O, ⇧-drag on the ruler, Play range) is Studio's own; referring it is the app's */
                     range={markedRange}
@@ -7714,7 +7676,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
             }}
             speak={speakVoice}
             onServices={(card) => { if (card) askSettingsCard(card); setSettingsOpen('models'); }} projectId={projectId} projectFolder={loaded?.project?.path ?? null} showSkills={skillsShown}
-            initial={musicAsk} onMusicMade={onMusicMade} seedAudioSources={seedAudioSources} initialCategory={workspacePage === 'audio' ? 'sfx' : undefined} />
+            initial={musicAsk} audioJump={audioJump} onMusicMade={onMusicMade} seedAudioSources={seedAudioSources} initialCategory={workspacePage === 'audio' ? 'sfx' : undefined} />
       </WorkspaceLibraryPane>
       {freeGeometry && workspacePrefs.tree ? <WorkspaceSeams tree={workspacePrefs.tree} frames={freeGeometry} editing={Boolean(layoutDraft.draft)} onChange={tree => updateWorkspace({ tree })} onCheckpoint={layoutDraft.draft ? layoutDraft.checkpoint : undefined} /> : null}
       {layoutDraft.draft && freeGeometry ? <WorkspaceEditor value={layoutDraft.draft} frames={freeGeometry} hasChat={Boolean(hostPanel)} onChange={layoutDraft.change}
@@ -7744,14 +7706,6 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
         />
       </React.Suspense>
       <PasteAttrsDialog attrs={pasteAttrsOpen ? copiedAttrs : null} onPaste={doPasteAttrs} onCancel={() => setPasteAttrsOpen(false)} />
-      {/* the SeedAudio generation panel, over the workspace (it draws itself on the document) */}
-      <SeedAudioPanelHost
-        folder={loaded?.project?.path}
-        secondsOf={(path) => mediaFacts.get(path)?.duration}
-        onMade={placeGenerated}
-        captionCues={captionCues}
-        selectionRange={audioGenRange}
-      />
       {/* 「AI 音效」面板（V3.6 D2）：画在时间轴工具条那个按钮旁边，任务走同一条音频队列 */}
       <VideoSfxPanelHost
         projectId={projectId}

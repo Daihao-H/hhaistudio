@@ -1165,7 +1165,7 @@ export const ko: Words = {
     cat_template: '템플릿',
     cat_skill: '스킬',
     cat_prompt: '프롬프트',
-    'cat_seed-audio': 'Seed Audio NEW',
+    'cat_seed-audio': 'Seed Audio',
     captionsNoSpeech: "아직 말하는 내용이 없습니다",
     captionsNoTranscriber: "받아쓰기가 없는 클립은 받아쓰기 서비스가 필요합니다. 나머지는 먼저 자막으로 만듭니다.",
     captionsConnect: "서비스 연결",

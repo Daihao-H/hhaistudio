@@ -1285,7 +1285,7 @@ export const en = {
     cat_template: 'Templates',
     cat_skill: 'Skills',
     cat_prompt: 'Prompts',
-    'cat_seed-audio': 'Seed Audio NEW',
+    'cat_seed-audio': 'Seed Audio',
     captionsNoSpeech: "Nothing is said yet",
     captionsNoTranscriber: "Clips with no transcript need a transcription service; the rest are made captions without them.",
     captionsConnect: "Connect a service",

@@ -241,8 +241,7 @@ import { clipCommands, type ClipCommandContext, type ClipCommandDeps } from '@/l
 import { useAudioNodeToolbar, runToolbarAction } from '@/lib/audio-node/audio-toolbar-store.ts';
 import { resolveVideoSfxRange, type VideoSfxFacts } from '@/lib/audio-node/video-sfx-range.ts';
 import type { VideoSfxAnchor } from '@/lib/audio-node/video-sfx-panel-store.ts';
-import { useSeedAudioPanel } from '@/lib/audio-node/seed-audio-panel-store.ts';
-import { parseAudioMeta } from '@/lib/audio-node/audio-node-meta.ts';
+import { parseAudioMeta, type AudioOrigin } from '@/lib/audio-node/audio-node-meta.ts';
 import type { ToolbarContext } from '@/lib/audio-node/audio-node-actions.ts';
 import { AudioNodeToolbarHost, type AudioClipFacts } from './audio-node/AudioNodeToolbarHost.tsx';
 import type { AnchorLookup } from './audio-node/useAudioNodeAnchor.ts';
@@ -1002,10 +1001,11 @@ export interface TimelineProps {
    */
   onVideoSfx?: (facts: VideoSfxFacts & { anchor: VideoSfxAnchor }) => void;
   /**
-   * 「AI 音频生成」：工具条上的入口（2026-12-17）。SeedAudio 的面板只有一个（ProjectView 那一处），这里
-   * 只是把它叫出来；在此之前时间轴上只有「双击音频片段」这个不写在界面上的手势，等于没有入口。
+   * 工具条上的「AI 音效」入口：跳到素材库唯一的音效生成工作台（不再弹第二套音频生成弹窗）。
    */
   onSeedAudio?: () => void;
+  /** 双击音频片段：带上片段自己的来源记录（origin）跳到素材库对应的唯一工作台并预填参数。 */
+  onSeedAudioClip?: (origin: AudioOrigin | null, clipId: string) => void;
   /** The ruler's own right-click menu, at a moment (film ms): adding a marker there. */
   rulerMenu?: (atMs: number) => ContextMenuEntry[];
   /** Drawn on each row, over its clips (the clips' markers). */
@@ -1353,6 +1353,7 @@ export const Timeline = React.memo(function Timeline({
   onOpenMixer,
   onVideoSfx,
   onSeedAudio,
+  onSeedAudioClip,
   rulerMenu,
   trackOverlay,
   snapPointsMs,
@@ -1682,11 +1683,12 @@ export const Timeline = React.memo(function Timeline({
       const now = Date.now();
       const last = audioClick.current;
       if (last && last.id === block.id && now - last.at <= AUDIO_DOUBLE_CLICK_MS) {
-        /* the second click of a double-click: the panel opens, filled in with the clip's own record */
+        /* the second click of a double-click: open the one workbench, prefilled from the clip's own record */
         audioClick.current = null;
         const meta = parseAudioMeta(block.attrs);
-        useSeedAudioPanel.getState().openPanel(meta?.origin ?? null, block.clipId ?? block.id);
-        /* the panel and the toolbar's layers are never both up (SPEC §0) */
+        if (onSeedAudioClip) onSeedAudioClip(meta?.origin ?? null, block.clipId ?? block.id);
+        else onSeedAudio?.();
+        /* the workbench and the toolbar's layers are never both up (SPEC §0) */
         useAudioNodeToolbar.getState().setVisible(false);
         return;
       }
@@ -1694,10 +1696,9 @@ export const Timeline = React.memo(function Timeline({
     };
     window.addEventListener('pointermove', move, { passive: true });
     window.addEventListener('pointerup', up);
-  }, []);
-  /** The audio node's layers go away with the panel: whatever a disc sector raised, and the panel itself (SPEC §1). */
+  }, [onSeedAudio, onSeedAudioClip]);
+  /** The audio node's floating layers go away (the generate panel itself now lives in the library drawer). */
   const closeAudioNode = React.useCallback(() => {
-    useSeedAudioPanel.getState().closePanel();
     useAudioNodeToolbar.getState().setVisible(false);
   }, []);
   /** The picked clips whose disc carries the audio-node's layers: audio clips, and video clips too (a video's disc
@@ -6528,10 +6529,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             <Sparkles size={16} />
           </ToolButton>
         ) : null}
-        {/* 「AI 音效」：SeedAudio 面板在时间轴上的入口（2026-12-18 起紧贴「智能切分」右边）。
-            名字就是「AI 音效」——和画面那一边的音效入口同一个叫法，但两个面板各管一件事：这颗开的是
-            SeedAudio 的音频生成（音乐 / 人声 / 音效写进音频轨）。不折进「更多」：常用入口只留一处，
-            窄窗时也只留图标，可访问名称与工具提示都还在。 */}
+        {/* 「AI 音效」：跳到素材库唯一的音效生成工作台（紧贴「智能切分」右边，不折进「更多」）。 */}
         {onSeedAudio ? <span data-timeline-seed-audio-entry="" className="inline-flex shrink-0">
           <ToolButton onClick={onSeedAudio} label={t('audioGen.timelineEntry')} testId="timeline-seed-audio">
             <AudioLines size={16} />

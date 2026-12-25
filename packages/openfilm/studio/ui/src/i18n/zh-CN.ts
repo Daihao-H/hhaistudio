@@ -1287,7 +1287,7 @@ export const zhCN: Words = {
     cat_template: '模板',
     cat_skill: '技能',
     cat_prompt: '提示词',
-    'cat_seed-audio': 'Seed Audio 新功能',
+    'cat_seed-audio': 'Seed Audio',
     captionsNoSpeech: "影片里还没有人声",
     captionsNoTranscriber: "没有文字稿的声音要连接转写服务才能识别；其余的会先做成字幕。",
     captionsConnect: "连接服务",

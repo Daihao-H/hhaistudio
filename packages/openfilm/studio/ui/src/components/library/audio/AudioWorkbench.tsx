@@ -210,7 +210,7 @@ function BreezeVoicePicker({ voices, value, onChange }: { voices: BreezeVoice[];
   );
 }
 
-export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenSettings, onAdd, onMade, initial, myVoices, onMakeVoice, onRemoveVoice, stacked = false }: {
+export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenSettings, onAdd, onMade, initial, prefill, myVoices, onMakeVoice, onRemoveVoice, stacked = false }: {
   domain: AudioDomain;
   /** the drawer's one preview player: list rows, the source viewer and its transport all share it */
   audioPlayer: Player<AudioPreviewItem>;
@@ -226,6 +226,8 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   onMade?: (made: AudioMade) => void;
   /** open on this mode, with this audio as the reference (a timeline clip's menu); applied once per object */
   initial?: AudioWorkbenchInitial;
+  /** Open with these words already typed in the prompt / speech / style field; applied once per `n`. */
+  prefill?: { prompt: string; n: number };
   /** the voices this computer has cloned (read from the server here when it is not given) */
   myVoices?: MyVoice[];
   onMakeVoice?: () => void;
@@ -394,6 +396,19 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   React.useEffect(() => {
     if (onlineStart && source === 'online') setOnlineStart(null);
   }, [onlineStart, source]);
+  /* 外部入口（时间线「AI 音效」、双击音频片段）带来的预填词：按 `n` 只填一次，切回「生成」页签 */
+  const [panelPrefill, setPanelPrefill] = React.useState<{ text: string; n: number } | null>(null);
+  const prefillSeen = React.useRef(0);
+  React.useEffect(() => {
+    if (!prefill || prefill.n === prefillSeen.current) return;
+    prefillSeen.current = prefill.n;
+    setProblem(null);
+    setSource('make');
+    if (domain === 'tts') setModeId('speak');
+    else if (domain === 'sfx') setModeId('generate');
+    if (mode.panel) setPanelPrefill({ text: prefill.prompt, n: prefill.n });
+    else setWords(prefill.prompt);
+  }, [prefill, domain, mode.panel]);
 
   /* what has been made (the server's own list), asked again when something new lands.
      Only this workbench's own generations are listed: Saved is flat, so filter by the filename prefix of `domain`. */
@@ -964,6 +979,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
               verb={domain === 'music' ? 'music' : 'sfx'}
               folder={folder ?? undefined}
               onGenerated={() => setMade((n) => n + 1)}
+              initialPrompt={panelPrefill ?? undefined}
             />
           ) : (
             <div className="flex flex-col px-3 pb-4 pt-3">

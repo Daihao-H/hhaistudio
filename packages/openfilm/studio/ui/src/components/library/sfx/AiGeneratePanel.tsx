@@ -86,7 +86,7 @@ const STAGE_TEXT = { prepare: 'aiAudio.stagePrepare', load: 'aiAudio.stageLoad',
 
 const within = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
-export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }: {
+export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, initialPrompt }: {
   verb: Verb;
   /** the project's own folder: what is made lands in it (the server refuses one that has no film.html) */
   folder?: string;
@@ -96,6 +96,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
   onAdd?: (path: string, durationMs?: number) => void;
   /** the file made, as the project names it (`audio/sfx/…wav`) */
   onGenerated?: (path: string) => void;
+  /** Words brought from another entry (e.g. a timeline clip); applied once per `n`. */
+  initialPrompt?: { text: string; n: number };
 }) {
   const t = useT();
   const { models } = useLocalModels();
@@ -108,9 +110,16 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated }:
   const root = (folder ?? '').trim();
 
   const [prompt, setPrompt] = React.useState('');
+  const [style, setStyle] = React.useState('');
+  const initialPromptSeen = React.useRef(0);
+  React.useEffect(() => {
+    if (!initialPrompt || initialPrompt.n === initialPromptSeen.current) return;
+    initialPromptSeen.current = initialPrompt.n;
+    if (verb === 'music') setStyle(initialPrompt.text);
+    else setPrompt(initialPrompt.text);
+  }, [initialPrompt, verb]);
   const [secondsText, setSecondsText] = React.useState(String(limits.start));
   const [lyrics, setLyrics] = React.useState('');
-  const [style, setStyle] = React.useState('');
   const [seed, setSeed] = React.useState('');
   const [stepsText, setStepsText] = React.useState('8');
   const [vocalMode, setVocalMode] = React.useState<'vocal' | 'instrumental'>('vocal');

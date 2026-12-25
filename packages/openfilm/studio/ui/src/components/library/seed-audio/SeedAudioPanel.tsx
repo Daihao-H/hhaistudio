@@ -9,7 +9,7 @@ import { useMediaPresence } from '../../ai/media-presence';
 import {
   emptySeedAudioForm, insertSeedAudioOnce, receiptPaths, refAudioLabel, seedAudioArgs, seedAudioBackfillPaths, seedAudioPlacement, seedAudioReady, seedAudioRunSource,
   SEED_AUDIO_FORMATS, SEED_AUDIO_LANGUAGES, SEED_AUDIO_MODES,
-  type SeedAudioForm, type SeedAudioMode, type SeedAudioPlacement, type SeedAudioTimelineSource,
+  type SeedAudioForm, type SeedAudioInitial, type SeedAudioMode, type SeedAudioPlacement, type SeedAudioTimelineSource,
 } from '@/lib/seed-audio';
 
 const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
@@ -35,7 +35,7 @@ export type SeedAudioMade = {
   source?: SeedAudioTimelineSource | null;
 };
 
-export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSettings, stacked = false, timelineSources = [], automaticInsert = true, notify = true }: {
+export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSettings, stacked = false, timelineSources = [], automaticInsert = true, notify = true, initial }: {
   folder?: string | null;
   projectId?: string | null;
   /** Put an audio file on the film at the playhead, or at its source clip when a placement is given. */
@@ -48,6 +48,8 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
   automaticInsert?: boolean;
   /** whether the panel says it landed; off where the page says it (the AI page's one toast) */
   notify?: boolean;
+  /** An outside entry's prefill (mode + words); applied once per `n`, never on later renders. */
+  initial?: SeedAudioInitial;
 }) {
   const t = useT();
   const toast = useToast();
@@ -110,6 +112,27 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
 
   const [running, setRunning] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const initialSeen = React.useRef(0);
+  React.useEffect(() => {
+    if (!initial || initial.n === initialSeen.current) return;
+    initialSeen.current = initial.n;
+    const nextMode = initial.mode;
+    setMode(nextMode);
+    setError(null);
+    setForms((prior) => ({
+      ...prior,
+      [nextMode]: {
+        ...prior[nextMode],
+        ...(initial.text != null ? { text: initial.text } : {}),
+        ...(initial.video ? { video: initial.video, videoUrl: '' } : {}),
+        ...(initial.targetLanguage ? { targetLanguage: initial.targetLanguage } : {}),
+      },
+    }));
+    if (initial.video) {
+      const match = timelineSources.find((one) => one.path === initial.video);
+      setSelectedSourceIds((prior) => ({ ...prior, [nextMode]: match?.clipId ?? null }));
+    }
+  }, [initial, timelineSources]);
   const [result, setResult] = React.useState<Result | null>(null);
   const [history, setHistory] = React.useState<Result[]>([]);
   const [subtitles, setSubtitles] = React.useState<Record<string, string>>({});

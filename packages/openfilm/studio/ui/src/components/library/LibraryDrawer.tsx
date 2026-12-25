@@ -40,13 +40,14 @@ import type { AuditionSource } from '@/lib/audition-source';
 import type { AudioPreviewItem } from './audio/AudioPreview';
 import { MossImagePanel } from '../image/MossImagePanel';
 import { SeedAudioPanel, type SeedAudioMade } from './seed-audio/SeedAudioPanel';
-import type { SeedAudioPlacement, SeedAudioTimelineSource } from '@/lib/seed-audio';
+import type { SeedAudioInitial, SeedAudioPlacement, SeedAudioTimelineSource } from '@/lib/seed-audio';
+import type { AudioJumpRequest } from '@/lib/audio-node/audio-jump';
 
 type Category = 'media' | 'skill' | 'voice' | 'captions' | 'sfx' | 'image' | 'seed-audio' | 'prompt' | LibraryCategory;
 /* OpenFilm's order (the person's own in Settings › Advanced, lib/library-categories): the media, the skills, then the
    templates, the most a film is made with at once. `image`, `music`, `sfx` and `voice` are the model workbenches; the
    library's own sounds (`sound`) are hidden in this build (HIDDEN_CATEGORIES), kept for old projects only */
-export const CATEGORIES: Category[] = ['media', 'skill', 'prompt', 'template', 'captions', 'voice', 'image', 'sound', 'music', 'sfx', 'text', 'sticker', 'chart', 'filter', 'effect', 'transition'];
+export const CATEGORIES: Category[] = ['media', 'skill', 'prompt', 'template', 'captions', 'voice', 'image', 'sound', 'music', 'sfx', 'seed-audio', 'text', 'sticker', 'chart', 'filter', 'effect', 'transition'];
 
 /** The side bar's starred line: a category's things the person starred ('' is all of it, else one of its groups). */
 const FAVORITES = STARRED;
@@ -108,7 +109,7 @@ export type SkillsRequest = { name?: string; n: number };
 /** A clip's menu asking for the music workbench: its mode and reference, and `n` to tell one request from the next. */
 export type MusicWorkbenchRequest = AudioWorkbenchInitial & { n: number };
 
-export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, canPreviewVisual, audition, onAudition, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, onMusicMade, onSeedAudioMade, seedAudioSources = [], under = 0, stacked = false, shown: isShown = true, initialCategory }: {
+export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, actions, tried, templateStatus, canPreviewVisual, audition, onAudition, dismissRef, onPreviewStart, onDownloadFailed, captions, onServices, projectId = null, projectFolder = null, showSkills, initial, audioJump, onMusicMade, onSeedAudioMade, seedAudioSources = [], under = 0, stacked = false, shown: isShown = true, initialCategory }: {
   media: React.ReactNode;
   /** the project's own media, or Saved */
   mediaScope: 'project' | 'saved';
@@ -137,6 +138,8 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   showSkills?: SkillsRequest | null;
   /** a clip's menu asking for the music workbench (followed once, by its `n`) */
   initial?: MusicWorkbenchRequest | null;
+  /** 时间线/音频页统一跳转到本抽屉唯一生成工作台并预填参数的请求（按 `n` 消费一次，不再弹第二套面板） */
+  audioJump?: AudioJumpRequest | null;
   /** what a music run made, so a continuation can fill in behind its clip */
   onMusicMade?: (made: AudioMade) => void;
   /** what a Seed Audio run made, so the page can follow it up */
@@ -283,6 +286,23 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
   React.useEffect(() => {
     if (workbenchStart && cat === 'music') setWorkbenchStart(null);
   }, [workbenchStart, cat]);
+  /* 外部音频入口合一：按 `n` 跳到唯一工作台并把预填参数交给它，子面板 effect 先消费完这里再清掉 */
+  const audioStartSeen = React.useRef(0);
+  const [audioStart, setAudioStart] = React.useState<AudioJumpRequest | null>(null);
+  React.useEffect(() => {
+    if (!audioJump || audioJump.n === audioStartSeen.current) return;
+    audioStartSeen.current = audioJump.n;
+    setAudioStart(audioJump);
+    if (cat !== audioJump.target) show(audioJump.target);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioJump?.n]);
+  React.useEffect(() => {
+    if (audioStart && cat === audioStart.target) setAudioStart(null);
+  }, [audioStart, cat]);
+  const audioPrefill = audioStart?.prompt != null ? { prompt: audioStart.prompt, n: audioStart.n } : undefined;
+  const seedAudioInitial: SeedAudioInitial | undefined = audioStart?.target === 'seed-audio'
+    ? { mode: audioStart.seedMode ?? 'text', ...(audioStart.prompt != null ? { text: audioStart.prompt } : {}), n: audioStart.n }
+    : undefined;
   const fold = () => { SHOWN.folded = !folded; setFolded(!folded); };
   const bar = useSideways();
   const [rail, setRail] = React.useState(railWidth);
@@ -603,10 +623,10 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
           {cat === 'media' ? media
             /* 图片、音乐、音效、配音都是工作台：没有另一半栏 */
             : cat === 'image' ? <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+12px)] pt-2.5"><MossImagePanel folder={projectFolder} projectId={projectId} onAdd={(path) => addMade(path)} onOpenSettings={() => onServices('local')} /></div>
-            : cat === 'seed-audio' ? <SeedAudioPanel folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onSeedAudioMade} onOpenSettings={onServices} stacked={stacked} timelineSources={seedAudioSources} />
-            : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onMusicMade} initial={workbenchStart ?? undefined} onOpenSettings={() => onServices('local')} stacked={stacked} />
-            : cat === 'sfx' ? <AudioWorkbench domain="sfx" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />
-            : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onOpenSettings={() => onServices('local')} stacked={stacked} />
+            : cat === 'seed-audio' ? <SeedAudioPanel folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onSeedAudioMade} onOpenSettings={onServices} stacked={stacked} timelineSources={seedAudioSources} initial={seedAudioInitial} />
+            : cat === 'music' ? <AudioWorkbench domain="music" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} onMade={onMusicMade} initial={workbenchStart ?? undefined} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
+            : cat === 'sfx' ? <AudioWorkbench domain="sfx" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
+            : cat === 'voice' ? <AudioWorkbench domain="tts" audioPlayer={workbenchControls} folder={projectFolder} projectId={projectId} onAdd={addMade} prefill={audioPrefill} onOpenSettings={() => onServices('local')} stacked={stacked} />
             : cat === 'captions' ? <CaptionsPane actions={captions} />
             /* 提示词是这个人自己留着的，全局一份：搜索 / 新建 / 编辑 / 复制 / 删除 / 收藏 */
             : cat === 'prompt' ? <PromptPane /> : (

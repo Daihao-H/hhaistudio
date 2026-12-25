@@ -84,6 +84,15 @@ export function emptySeedAudioForm(): SeedAudioForm {
   };
 }
 
+/** An outside request to open the panel on a tab with its words (and optionally a source video) filled in; `n` dedupes. */
+export interface SeedAudioInitial {
+  mode: SeedAudioMode;
+  text?: string;
+  video?: string;
+  targetLanguage?: string;
+  n: number;
+}
+
 /** Which reference audio a `@音频N` in a script names (one-based, as shown in the panel). */
 export const refAudioLabel = (index: number) => `@音频${index + 1}`;
 

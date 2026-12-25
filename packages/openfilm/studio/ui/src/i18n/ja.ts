@@ -1168,7 +1168,7 @@ export const ja: Words = {
     cat_template: 'テンプレート',
     cat_skill: 'スキル',
     cat_prompt: 'プロンプト',
-    'cat_seed-audio': 'Seed Audio NEW',
+    'cat_seed-audio': 'Seed Audio',
     captionsNoSpeech: "まだ何も話されていません",
     captionsNoTranscriber: "文字起こしのないクリップには文字起こしサービスが必要です。それ以外は先に字幕にします。",
     captionsConnect: "サービスを接続",
