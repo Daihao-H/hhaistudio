@@ -5148,7 +5148,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         className={`pointer-events-auto flex shrink-0 items-center rounded-[2px] px-[1px] text-white/90 hover:bg-white/20 ${sourceOpened ? 'bg-white/20' : ''}`}
                         onPointerDown={(e) => e.stopPropagation()}
                         onDoubleClick={(e) => e.stopPropagation()}
-                        onClick={(e) => { e.stopPropagation(); toggleSource(sourceKey); }}>
+                        onClick={(e) => { e.stopPropagation(); setSelected([block.id]); toggleSource(sourceKey); }}>
                         <ArrowUpRight size={12} aria-hidden />
                       </button>
                     ) : null}

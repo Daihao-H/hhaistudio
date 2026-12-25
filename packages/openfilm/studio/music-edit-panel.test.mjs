@@ -171,7 +171,12 @@ test('a video\'s embedded sound is detached before the music editor opens', { ti
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    await rm(scratch, { recursive: true, force: true });
+    /* Windows may still hold clip.mp4 for a moment after the preview and ffmpeg let go: retry the
+       scratch removal instead of turning a temp-file lock into a failed music-editor test. */
+    for (let i = 0; i < 10; i += 1) {
+      try { await rm(scratch, { recursive: true, force: true }); break; }
+      catch (e) { if (i === 9) throw e; await new Promise((resolve) => setTimeout(resolve, 200)); }
+    }
   }
 });
 
