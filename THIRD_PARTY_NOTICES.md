@@ -45,37 +45,38 @@ beside them in `<install folder>\resources\fonts\licenses`.
 字体本体不入库（公开可重下的二进制，约 200 MB）：清单见 `apps/desktop/assets/fonts.json`，哈希锁见
 `fonts.lock.json`，`node apps/desktop/scripts/fetch-fonts.mjs` 取齐并逐份保存许可正文。
 
+## Screen capture helper (OpenScreen `wgc-capture`)
 
-## Tools3000 Recorder Worker
-
-The desktop app bundles and distributes the following independent program component, licensed under the GNU General
-Public License v3.0.
+The desktop app bundles and distributes the following independent program component, licensed under the MIT License.
 
 | 项 | 内容 |
 | --- | --- |
-| 组件名称 | Tools3000 Recorder Worker（Tools3000 的裁剪定制版本） |
-| 上游项目 | https://github.com/yuan278501381/Tools3000 |
-| 上游版本 | v1.6.42（本产品锁定此版本，不追踪上游后续提交） |
-| 上游作者 | Copyright (c) 2026 Yy1 (yuan278501381) & Tools3000 contributors |
+| 组件名称 | `wgc-capture.exe` / `cursor-sampler.exe`（OpenScreen 的 Windows 采集 helper） |
+| 上游项目 | https://github.com/getopenscreen/openscreen |
+| 上游版本 | v2.5.0（本产品锁定此版本，不追踪上游后续提交） |
+| 上游作者 | Copyright (c) OpenScreen contributors |
 | 本产品修改 | Copyright (c) 2026 HHAIStudio contributors |
-| 许可证 | GNU General Public License v3.0 |
-| 许可证全文 | 随组件提供于 `LICENSE-GPL-3.0.txt` |
-| 组件源码 | https://github.com/Daihao-H/tools3000，或可向 1159654881@qq.com 书面索取 |
+| 许可证 | MIT |
+| 许可证全文 | 随组件提供于 `apps/desktop/native/wgc-capture/LICENSE`（随包在 `resources/wgc-capture/` 同目录） |
+| 组件源码 | https://github.com/Daihao-H/hhaistudio 下的 `apps/desktop/native/wgc-capture/`（含本产品的补丁） |
 
 ### 修改内容说明
 
-对上游 v1.6.42 的修改仅限于新增无窗口录制入口，未改动上游既有行为：
+上游源码的子集（只保留 `wgc-capture` 与 `cursor-sampler` 两个目标，砍掉上游 7 个测试目标），改动集中在三处，
+源码里以 `HHAIStudio patch` 注释标注：
 
-1. `src/capture/CaptureWorkerCommon.h` — 新增 Worker 模式常量 `kModeRecord`。
-2. `src/capture/CaptureWorkerEntry.cpp` — 在策略表中注册 `record` 模式。
-3. `src/capture/RecordWorker.h` / `RecordWorker.cpp` — 新增文件（无窗口录制入口）。
-4. 构建产物 — 仅打包 `Plugin_Capture` 及其运行期依赖，移除其余插件。
+1. `src/mf_encoder.h` / `src/mf_encoder.cpp` —— 编码器新增裁剪矩形（`cropX/cropY/cropWidth/cropHeight`）：
+   用 VideoProcessor 的源矩形同时完成裁剪与缩放，于是"录屏幕的一块"不需要先整屏录再后裁。
+2. `src/main.cpp` —— 配置新增同名四个键（+ 缺省时按尺寸判定 `hasCrop`），采集尺寸按裁剪后的宽高算，
+   摄像头那条编码器不裁剪。
+3. `CMakeLists.txt` —— 只保留两个产物目标。
 
-对应源码已按 GPL-3.0 第 6 条以源码形式提供。
+二进制不入库：由 `node apps/desktop/scripts/build-wgc-helper.mjs` 在 Windows 上现场编译（MSVC + Windows SDK），
+产物落在 `apps/desktop/runtime/wgc-capture/`，打包时随 `resources/wgc-capture/` 一起发。
 
 ### 隔离说明
 
-该组件与本产品主体通过**进程边界**通信：本产品以命令行参数启动该组件进程，
-通过标准输入输出与磁盘文件交换数据，不与其进行动态链接、静态链接或共享地址空间。
-本产品主体（HHAIStudio）为独立作品，依据 MIT 许可证分发，不受 GPL-3.0 约束。
-该组件为独立可执行程序，用户亦可单独获取其源码并自行编译替换。
+该组件与本产品主体通过**进程边界**通信：本产品以命令行参数传入一份 JSON 配置启动该组件进程，
+通过标准输入（`stop`/`pause`/`resume` 命令）与标准输出（NDJSON 事件）交换数据，不与其进行动态链接、
+静态链接或共享地址空间。该组件本身静态链接 CRT、不依赖任何随包 DLL。
+

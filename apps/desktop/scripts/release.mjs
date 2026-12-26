@@ -487,8 +487,10 @@ await builder.build({
       /* the window/taskbar icon, beside the archive: src/main.mjs reads <resources>/icons/icon.ico */
       { from: join(desktop, 'build', 'icon.ico'), to: 'icons/icon.ico' },
       { from: join(desktop, 'build', 'icon.png'), to: 'icons/icon.png' },
-      /* the GPL recording worker (Tools3000 v1.6.42 fork): a program of its own beside the archive, never in it */
-      { from: join(desktop, 'runtime', 'tools3000-worker'), to: 'tools3000-worker' },
+      /* 录屏采集 helper（OpenScreen v2.5.0 的 wgc-capture，MIT，见 native/wgc-capture/）：归档之外的独立程序，
+         src/record-worker.mjs 认 <resources>/wgc-capture/wgc-capture.exe 与同目录的 cursor-sampler.exe。
+         二进制是本地编的（scripts/build-wgc-helper.mjs），缺了就在这里拦住，别出一个点录制没反应的包 */
+      { from: join(desktop, 'runtime', 'wgc-capture'), to: 'wgc-capture' },
       /* 随包带的免费字体（assets/fonts：二进制 + 许可正文 + manifest.json）：启动时装进当前用户字体目录，
          src/bundled-fonts.mjs 认 <resources>/fonts。字体是 gitignore 的公开资产，缺了就是没跑 fetch-fonts，
          这里直接拦住，别出一个字体菜单里什么都没有的包 */

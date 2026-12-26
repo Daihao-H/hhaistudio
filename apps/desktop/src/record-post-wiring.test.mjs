@@ -25,8 +25,8 @@ test('页面的降噪 / 水印开关进的是 post，不是 Worker 的 job', () 
 });
 
 test('录完之后先处理，再交出去', () => {
-  /* Worker 拿到的是 job 去掉 camera 之后的那份（摄像头是我们自己录的，见 record-camera-wiring.test.mjs） */
-  const at = main.indexOf('recordWorker.start(workerJob).then(async (result) => {');
+  /* 采集进程拿到的是 job 去掉 camera 之后的那份，再补一份屏幕清单（摄像头是我们自己录的，见 record-camera-wiring.test.mjs） */
+  const at = main.indexOf('recordWorker.start({ ...workerJob, displays: recordDisplays() }).then(async (result) => {');
   assert.ok(at > 0, 'the recording promise is still awaited the same way');
   const body = main.slice(at, at + 800);
   assert.match(body, /recordState\.last = await postRecord\(merged, post\);/);

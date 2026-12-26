@@ -104,7 +104,7 @@ export function applicationMenuTemplate({ productName, packaged, language = 'en'
         { role: 'togglefullscreen', label: say('toggleFullScreen') },
         ...(process.env.HHAI_INTERNAL_RECORD === '1' && recordTest ? [
           { type: 'separator' },
-          { label: '录制测试（Tools3000，30 秒）', click: recordTest },
+          { label: '录制测试（30 秒）', click: recordTest },
         ] : []),
         ...(packaged ? [] : [
           { type: 'separator' },

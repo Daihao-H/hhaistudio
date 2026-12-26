@@ -41,7 +41,7 @@ import { applicationMenuTemplate } from './menu.mjs';
 import { RecordWorker, resolveWorkerExe } from './record-worker.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { doubleControlTimes, pressesWithin, readWatchLine, spotlightSpans, SPOTLIGHT_SCRIPT } from './double-control.mjs';
-import { recordOptions, hasSystemAudio, virtualScreenRect } from './record-options.mjs';
+import { recordOptions, virtualScreenRect } from './record-options.mjs';
 import { postArgs, probeHasAudioText, videoHeightText } from './record-post.mjs';
 import { RECORD_HOTKEY, hotkeyIntent, recalledJob, recordStateNote, savedNote, savedRecall } from './record-hotkeys.mjs';
 import { cameraCaptureArgs, cameraOverlayArgs, parseCameraDevices, shouldOverlay, videoSizeText } from './record-camera.mjs';
@@ -1558,34 +1558,24 @@ async function start() {
     setInterval(look, 6 * 3_600_000).unref?.();
   }
 
-  /* ── the Tools3000 recording worker (GPL-3.0, a process of its own; never linked): the screen the top bar records ── */
+  /* ── 屏幕录制：OpenScreen 的 wgc-capture（MIT，Windows Graphics Capture + Media Foundation，进程边界通信） ── */
   let recordWorker = null;
   const recordState = { running: false, startedAt: null, last: null, error: null, spotlight: [] };
   /* 这一段是桌面按 F9 起的（不是页面点开始的）：beginRecording 开头取走、录完用来决定要不要发通知 */
   let hotkeyThisRun = false;
   const recordWorkerExe = () => (app.isPackaged
     ? resolveWorkerExe(process.resourcesPath)
-    : join(app.getAppPath(), 'runtime', 'tools3000-worker', 'Tools3000.exe'));
-  /* Whether this app can record the screen at all: the worker is a Windows program, and it ships with the app. The page
+    : join(app.getAppPath(), 'runtime', 'wgc-capture', 'wgc-capture.exe'));
+  /* Whether this app can record the screen at all: the helper is a Windows program, and it ships with the app. The page
      asks before it offers the button, so an unavailable one says why instead of failing on the first click. */
   const recordAvailability = () => (process.platform !== 'win32'
     ? { available: false, reason: 'platform', systemAudio: false }
     : existsSync(recordWorkerExe())
       ? { available: true, reason: null, systemAudio: recordSystemAudioCapability() }
       : { available: false, reason: 'missing', systemAudio: false });
-  /* read once: the capture plugin's own manifest says whether it records the system's sound at all */
-  let recordAudioCapability = null;
-  const recordSystemAudioCapability = () => {
-    if (recordAudioCapability === null) {
-      try {
-        const manifest = JSON.parse(readFileSync(join(dirname(recordWorkerExe()), 'plugins', 'Plugin_Capture.plugin.json'), 'utf8'));
-        recordAudioCapability = hasSystemAudio(manifest);
-      } catch {
-        recordAudioCapability = false;
-      }
-    }
-    return recordAudioCapability;
-  };
+  /* 系统声：wgc-capture 用 WASAPI loopback 直接混一轨 AAC，能力由它自己的编译期开关决定（源码里恒开）——
+     所以这里不再读旧插件的能力清单，随包有这个 exe 就有系统声。 */
+  const recordSystemAudioCapability = () => process.platform === 'win32' && existsSync(recordWorkerExe());
   /* the worker records in physical pixels, this app's displays are laid out in DIPs: the same point twice (Windows only) */
   const recordPhysical = (point) => (windows && typeof screen.dipToScreenPoint === 'function' ? screen.dipToScreenPoint(point) : point);
   const recordScreenBounds = () => virtualScreenRect(screen.getAllDisplays(), recordPhysical);
@@ -1929,9 +1919,9 @@ async function start() {
       }
       if (event.type === 'error') stopping = true;
     });
-    /* job 是整份交给 Worker 的：摄像头是我们自己录的，不能混进它的 job 文件 */
+    /* job 整份交给采集进程：摄像头是我们自己录的，不带过去；屏幕清单给过去，它才知道区域落在哪块屏上 */
     const { camera: _camera, ...workerJob } = job;
-    recordWorker.start(workerJob).then(async (result) => {
+    recordWorker.start({ ...workerJob, displays: recordDisplays() }).then(async (result) => {
       /* 人像先停、等它落盘，叠上去；再做录后处理（降噪 / 水印），最后交出去：页面轮询到的「录完了」就是成片 */
       stopCamera();
       await cameraSettled();

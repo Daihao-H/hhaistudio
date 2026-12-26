@@ -410,8 +410,8 @@ export interface StudioHost {
   };
 
   /**
-   * The app's screen recorder: the whole screen or an area of it, recorded to an MP4 on this computer by the Tools3000
-   * worker the app bundles (a separate process, a plugin of its own). `start` begins it — with an area (`region`, in the
+   * The app's screen recorder: the whole screen or an area of it, recorded to an MP4 on this computer by the capture
+   * helper the app bundles (OpenScreen's `wgc-capture`, a separate process of its own). `start` begins it — with an area (`region`, in the
    * worker's physical pixels) and whether the system's own sound is recorded —, `stop` ends it and lets the file be
    * written, and `status` says whether it can record here at all, whether one is running (and since when), and what the
    * last one made. `displays`/`shot` are what the panel draws an area on, and `windows` the windows it may record (each

@@ -1,6 +1,6 @@
 /**
- * The top bar's screen record button: the app's own recorder (lib/host `screenRecording`, the Tools3000 worker bundled
- * with the desktop app) as three states.
+ * The top bar's screen record button: the app's own recorder (lib/host `screenRecording`, the `wgc-capture` helper
+ * bundled with the desktop app) as three states.
  *
  *   · not recording — the icon and "Record screen", which opens the recorder's own panel: all the screens, an area
  *                     drawn on a picture of one of them, a window (recorded as the area it is in), and whether the

@@ -7139,7 +7139,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                   ) : null}
                 </>
               ) : null}
-              {/* the screen the app records (the Tools3000 worker): into the project's media, on the timeline only if the
+              {/* the screen the app records (the bundled capture helper): into the project's media, on the timeline only if the
                   person drops it there. Beside the page tabs: a project's action, on every page. */}
               {canPopOut() && !satellitePanel && !canvasOpen ?
                 <AudioDeskButton detached={audioDetached} onClick={() => {

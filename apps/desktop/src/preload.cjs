@@ -39,7 +39,7 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   /* part of the window as a JPEG (base64), for a reference's picture: null when it could not be taken */
   capture: (rect) => ipcRenderer.invoke('desktop:capture', rect),
 
-  /* the Tools3000 recording worker (GPL-3.0, a process of its own): the internal verification entry */
+  /* the recording helper (OpenScreen wgc-capture, MIT, a process of its own): the internal verification entry */
   record: {
     start: (opts) => ipcRenderer.invoke('desktop:record:start', opts ?? null),
     stop: () => ipcRenderer.invoke('desktop:record:stop'),

@@ -28,7 +28,8 @@ test('开录：设备名进 job 的 camera，但不进 Worker 的 job 文件', (
   assert.match(body, /const camera = typeof opts\?\.camera === 'string' && opts\.camera\.trim\(\) \? opts\.camera\.trim\(\) : null;/);
   assert.match(body, /\.\.\.\(camera \? \{ camera \} : \{\}\),/);
   assert.match(main, /const \{ camera: _camera, \.\.\.workerJob \} = job;/);
-  assert.match(main, /recordWorker\.start\(workerJob\)/);
+  /* 采集进程还要知道屏在哪（区域要落到正确的那块屏上），所以整份 job 后面补一份屏幕清单 */
+  assert.match(main, /recordWorker\.start\(\{ \.\.\.workerJob, displays: recordDisplays\(\) \}\)/);
 });
 
 test('人像跟录屏一起停，叠上去之后才降噪/水印', () => {
