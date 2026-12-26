@@ -512,3 +512,48 @@ test('disabled remaps use constant speed and duration comes from the output endp
   near(sampleTimeRemap(remap, 2, 4).srcTime, 2);
   near(sampleTimeRemap(remap, 2, 4).speedPercent, 100);
 });
+
+/* ── Reverse (倒放): the same curve read backwards ───────────────────────────── */
+
+test('reverseTimeRemap mirrors every source second in the window the curve uses', () => {
+  const straight = makeTimeRemap(4);
+  const reversed = remapping.makeReverseTimeRemap(4, { clipId: 'b', audioFollow: true, interpMode: 'blend' });
+  assert.equal(reversed.reverse, true);
+  assert.equal(reversed.enable, true);
+  assert.equal(reversed.audioFollow, true);
+  assert.equal(reversed.interpMode, 'blend');
+  assert.equal(reversed.clipId, 'b');
+  /* the clip keeps its length on the film: the last output second is the straight mapping's own */
+  near(remapping.timeRemapDuration(reversed), remapping.timeRemapDuration(straight));
+  /* and it starts at the end of the source, ending at its first second */
+  near(remapping.sampleTimeRemap(reversed, 0, 4).srcTime, 4);
+  near(remapping.sampleTimeRemap(reversed, 4, 4).srcTime, 0);
+  near(remapping.sampleTimeRemap(reversed, 2, 4).srcTime, 2);
+});
+
+test('reversing twice is the remap it was, and a curve keeps its shape turned over', () => {
+  const curve = config([point('a', 0, 0), point('b', 1, 3), point('c', 4, 0)], { interpMode: 'blend' });
+  const once = remapping.reverseTimeRemap(curve, 4);
+  const twice = remapping.reverseTimeRemap(once, 4);
+  assert.equal(once.reverse, true);
+  /* the output seconds stay, the source seconds turn over inside the window the curve used (0…3) */
+  assert.deepEqual(
+    once.keyframes.map((key) => [key.outTime, key.srcTime]),
+    [[0, 3], [1, 0], [4, 3]],
+  );
+  /* a switch, not a drift: read backwards again, the points are the ones it had (its own `reverse` flag says "a run
+     inside it goes backwards", which a shaped curve may have either way) */
+  assert.deepEqual(
+    twice.keyframes.map((key) => [key.outTime, key.srcTime]),
+    curve.keyframes.map((key) => [key.outTime, key.srcTime]),
+  );
+  /* the flag is "a run inside it goes backwards", which this shape has either way round (0 → 3 → 0) */
+  assert.equal(twice.reverse, true);
+});
+
+test('a reversed remap plays its sound from the end to the start', () => {
+  const reversed = remapping.makeReverseTimeRemap(4, { audioFollow: true });
+  const segments = remapping.timeRemapAudioSegments(reversed, 4);
+  assert.equal(segments.length, 1);
+  assert.deepEqual(segments[0], { from: 4, to: 0, at: 0, length: 4, speed: -1 });
+});

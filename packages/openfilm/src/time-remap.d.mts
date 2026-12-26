@@ -74,3 +74,13 @@ export declare function copyTimeRemap(value: unknown, sourceLength: number): Tim
 export declare function pasteTimeRemap(value: unknown, payload: unknown, sourceLength: number): ClipTimeRemap;
 export declare function resetTimeRemapSegment(value: unknown, index: number, sourceLength: number): ClipTimeRemap;
 export declare function resetTimeRemap(value: unknown, sourceLength: number): ClipTimeRemap;
+export interface ReverseTimeRemapOptions {
+  speed?: number;
+  clipId?: string;
+  audioFollow?: boolean;
+  interpMode?: 'nearest' | 'blend' | 'optical';
+}
+/** The same curve read backwards: source seconds mirrored in the window it uses, its length on the film unchanged. */
+export declare function reverseTimeRemap(value: unknown, sourceLength: number): ClipTimeRemap;
+/** A clip played end to start at its own speed: the mapping a Reverse switch writes on a clip that had none. */
+export declare function makeReverseTimeRemap(sourceLength: number, options?: ReverseTimeRemapOptions): ClipTimeRemap;

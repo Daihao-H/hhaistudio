@@ -3,7 +3,7 @@
  * screen on the right. As tall (32px) as the pane bar above the picture, so the picture sits evenly between two equal edges.
  */
 import type React from 'react';
-import { Expand, Pause, Play } from 'lucide-react';
+import { Expand, Pause, Play, Repeat } from 'lucide-react';
 import { useT } from '@/i18n';
 import { formatTimecode, useTimecodeFps } from '@/lib/timecode';
 import type { MatchFrame as MatchFrameValue } from '@/lib/match-frame';
@@ -88,6 +88,25 @@ export function ViewerBar({
       </Tooltip>
       <span className="flex items-center justify-end gap-1">
         {extra}
+        {/* Replay (重播): the loop itself is old (⇧L, the playback menu); on the bar it is one press away, and its
+            state is the loop's own — there is no second switch here, only a second way to reach it. */}
+        {playback ? (
+          <Tooltip label={playback.ranged ? t('viewer.loopRange') : t('viewer.loopFilm')} shortcut={keyHint('loop')}>
+            <button
+              type="button"
+              onClick={playback.onLoop}
+              disabled={!playable}
+              aria-pressed={playback.loop}
+              aria-label={playback.ranged ? t('viewer.loopRange') : t('viewer.loopFilm')}
+              data-viewer-repeat={playback.loop ? '1' : '0'}
+              /* no focus on click: the next Space would land on this button instead of playing */
+              onMouseDown={(e) => e.preventDefault()}
+              className={`${VIEW_BTN} disabled:pointer-events-none disabled:opacity-30 ${playback.loop ? 'text-[var(--accent)]' : ''}`}
+            >
+              <Repeat size={PANE_ICON} />
+            </button>
+          </Tooltip>
+        ) : null}
         {playback ? (
           <PlaybackMenu
             settings={playback}

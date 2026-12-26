@@ -34,6 +34,8 @@ import {
   Magnet,
   Paperclip,
   MessageSquarePlus,
+  RotateCcw,
+  FlipHorizontal2,
   ChevronDown,
   Play,
   Redo2,
@@ -159,7 +161,8 @@ import {
 import { THUMB_CELL_PX } from '@/lib/thumb-cache';
 import { switchesOf, useTimelinePrefs, writeClipCurveChannel, writeTimelinePref, type ClipCurveKey } from '@/lib/timeline-prefs';
 import { useTimeRemapClipboard } from '@/lib/time-remap-clipboard';
-import { timeRemapAttributesPlan, timeRemapKeyboardBypassed } from '@/lib/time-remap-actions';
+import { timeRemapAttributesPlan, timeRemapKeyboardBypassed, REVERSE_REFUSAL_HINT, reverseClipOps, reversedNow } from '@/lib/time-remap-actions';
+import { mirrorClipOps } from '@/lib/keyframe-mirror';
 import { STUDIO_REF_TYPE, type StudioRef } from '@/lib/host';
 import { orderedRange, rangeLabel, type FilmRange } from '@/lib/studio-refs';
 import { draftNumbersOf, sameClip, type ChatPoint, type DraftMarks } from '@/lib/chat-marks';
@@ -6014,6 +6017,38 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         hint: pickedLocked ? t('timeline.trackLocked') : !speedable && curved ? t('inspector.speedCurveHint') : t('timeline.speedNone'),
         /* one function with the disc's Speed sector (lib/clip-commands) */
         onSelect: toggleSpeed,
+      });
+    }
+    /* Reverse (倒放): the clip's own time remap read backwards (lib/time-remap-actions) — the picture, its sound, the
+       preview and the export all follow that mapping already, so nothing is re-encoded and nothing is copied to disk.
+       One write of one field: the clip keeps its place and its length, and one press is one undo step. */
+    if (one && onEditOps) {
+      const reversed = reversedNow(one);
+      const reversal = reverseClipOps(one, pickedLocked);
+      const refuse = reversal.ok ? null
+        : reversal.reason === 'locked' ? t('timeline.trackLocked')
+          : reversal.reason === 'decode' ? t('timeline.speedNone')
+            : t(REVERSE_REFUSAL_HINT[reversal.reason]);
+      out.push({
+        id: 'reverse', label: reversed ? t('timeline.menuUnreverse') : t('timeline.menuReverse'),
+        icon: <RotateCcw size={14} />, checked: reversed, disabled: !reversal.ok,
+        ...(refuse ? { hint: refuse, note: refuse } : {}),
+        onSelect: () => {
+          if (!reversal.ok) return;
+          void onEditOps(reversal.ops, 'history.stepReverse').then((err) => { if (err) setDropError(err); });
+        },
+      });
+    }
+    /* Reverse keyframes (反转关键帧): every channel of the picked clips mirrored in time (lib/keyframe-mirror), one undo
+       step for all of them. Nothing to mirror is the one reason it is off. */
+    if (onEditOps && keyframeClipOf) {
+      const keyed = picked.map((block) => ({ block, clip: block.clipId ? keyframeClipOf(block) : null }));
+      const ops = keyed.flatMap(({ clip }) => (clip ? mirrorClipOps(clip, keyframes) : []));
+      out.push({
+        id: 'reverse-keyframes', label: t('timeline.menuMirrorKeyframes'),
+        icon: <FlipHorizontal2 size={14} />, disabled: !ops.length,
+        ...(ops.length ? {} : { hint: t('timeline.menuMirrorNone'), note: t('timeline.menuMirrorNone') }),
+        onSelect: () => { void onEditOps(ops, 'history.stepMirrorKeyframes').then((err) => { if (err) setDropError(err); }); },
       });
     }
     /* Show clip keyframes: one property at a time, per clip, remembered on this machine (a view choice only — it is

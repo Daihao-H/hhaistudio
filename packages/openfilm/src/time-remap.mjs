@@ -549,3 +549,52 @@ export function removeTimeRemapPoints(value, ids, sourceLength) {
   remap.keyframes = kept;
   return normalizeTimeRemap(remap, sourceLength);
 }
+
+/**
+ * The same curve played the other way: every point's source second mirrored inside the window the curve already uses,
+ * its handles turned with it, `outTime` left where it is — so the clip keeps the length it has on the film.
+ *
+ * It is a switch, not a drift: mirroring twice is the remap it was, to the millisecond. The `reverse` flag is not copied
+ * but read again from the mirrored points, as `normalizeTimeRemap` always does.
+ *
+ * @param {ClipTimeRemap} value
+ * @param {number} sourceLength the clip's source second the point's `srcTime` counts to
+ * @returns {ClipTimeRemap}
+ */
+export function reverseTimeRemap(value, sourceLength) {
+  const remap = normalizeTimeRemap(value, sourceLength);
+  const length = Math.max(EPSILON, finite(sourceLength) ? sourceLength : 1);
+  const points = remap.keyframes;
+  const low = Math.min(...points.map((point) => point.srcTime));
+  const high = Math.max(...points.map((point) => point.srcTime));
+  const mirror = (second) => clamp(millis(low + high - second), 0, length);
+  return normalizeTimeRemap({
+    ...remap,
+    keyframes: points.map((point) => ({
+      ...point,
+      srcTime: mirror(point.srcTime),
+      /* x (out time) is untouched and only y is turned over: the handles keep their sides and their dx, their dy flips */
+      inHandle: { dx: point.inHandle.dx, dy: -point.inHandle.dy },
+      outHandle: { dx: point.outHandle.dx, dy: -point.outHandle.dy },
+    })),
+  }, sourceLength);
+}
+
+/**
+ * A clip played backwards from its end to its start: the remap an editor's Reverse switch writes on a clip that had no
+ * mapping of its own. Its length on the film is the clip's, and its sound is turned with its picture when asked to.
+ *
+ * @param {number} sourceLength
+ * @param {{ speed?: number, clipId?: string, audioFollow?: boolean, interpMode?: 'nearest' | 'blend' | 'optical' }} [options]
+ * @returns {ClipTimeRemap}
+ */
+export function makeReverseTimeRemap(sourceLength, options = {}) {
+  const straight = makeTimeRemap(sourceLength, finite(options.speed) && options.speed > 0 ? options.speed : 1);
+  const reversed = reverseTimeRemap(straight, sourceLength);
+  return {
+    ...reversed,
+    clipId: typeof options.clipId === 'string' ? options.clipId : '',
+    audioFollow: options.audioFollow !== false,
+    interpMode: ['nearest', 'blend', 'optical'].includes(options.interpMode) ? options.interpMode : 'nearest',
+  };
+}

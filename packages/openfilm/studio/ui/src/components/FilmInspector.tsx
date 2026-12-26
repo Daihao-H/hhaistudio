@@ -69,6 +69,7 @@ import { SpeedCurveField } from './SpeedCurveField';
 import { TimeRemapField } from './TimeRemapField';
 import { cropTimeRemap, type ClipTimeRemap } from '../../../../src/time-remap.mjs';
 import { timeRemapClipEdits, timeRemapForBlock } from '@/lib/time-remap-edits';
+import { reverseNextRemap, reversedNow } from '@/lib/time-remap-actions';
 import { timeRemapPasteOutTime } from '@/lib/time-remap-actions';
 import { speedText } from '@/lib/playback-speed';
 import {
@@ -2317,6 +2318,19 @@ function TimingSection({ t, block, onMain, speedFloor, commit, onPreviewRemap, p
           onCommit={commitRemap}
           {...(onPreviewRemap ? { onPreview: (next) => onPreviewRemap(loc, next) } : {})}
         />
+      ) : null}
+      {trimFrom != null && canSpeed && curveSourceLength > 0 ? (
+        <button type="button" role="switch" aria-checked={reversedNow({ timeRemap: remap })} data-inspector-reverse={reversedNow({ timeRemap: remap }) ? '1' : '0'}
+          /* a clip at its own speed (or on a curve) cannot take a reversed mapping: the rate would be overwritten */
+          disabled={!remap && (Boolean(curve) || Math.abs(k - 1) > 0.0005)}
+          title={!remap && (Boolean(curve) || Math.abs(k - 1) > 0.0005) ? t('timeline.reverseSpeed') : undefined}
+          className="flex items-center justify-between gap-2 text-[11px] text-[var(--text)] disabled:opacity-45"
+          onClick={() => commitRemap(reverseNextRemap(remap, curveSourceLength, block.clipId ?? ''))}>
+          <span className="flex items-center gap-1.5"><RotateCcw size={12} aria-hidden />{t('inspector.reverse')}</span>
+          <span aria-hidden className={`relative h-4 w-7 shrink-0 rounded-full ${reversedNow({ timeRemap: remap }) ? 'bg-[var(--switch-on)]' : 'bg-[var(--bg-field)] ring-1 ring-inset ring-[var(--border)]'}`}>
+            <span className={`absolute top-[3px] h-2.5 w-2.5 rounded-full transition-all ${reversedNow({ timeRemap: remap }) ? 'left-[15px] bg-white' : 'left-[3px] bg-[var(--text-faint)]'}`} />
+          </span>
+        </button>
       ) : null}
       {trimFrom != null && canSpeed && !remap ? (
         <SpeedCurveField
