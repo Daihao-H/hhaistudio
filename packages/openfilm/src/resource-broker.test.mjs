@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createResourceBroker, estimateMbForCost, profileFor } from './resource-broker.mjs';
+
+const tick = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('旧归一化 cost（vramGb 1 / 0.5）按 kind 画像折算真实 MB，不误算成 1GB', () => {
+  assert.equal(profileFor('video').workClass, 'heavy');
+  assert.ok(estimateMbForCost('video', { vramGb: 1 }).vramMb >= 10000);
+  assert.equal(estimateMbForCost('separation', { vramGb: 0.5 }).vramMb, 1500);
+  assert.equal(estimateMbForCost('mystery', { vramGb: 3 }).vramMb, 3 * 1024);
+});
+
+test('heavy 任务串行，light 任务在预算内并发，heavy 不与 light 叠在同一时刻', async () => {
+  const b = createResourceBroker({ totalVramMb: 12 * 1024 });
+  const r1 = await b.acquire('video', {}, { priority: 'foreground' });
+  let secondStarted = false;
+  let lightStarted = false;
+  const p2 = b.acquire('image', {}, { priority: 'foreground' }).then((r) => { secondStarted = true; return r; });
+  const pl = b.acquire('asr', {}, { priority: 'foreground' }).then((r) => { lightStarted = true; return r; });
+  await tick(30);
+  assert.equal(secondStarted, false);
+  assert.equal(lightStarted, false);
+  assert.equal(b.snapshot().queued.length, 2);
+  r1();
+  const r2 = await p2;
+  await tick(20);
+  assert.equal(lightStarted, false, 'heavy 在跑时 light 不插队');
+  r2();
+  const rl = await pl;
+  assert.equal(lightStarted, true);
+  rl();
+});
+
+test('light 并发受真实显存预算约束（预算满了等释放，但取消排队位置不泄漏）', async () => {
+  /* 预算 8192 - 1024 = 7168MB：分离任务每个 1500MB，最多 4 个并发，第 5 个排队 */
+  const b = createResourceBroker({ totalVramMb: 8192, systemReserveMb: 1024 });
+  const running = [];
+  for (let i = 0; i < 4; i += 1) running.push(await b.acquire('separation'));
+  assert.equal(b.snapshot().active.length, 4);
+  const abort = new AbortController();
+  const cancelled = b.acquire('separation', {}, { signal: abort.signal });
+  abort.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.equal(b.snapshot().queued.length, 0, '取消后队列清空');
+  running[0]();
+  await b.acquire('separation').then((r) => r());
+  for (const r of running.slice(1)) r();
+});
+
+test('排队优先前台，前台 heavy 排队时挡住后台 light，避免饥饿', async () => {
+  const b = createResourceBroker({ totalVramMb: 24 * 1024 });
+  const order = [];
+  const holdBg = await b.acquire('proxy', {}, { priority: 'background' });
+  const orderDone = [];
+  const pBg = b.acquire('proxy', {}, { priority: 'background' }).then((r) => { orderDone.push('bg'); return r; });
+  const pHeavy = b.acquire('image', {}, { priority: 'foreground' }).then((r) => { orderDone.push('heavy'); return r; });
+  await tick(20);
+  order.push('phase1');
+  assert.deepEqual(orderDone, [], 'heavy 在跑时不放行 bg');
+  holdBg();
+  const rHeavy = await pHeavy;
+  assert.deepEqual(orderDone, ['heavy']);
+  /* 后台 light 仍在排队（因为前台 heavy 先排），heavy 释放后 bg 走 */
+  rHeavy();
+  const rBg = await pBg;
+  assert.deepEqual(orderDone, ['heavy', 'bg']);
+  rBg();
+});
+
+test('heavy 前自动驱逐空闲热模型，正在运行的 active 绝不被驱逐', async () => {
+  const evicted = [];
+  const b = createResourceBroker({ totalVramMb: 12 * 1024, log: () => {} });
+  b.registerEvictor('ace', async () => { evicted.push('ace'); });
+  b.registerEvictor('comfy', async () => { evicted.push('comfy'); });
+  b.reportWarm('comfy', 7000);
+  b.reportWarm('ace', 4500);
+  const releaseTts = await b.acquire('tts');
+  /* 正在跑的 tts active 不会被驱逐；结束后 heavy 拿到前排，触发清 warm */
+  releaseTts();
+  const rImg = await b.acquire('image');
+  assert.deepEqual(evicted.sort(), ['ace', 'comfy']);
+  assert.equal(b.snapshot().warmVramMb, 0);
+  rImg();
+});
+
+test('release 幂等，重复调用不释放别人的名额', async () => {
+  const b = createResourceBroker({ totalVramMb: 12 * 1024 });
+  const release = await b.acquire('video');
+  release();
+  release();
+  const next = await b.acquire('image');
+  assert.equal(b.snapshot().active.length, 1);
+  assert.equal(b.snapshot().active[0].kind, 'image');
+  next();
+});

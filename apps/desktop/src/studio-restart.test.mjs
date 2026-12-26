@@ -26,7 +26,7 @@ test('stop(true) restarts (quitting stays false so onExit runs), stop(false) qui
   assert.equal(controller.isQuitting(), false, 'restart must let onExit start Studio again');
   child.emit('exit', 0);
   await p1;
-  assert.deepEqual(child.messages, [{ type: 'quit' }], 'only one graceful quit message sent');
+  assert.deepEqual(child.messages, [{ type: 'quit', keepEngines: true }], 'only one graceful quit message sent; restart keeps engines alive (changed from bare quit that killed sidecars)');
 
   const child2 = new FakeChild();
   const ctrl2 = createStopController({ child: child2, killTree: () => {}, quitWaitMs: 1000 });

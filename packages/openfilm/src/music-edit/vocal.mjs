@@ -167,6 +167,7 @@ export function profileFromVocals(channels, sampleRate, analysis, meta) {
  * `audio-sep/` (and library `home-models/audio-sep/`). Weights copied to a new machine under a different
  * drive letter are found without another download. */
 export function vocalWeightRoots() {
+  /** @type {string[]} */
   const out = [];
   const push = (/** @type {string} */ r) => { if (r && !out.includes(r)) out.push(r); };
   push(separationRoot());

@@ -21,7 +21,7 @@
  *   ← { type: 'prompt', id, op }                     prompt model state / install / stop: runs here, where promptChat runs
  *   → { type: 'prompt:reply', id, result | error }   its answer, on this private process channel only
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -37,10 +37,10 @@ const send = (message) => parent.postMessage(message);
 let studio = null;
 let stopping = false;
 const versions = checkpointQueue();
-async function stop() {
+async function stop(forRestart = false) {
   if (stopping) return;
   stopping = true;
-  await studio?.close().catch(() => {});
+  await studio?.close({ keepEngines: forRestart }).catch(() => {});
   await versions.flush().catch(error => console.error('HGC final save',error));
   process.exit(0);
 }
@@ -51,7 +51,18 @@ const asking = new Map();
 /** the folders being let go of before a rename, by id */
 const releasing = new Map();
 parent.on('message', ({ data }) => {
-  if (data?.type === 'quit') void stop();
+  if (data?.type === 'quit') void stop(data.keepEngines === true);
+  if (data?.type === 'rpc') {
+    void (async () => {
+      try {
+        if (!studio || typeof studio.handleRpc !== 'function') throw new Error('Studio RPC is not ready');
+        const result = await studio.handleRpc(String(data.method || ''), data.params ?? {});
+        send({ type: 'rpc:reply', id: data.id, ok: true, result: result === undefined ? null : result });
+      } catch (error) {
+        send({ type: 'rpc:reply', id: data.id, ok: false, error: error?.message ?? String(error), ...(error?.code ? { code: error.code } : {}) });
+      }
+    })();
+  }
   if (data?.type === 'working' && Array.isArray(data.folders)) working = data.folders.filter((f) => typeof f === 'string');
   if (data?.type === 'answer') asking.get(data.id)?.(data);
   if (data?.type === 'released') releasing.get(data.id)?.();
@@ -128,20 +139,32 @@ try {
   process.exit(1);
 }
 
-send({ type: 'ffmpeg', found: ['ffmpeg', 'ffprobe'].every((bin) => !spawnSync(bin, ['-version'], { stdio: 'ignore', windowsHide: true }).error) });
+/* 启动探测不阻塞 ready 之后的首屏：ffmpeg 与无头浏览器都放到后台异步跑，浏览器预热错峰 1.5s 避开首帧忙窗 */
+void (async () => {
+  const has = (/** @type {string} */ bin) => new Promise((done) => {
+    const p = spawn(bin, ['-version'], { stdio: 'ignore', windowsHide: true });
+    p.once('error', () => done(false));
+    p.once('exit', (code) => done(code === 0));
+  });
+  const found = (await has('ffmpeg')) && (await has('ffprobe'));
+  send({ type: 'ffmpeg', found });
+})();
 
-/* Studio draws pages' pictures in Playwright's headless browser: download it once, the first time (about 100 MB) */
-try {
-  await (await launch()).close();
-  send({ type: 'browser', state: 'ready' });
-} catch (e) {
-  if (!/Executable doesn't exist/.test(e?.message ?? '')) send({ type: 'browser', state: 'failed', message: e?.message ?? String(e) });
-  else {
-    send({ type: 'browser', state: 'downloading' });
-    const openfilm = dirname(createRequire(import.meta.url).resolve('hhai-studio/package.json'));
-    const cli = join(dirname(createRequire(join(openfilm, 'package.json')).resolve('playwright-core/package.json')), 'cli.js');
-    const child = spawn(process.execPath, [cli, 'install', 'chromium-headless-shell'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true });
-    child.once('exit', (code) => send(code === 0 ? { type: 'browser', state: 'ready' } : { type: 'browser', state: 'failed', message: `the download stopped (${code})` }));
-    child.once('error', (error) => send({ type: 'browser', state: 'failed', message: error.message }));
-  }
-}
+setTimeout(() => {
+  void (async () => {
+    try {
+      await (await launch()).close();
+      send({ type: 'browser', state: 'ready' });
+    } catch (e) {
+      if (!/Executable doesn't exist/.test(e?.message ?? '')) send({ type: 'browser', state: 'failed', message: e?.message ?? String(e) });
+      else {
+        send({ type: 'browser', state: 'downloading' });
+        const openfilm = dirname(createRequire(import.meta.url).resolve('hhai-studio/package.json'));
+        const cli = join(dirname(createRequire(join(openfilm, 'package.json')).resolve('playwright-core/package.json')), 'cli.js');
+        const child = spawn(process.execPath, [cli, 'install', 'chromium-headless-shell'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true });
+        child.once('exit', (code) => send(code === 0 ? { type: 'browser', state: 'ready' } : { type: 'browser', state: 'failed', message: `the download stopped (${code})` }));
+        child.once('error', (error) => send({ type: 'browser', state: 'failed', message: error.message }));
+      }
+    }
+  })();
+}, 1500);

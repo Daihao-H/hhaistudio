@@ -72,6 +72,9 @@ test('ownership contract: main process never owns prompt-optimizer; Studio serve
   assert.match(processEntry, /runPromptOperation\(data\.op, \(\) => import\('hhai-studio\/prompt-optimizer'\)\)/);
 
   const server = read('../../../packages/openfilm/studio/server/server.mjs');
-  const shutdown = server.slice(server.indexOf('async function shutDown()'), server.indexOf('async function shutDown()') + 1800);
+  /* 新契约：shutDown(keepEngines=false) 真退出照旧停掉 llama-server；keepEngines=true 重启改 detach 保活，由新 Studio adopt */
+  const shutdown = server.slice(server.indexOf('async function shutDown('), server.indexOf('async function shutDown(') + 2200);
+  assert.match(shutdown, /if \(!keepEngines\) \{/);
   assert.match(shutdown, /import\('\.\.\/\.\.\/src\/prompt-optimizer\.mjs'\)\.then\(\(mod\) => mod\.stop\(\)\)/);
+  assert.match(shutdown, /import\('\.\.\/\.\.\/src\/prompt-optimizer\.mjs'\)\.then\(\(mod\) => mod\.detach\(\)\)/);
 });

@@ -18,6 +18,7 @@
  * server must start the same with or without it.
  */
 import { execFile, spawn } from 'node:child_process';
+import { assignToEngineJob } from '../../src/job-guard/job-guard.mjs';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -220,6 +221,7 @@ function spawnSidecar(folder, port) {
   }
   own.pid = child.pid ?? null;
   own.child = child;
+  void assignToEngineJob(child);
   logLine(`started start_server.bat ${port} (pid ${child.pid ?? '?'}) in ${folder}`);
   child.once('error', (e) => {
     if (own.child !== child) return;

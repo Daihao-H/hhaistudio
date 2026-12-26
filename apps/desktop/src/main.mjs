@@ -13,12 +13,16 @@
  * `HHAI_UPDATE_FEED`）；没有配源时如实报 `off`，不假装检查过。没有 publish/feed 写进打包脚本。
  */
 import { BaseWindow, Menu, Notification, WebContentsView, app, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, powerMonitor, safeStorage, screen, session, shell } from 'electron';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import { autoVersions } from './hgc-auto.mjs';
 import { openQueue } from './hgc-open.mjs';
 import { fileURLToPath } from 'node:url';
 import { FLAVOR, IDENTITY, PRODUCT_NAME } from './flavor.mjs';
+import { chooseFolder, libraryProjects, setSharedPref, sharedPref, usableFolder } from 'hhai-studio/locations';
+import { recommendProjectsStorage } from './storage-advice.mjs';
+import { createProjectCore } from './project-core.mjs';
+import { controlPipeAddress, ensureControlToken, startControlPipe } from 'hhai-studio/control-pipe';
 import { agentEnvironment } from './agent-env.mjs';
 import { folderDialogOptions, programDialogOptions } from './folder-dialog.mjs';
 import { childEnvironment, lastPathSource, loginShellEnvironment } from './environment.mjs';
@@ -35,7 +39,7 @@ import { SATELLITE_PANELS, placeSatelliteWindow, readSatelliteState, satelliteMi
 import { appLanguage } from './i18n/language.mjs';
 import { applicationMenuTemplate } from './menu.mjs';
 import { RecordWorker, resolveWorkerExe } from './record-worker.mjs';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { doubleControlTimes, pressesWithin, readWatchLine, spotlightSpans, SPOTLIGHT_SCRIPT } from './double-control.mjs';
 import { recordOptions, hasSystemAudio, virtualScreenRect } from './record-options.mjs';
 import { postArgs, probeHasAudioText, videoHeightText } from './record-post.mjs';
@@ -802,6 +806,37 @@ function closeGoneTabs() {
  */
 let lastOpen = { to: '', at: 0 };
 let pendingOpenTo = null;
+/** 桌面打开意图权威队列：管道打开 / 内部跳转 / deep-link 统一走这里串行切标签。 */
+const projectCore = createProjectCore({
+  studioRequest: (p, m, b) => studioApi(p, m, b),
+  openInTabs: (to) => openInTabs(to),
+  showHome: () => showPage(HOME),
+  focusWindow: () => focusWindow(),
+  log: (line) => log(line),
+});
+let controlPipeServer = null;
+
+/** 启动本机控制管道（幂等），供外部 `openfilm open` 直连桌面窗口。 */
+async function ensureDesktopControlPipe() {
+  /* 仅 release 正式桌面开控制管道：bench/dev 使用临时 home，绝不能与正式桌面抢同一条命名管道 */
+  if (controlPipeServer || process.env.OPENFILM_DISABLE_PIPE === '1' || (FLAVOR !== 'release' && process.env.OPENFILM_ENABLE_PIPE !== '1')) return;
+  const token = ensureControlToken();
+  const address = controlPipeAddress();
+  controlPipeServer = await startControlPipe({
+    address, token,
+    handlers: {
+      'project.open': (params = {}) => projectCore.open({
+        folder: params?.path ?? params?.folder ?? null,
+        ...(params?.to ? { to: params.to } : {}),
+        fallback: params?.fallback,
+        now: params?.now,
+      }),
+    },
+    log: (line) => log(`[control-pipe] ${line}\n`),
+  });
+  log(`Control pipe listening (${address})\n`);
+}
+
 function openInTabs(to) {
   if (typeof to !== 'string') return;
   if (!tabs) { pendingOpenTo = to; return; }
@@ -819,6 +854,81 @@ async function openTabs() {
   tabs = createTabs({ saved: null });
   showPage(HOME);
   tellTabs();
+  projectCore.setReady(true);
+}
+
+/** 本次运行最多弹一次首次工程位置推荐，绝不重复弹。 */
+let storagePromptShown = false;
+/**
+ * 全新安装且 C 盘紧张时推荐把工程放到非 C 本地盘；后期在「设置 → 通用 → 存储」里可随时自定义。
+ * dev / preview / bench flavor 或显式 OPENFILM_LIBRARY 不弹。
+ */
+async function maybePromptProjectsStorage() {
+  if (storagePromptShown || quitting || !win) return;
+  if (FLAVOR !== 'release' || process.env.OPENFILM_LIBRARY || process.env.OPENFILM_BENCH) return;
+  if (sharedPref('projectsFolderPrompted') === true || process.env.OPENFILM_FORCE_STORAGE_PROMPT === '1') {
+    if (process.env.OPENFILM_FORCE_STORAGE_PROMPT !== '1') return;
+  }
+  storagePromptShown = true;
+  try {
+    /* 枚举 Windows 固定本地盘（DriveType=3）：优先 PowerShell CIM（能拿到 SSD 媒体类型），失败退化为盘符探测 */
+    const drives = /** @type {Array<{ root: string, freeBytes: number | null, isSsd?: boolean, isLocal?: boolean }>} */ (await new Promise((done) => {
+      const letters = [];
+      for (let c = 67; c <= 90; c++) {
+        const root = `${String.fromCharCode(c)}:\\`;
+        if (existsSync(root)) letters.push({ root, DeviceID: root.slice(0, 2), FreeSpace: null });
+      }
+      const fallback = letters.map((d) => ({ root: d.root, freeBytes: freeSpaceFor(d.root), isLocal: true }));
+      execFile('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Select-Object DeviceID,FreeSpace,Size | ConvertTo-Json -Compress"], { windowsHide: true, timeout: 8000 }, (err, stdout) => {
+        if (err || !stdout) { done(fallback); return; }
+        try {
+          const parsed = JSON.parse(stdout.trim());
+          const arr = Array.isArray(parsed) ? parsed : [parsed];
+          const out = arr.filter((d) => d && d.DeviceID).map((d) => ({ root: `${d.DeviceID}\\`, freeBytes: Number(d.FreeSpace) > 0 ? Number(d.FreeSpace) : null, isLocal: true }));
+          done(out.length ? out : fallback);
+        } catch { done(fallback); }
+      });
+    }));
+    const plan = recommendProjectsStorage({
+      alreadyPrompted: sharedPref('projectsFolderPrompted') === true,
+      customFolderSet: Boolean(sharedPref('projectsFolder')),
+      existingCount: libraryProjects().length,
+      systemDrive: (process.env.SystemDrive || 'C:').slice(0, 1),
+      volumes: drives,
+    });
+    if (!plan.shouldPrompt || !plan.recommended) return;
+    const rec = plan.recommended;
+    const answer = await dialog.showMessageBox(win, {
+      type: 'question',
+      title: '工程保存位置',
+      message: `C 盘可用空间约 ${plan.currentFreeGb} GB，建议把工程放到 ${rec.root.slice(0, 2)} 盘`,
+      detail: `推荐位置：${rec.path}（该盘可用约 ${rec.freeGb} GB）。\n后期可随时在「设置 → 通用 → 存储」里修改并迁移已有工程。`,
+      buttons: [`使用推荐位置（${rec.path}）`, '保持默认位置', '自选目录…'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (answer.response === 0) {
+      usableFolder(rec.path);
+      await studioApi('/api/prefs', 'PATCH', { projectsFolder: rec.path });
+      setSharedPref('projectsFolderPrompted', true);
+      showPage(HOME);
+    } else if (answer.response === 1) {
+      setSharedPref('projectsFolderPrompted', true);
+    } else if (answer.response === 2) {
+      const picked = await pickFolder({ title: '选择工程保存目录' });
+      if (picked) {
+        await studioApi('/api/prefs', 'PATCH', { projectsFolder: usableFolder(picked) });
+        setSharedPref('projectsFolderPrompted', true);
+        showPage(HOME);
+      }
+    }
+  } catch (error) {
+    log(`工程位置推荐跳过：${error?.message ?? error}\n`);
+  }
+}
+function freeSpaceFor(folder) {
+  try { const s = statfsSync(folder); return s.bavail * s.bsize; } catch { return null; }
 }
 
 /** The projects the chat's agents work in, and wait for an answer in, by Studio's ids (from their folders), on each tab. */
@@ -835,6 +945,13 @@ async function tellTabsWorking({ working = agentFolders.working, asking = agentF
 }
 
 async function studioApi(path, method = 'GET', body = undefined) {
+  /* 高频只读接口优先走 parentPort 内存 RPC（不起 HTTP），任何异常都回退原 HTTP 通道 */
+  if (method === 'GET' && !body && studio && typeof studio.rpc === 'function') {
+    const rpcMethod = path === '/api/projects' ? 'projects:list' : path === '/api/prefs' ? 'prefs:get' : null;
+    if (rpcMethod) {
+      try { return await studio.rpc(rpcMethod, {}); } catch { /* 回退 HTTP */ }
+    }
+  }
   const res = await fetch(`${studio.origin}${path}`, {
     method,
     headers: { 'x-studio-key': studio.key, ...(body ? { 'content-type': 'application/json' } : {}) },
@@ -1227,7 +1344,7 @@ async function runStudio(env) {
         try {
           const u = new URL(url);
           const to = u.searchParams.get('to') || (u.pathname.startsWith('/projects/') ? u.pathname + u.search : null);
-          if (to) openInTabs(to);
+          if (to) void projectCore.open({ to });
         } catch { /* focus below */ }
         focusWindow();
       }
@@ -1248,9 +1365,11 @@ async function runStudio(env) {
   });
   /* a Studio started again hears where the agents are working */
   tellWorking(localAgents?.working() ?? []);
+  void ensureDesktopControlPipe().catch((e) => log(`Control pipe unavailable (fallback to HTTP): ${e?.message ?? e}\n`));
   /* the first time, the tabs; a Studio started again: each page stays where it was */
   if (!tabs) {
     await openTabs();
+    setTimeout(() => void maybePromptProjectsStorage(), 1200);
     const queued = pendingOpenTo;
     pendingOpenTo = null;
     if (queued) openInTabs(queued);
@@ -1294,6 +1413,8 @@ async function start() {
       ...builtInLibraryEnv(),
       ...(FLAVOR !== 'release' ? { OPENFILM_ACCOUNT_DEVICE: PRODUCT_NAME } : {}),
       /* the projects library: the flavour's own, unless the environment names another (an operator's choice wins) */
+      /* Job Guard 守护器监听这个主进程 PID：主进程退出/被杀即清掉所有常驻引擎；Studio 重启不影响引擎 */
+      OPENFILM_MAIN_PID: String(process.pid),
       ...((process.env.OPENFILM_LIBRARY ?? IDENTITY.library) ? { OPENFILM_LIBRARY: process.env.OPENFILM_LIBRARY ?? IDENTITY.library } : {}),
       /* a flavour with a home of its own still shares the person's library (src/locations.mjs) */
       ...(IDENTITY.sharedHome ? { OPENFILM_SHARED_HOME: IDENTITY.sharedHome } : {}),
@@ -2514,7 +2635,7 @@ async function start() {
 /* a terminal's Ctrl-C, or the launcher passing one on: quit the way the menu does, so Studio writes its history */
 process.on('SIGINT', () => app.quit());
 /* llama-server 由 Studio 的 shutDown() 负责关闭（quitAfterStudio 会等 Studio 退出后才退出 app），主进程不再碰自己模块里的假 running */
-app.on('before-quit', () => { globalShortcut.unregisterAll(); runtimeManager?.dispose(); });
+app.on('before-quit', () => { globalShortcut.unregisterAll(); runtimeManager?.dispose(); controlPipeServer?.close(); });
 process.on('SIGTERM', () => app.quit());
 app.on('activate', () => focusWindow());
 app.on('window-all-closed', () => app.quit());

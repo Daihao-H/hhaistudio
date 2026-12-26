@@ -44,6 +44,7 @@
  * server must start the same with or without it.
  */
 import { spawn } from 'node:child_process';
+import { assignToEngineJob } from '../../src/job-guard/job-guard.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cp, writeFile, rename, rm } from 'node:fs/promises';
@@ -917,6 +918,7 @@ function spawnSidecar(folder, exe, device = 'cuda') {
   }
   own.pid = child.pid ?? null;
   own.child = child;
+  void assignToEngineJob(child);
   own.started = true;
   logLine(`started ${exe} service start --models ${join(folder, 'models')} (pid ${child.pid ?? '?'})`);
   child.once('error', (e) => {

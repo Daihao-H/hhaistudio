@@ -59,7 +59,7 @@ const asText = (value) => (typeof value === 'string' ? value.trim() : '');
 
 /** @param {(AbortSignal | undefined)[]} signals */
 function combineSignals(signals) {
-  const list = signals.filter(Boolean);
+  const list = /** @type {AbortSignal[]} */ (signals.filter(Boolean));
   if (!list.length) return undefined;
   if (list.length === 1) return list[0];
   if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);
@@ -80,7 +80,7 @@ function throwIfAborted(signal) {
   if (signal?.aborted) throw cancelledError();
 }
 
-/** 不取消共享的底层 Promise，只让当前调用方在自身 signal 触发时立刻脱身。 */
+/** 不取消共享的底层 Promise，只让当前调用方在自身 signal 触发时立刻脱身。 @param {Promise<any>} promise @param {AbortSignal | undefined} signal */
 function withAbort(promise, signal) {
   if (!signal) return promise;
   if (signal.aborted) return Promise.reject(cancelledError());
@@ -96,6 +96,7 @@ function withAbort(promise, signal) {
  * 路由级取消信号：响应连接提前断开（`close` 且 `writableEnded` 为假）即中止，叠加整条路由的总超时预算。
  * 注意不能裸听 `req.on('close')`——Node 在请求体读完时也会触发它。
  */
+/** @param {any} res @param {number} timeoutMs */
 function routeSignal(res, timeoutMs) {
   const ctrl = new AbortController();
   const onClose = () => { if (!res.writableEnded) ctrl.abort(new Error('client closed connection')); };
@@ -120,12 +121,12 @@ async function askLocalModel(messages, deps, signal) {
   if (!chat) {
     try {
       const mod = await import('../../../src/prompt-optimizer.mjs');
-      chat = (/** @type {any[]} */ list, /** @type {{ signal?: AbortSignal }} */ opts) => mod.promptChat({ messages: list, maxTokens: 512, signal: opts?.signal });
+      chat = (/** @type {any[]} */ list, /** @type {{ signal?: AbortSignal } | undefined} */ opts) => mod.promptChat({ messages: list, maxTokens: 512, signal: opts?.signal });
     } catch (e) {
       throw new HttpError(501, `本机提示词模型模块没带上（${e instanceof Error ? e.message : String(e)}）`, { code: 'no-such-api' });
     }
   }
-  const answer = await chat(messages, { signal });
+  const answer = await /** @type {NonNullable<typeof chat>} */ (chat)(messages, { signal });
   if (signal?.aborted || answer.reason === 'cancelled') throw cancelledError();
   if (answer.ok && answer.text) return answer.text.trim();
   if (answer.reason === 'not-installed') {
@@ -245,6 +246,7 @@ const VISION_SCALE_FILTER = "scale='if(gt(iw,ih),min(iw,1568),-2)':'if(gt(iw,ih)
 const LOCAL_VLM_NAME = /(?:\bvl\b|vision|llava|minicpm-?v|smolvlm|moondream|internvl|pixtral|qwen[\d.]*-?vl|gemma3)/i;
 
 /** 按魔数识别真实图片格式（不信 content-type 头、扩展名或 data: 前缀自报的类型）。 */
+/** @param {Buffer} buf */
 function sniffImageMime(buf) {
   if (!buf || buf.length < 12) return null;
   if (buf.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
@@ -257,6 +259,7 @@ function sniffImageMime(buf) {
   return null;
 }
 
+/** @param {Buffer} bytes */
 function checkedImage(bytes) {
   if (!bytes?.length || bytes.length > REF_MAX) throw new HttpError(400, '参考图为空或超过 10MB 上限', { code: 'bad-request' });
   const mime = sniffImageMime(bytes);
@@ -265,6 +268,7 @@ function checkedImage(bytes) {
 }
 
 /** 流式限量读：累计一超上限立刻中断流并抛错，绝不把超大响应整块读进内存。 */
+/** @param {any} stream @param {number} max */
 async function readStreamCapped(stream, max) {
   const chunks = [];
   let total = 0;
@@ -282,6 +286,7 @@ async function readStreamCapped(stream, max) {
 }
 
 /** 环回、私网、link-local（含云元数据 169.254.169.254）、CGNAT、未指定与组播地址一律视为内网。 */
+/** @param {string | null | undefined} rawIp */
 function isPrivateIp(rawIp) {
   let ip = String(rawIp ?? '').trim().toLowerCase();
   const zone = ip.indexOf('%');
@@ -316,6 +321,7 @@ function ssrfRefusal() {
 }
 
 /** 远程参考图每一跳（初始 URL 与每次重定向目标）都必须过协议 + 主机名 + DNS 解析结果的公网校验。 */
+/** @param {string} raw @param {any} deps */
 async function assertPublicImageUrl(raw, deps) {
   let url;
   try { url = new URL(raw); } catch { throw new HttpError(400, '参考图地址不是合法 URL', { code: 'bad-request' }); }
@@ -333,6 +339,7 @@ async function assertPublicImageUrl(raw, deps) {
   return url.href;
 }
 
+/** @param {string} ref @param {any} deps */
 async function remoteImageBytes(ref, deps) {
   const doFetch = deps.fetchImpl ?? fetch;
   let current = ref;
@@ -425,6 +432,7 @@ async function refToImage(ref, root, deps) {
 }
 
 /** 用仓库自带的 ffmpeg 等比压到长边 ≤1568 的 JPEG（失败/无 ffmpeg 退回 null，由调用方用原图兜底）。 */
+/** @param {Buffer} bytes @param {AbortSignal} [signal] */
 function compressWithFfmpeg(bytes, signal) {
   return new Promise((resolveOut) => {
     let ffmpeg = '';
@@ -451,6 +459,7 @@ function compressWithFfmpeg(bytes, signal) {
 }
 
 /** 读取并压成适合视觉模型的 data URI（压不动就保留原格式字节）。 */
+/** @param {any} ref @param {any} root @param {any} deps */
 async function refToVisionDataUri(ref, root, deps) {
   const original = await refToImage(ref, root, deps);
   throwIfAborted(deps.signal);
@@ -478,6 +487,7 @@ async function refToVisionDataUri(ref, root, deps) {
  * 只缓存非空结果——空列表（本机服务刚启动前探测过）不缓存，用户开了 Ollama 马上就能搜到。
  */
 const MODEL_CACHE = new WeakMap();
+/** @param {string} baseUrl @param {string} key @param {number} timeoutMs @param {any} deps */
 function cachedModels(baseUrl, key, timeoutMs, deps) {
   const doFetch = deps.fetchImpl ?? fetch;
   let bucket = MODEL_CACHE.get(doFetch);
@@ -549,7 +559,7 @@ async function resolveVisionTargets(deps) {
   const localTargets = [];
   for (const baseUrl of bases) {
     throwIfAborted(deps.signal);
-    const models = await withAbort(listModels(baseUrl, '', 1500).catch(() => []), deps.signal);
+    const models = /** @type {string[]} */ (await withAbort(listModels(baseUrl, '', 1500).catch(() => []), deps.signal));
     const visionModels = override
       ? models.filter((m) => m === override)
       : models.filter((m) => LOCAL_VLM_NAME.test(m) && !/embed/i.test(m));
@@ -571,7 +581,7 @@ async function resolveVisionTargets(deps) {
   /** @type {{ name: string, baseUrl: string, apiKey: string, model: string }[]} */
   const arkTargets = [];
   if (arkKey) {
-    const arkModels = await withAbort(listModels(arkBase, arkKey, 8000).catch(() => []), deps.signal);
+    const arkModels = /** @type {string[]} */ (await withAbort(listModels(arkBase, arkKey, 8000).catch(() => []), deps.signal));
     throwIfAborted(deps.signal);
     /* 覆盖 doubao-seed-*、doubao-1.5-vision-*、*-vision-* 以及常见开源视觉模型命名；排除视频/绘图/语音/向量/角色模型 */
     const NON_CHAT = /seedance|seedream|seed3d|video|tts|asr|audio|speech|music|translation|embed|character|image|paint|diffusion/i;
@@ -601,9 +611,10 @@ async function resolveVisionTargets(deps) {
 }
 
 /** 向 OpenAI 兼容 chat/completions 发一次多模态请求（messagesJson 已预序列化，降级重试不重复 stringify 大图 base64）。 */
+/** @param {{ name: string, baseUrl: string, apiKey: string, model: string }} target @param {string} messagesJson @param {any} deps */
 async function askVision(target, messagesJson, deps) {
   const doFetch = deps.fetchImpl ?? fetch;
-  const headers = { 'content-type': 'application/json' };
+  const headers = /** @type {Record<string, string>} */ ({ 'content-type': 'application/json' });
   if (target.apiKey) headers.authorization = `Bearer ${target.apiKey}`;
   const bodyJson = `{"model":${JSON.stringify(target.model)},"messages":${messagesJson},"max_tokens":700}`;
   let res;
@@ -640,6 +651,7 @@ async function askVision(target, messagesJson, deps) {
 }
 
 /** 跨 provider / 同 provider 多模型依次降级（最多 4 个候选）：首个成功即返回；取消、余额不足、密钥无效立即抛出不再降级。 */
+/** @param {Array<{ name: string, baseUrl: string, apiKey: string, model: string, localOnly?: boolean }>} targets @param {any} messages @param {any} deps */
 async function reverseWithFallback(targets, messages, deps) {
   const messagesJson = JSON.stringify(messages);
   let lastError = /** @type {any} */ (null);

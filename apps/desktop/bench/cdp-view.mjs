@@ -52,7 +52,7 @@ export class CdpView {
           await this.send('Runtime.enable');
           await this.refreshFrames();
           resolve();
-        } catch (e) { reject(e); }
+        } catch (e) { try { ws.close(); } catch { /* ignore */ } reject(e); }
       });
       ws.addEventListener('message', (event) => {
         void (async () => {
@@ -64,7 +64,7 @@ export class CdpView {
           if (msg.id && this.pending.has(msg.id)) {
             const p = this.pending.get(msg.id);
             this.pending.delete(msg.id);
-            if (msg.error) p.reject(new Error(`${msg.error.message ?? 'CDP error'} (${msg.error.code})`));
+            if (msg.error) p.reject(new Error(`${p.method || 'CDP'}: ${msg.error.message ?? 'CDP error'} (${msg.error.code})`));
             else p.resolve(msg.result ?? {});
           } else if (msg.method) {
             if (msg.method === 'Page.frameNavigated' || msg.method === 'Page.loadEventFired') {
@@ -93,7 +93,7 @@ export class CdpView {
     if (this.closed || this.ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error('CDP websocket not open'));
     const id = ++this.seq;
     const promise = new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve, reject, method });
       try {
         this.ws.send(JSON.stringify({ id, method, params }));
       } catch (e) {
@@ -171,9 +171,10 @@ export class CdpView {
 
   get mouse() {
     let last = { x: 0, y: 0, buttons: 0 };
-    const send = (type, extra) => this.send('Input.dispatchMouseEvent', { button: 'left', buttons: last.buttons, ...extra });
+    /* CDP Input.dispatchMouseEvent 的 x/y 是 integer：标尺高度为奇数时中心 y 会带 .5，必须取整否则 -32602 */
+    const send = (type, extra) => this.send('Input.dispatchMouseEvent', { type, button: 'left', buttons: last.buttons, ...extra, x: Math.round(extra.x), y: Math.round(extra.y) });
     return {
-      move: async (x, y) => { last = { ...last, x, y }; await send('mouseMoved', { x, y }); },
+      move: async (x, y) => { last = { ...last, x, y }; await send('mouseMoved', { x: Math.round(x), y: Math.round(y) }); },
       down: async () => { last.buttons = 1; await send('mousePressed', { ...last, clickCount: 1, buttons: 1 }); },
       up: async () => { last.buttons = 0; await send('mouseReleased', { ...last, clickCount: 1, buttons: 0 }); },
     };
@@ -266,3 +267,4 @@ export async function attachProjectView(cdp, timeoutMs = 60_000) {
     await sleep(200);
   }
 }
+

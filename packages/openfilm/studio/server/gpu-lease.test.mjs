@@ -127,7 +127,7 @@ test("'always' hands the card back as soon as a picture is done", async () => {
   assert.equal(leaseHolder(), '', 'the card is free again');
 });
 
-test("'always' gives ACE a cooling-off minute instead of a cold start between candidates", async () => {
+test("ACE keeps warm after a job and hands the card over immediately when ComfyUI asks", async () => {
   const { calls } = harness({ mode: 'always' });
   disposeEngineLease();
   await claimEngine('ace');
@@ -138,6 +138,17 @@ test("'always' gives ACE a cooling-off minute instead of a cold start between ca
   await claimEngine('comfy');
   assert.deepEqual(calls, ['ace']);
   assert.equal(leaseHolder(), 'comfy');
+  disposeEngineLease();
+});
+
+test('ACE dynamic warm keep follows configured idleMs instead of a fixed 60s cooldown', async () => {
+  const { calls } = harness({ mode: 'always', idleMs: 120 });
+  disposeEngineLease();
+  await claimEngine('ace');
+  const done = await finishJob('ace');
+  assert.equal(done.released, false, 'still warm right after job');
+  await new Promise((r) => setTimeout(r, 320));
+  assert.deepEqual(calls, ['ace'], 'unloaded once configured idleMs elapsed, not held for a fixed minute');
   disposeEngineLease();
 });
 

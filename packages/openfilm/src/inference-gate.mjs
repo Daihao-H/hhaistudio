@@ -67,4 +67,24 @@ export function createInferenceGate() {
   }
   return {enter,run,snapshot:budget.snapshot};
 }
-export const inferenceGate = createInferenceGate();
+import { globalResourceBroker } from './resource-broker.mjs';
+
+const localInferenceGate = createInferenceGate();
+export const inferenceGate = {
+  /** @param {string} kind @param {ReturnType<typeof allocation>} [cost] @param {AbortSignal} [signal] */
+  enter(kind, cost = allocation(kind), signal) {
+    const broker = globalResourceBroker();
+    if (broker) return broker.acquire(kind, cost, { signal }).then((release) => release);
+    return localInferenceGate.enter(kind, cost, signal);
+  },
+  /** @template T @param {string} kind @param {ReturnType<typeof allocation>} cost @param {AbortSignal | undefined} signal @param {() => Promise<T>} task */
+  run(kind, cost, signal, task) {
+    const effective = cost ?? allocation(kind);
+    const broker = globalResourceBroker();
+    if (broker) return broker.acquire(kind, effective, { signal }).then(async (release) => { try { return await task(); } finally { release(); } });
+    return localInferenceGate.run(kind, effective, /** @type {AbortSignal} */ (signal), task);
+  },
+  snapshot() {
+    return (globalResourceBroker() ?? localInferenceGate).snapshot();
+  },
+};

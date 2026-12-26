@@ -70,7 +70,7 @@ export function readableLink(root, abs) {
 
 /* Some Windows shares accept ordinary files but refuse reparse points. Keep those links in the project metadata.
    A project from elsewhere still cannot approve a source: that permission lives in Studio's local links.json. */
-/** @typedef {{ name: string, to: string, directory: boolean, added: number }} MediaReference */
+/** @typedef {{ name: string, to: string, directory: boolean, added: number, size?: number, mtimeMs?: number }} MediaReference */
 /** @type {Map<string, { stamp: string, entries: MediaReference[] }>} */
 const references = new Map();
 /** @type {MediaReference[]} */

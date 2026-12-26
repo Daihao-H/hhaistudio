@@ -4,9 +4,10 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { pipeline } from 'node:stream';
-import { createReadStream, readFileSync, realpathSync, statSync } from 'node:fs';
+import { createReadStream, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { chromium } from 'playwright-core';
 import { DEFAULT_STAGE, FILM_FILE, readFilmFile } from './film-doc.mjs';
 import { readableLink, referenceSource } from './media-links.mjs';
@@ -515,6 +516,36 @@ const deviceOf = (/** @type {string} */ renderer) => {
   return id ? parseInt(id[1], 16) : null;
 };
 
+/** 从 ANGLE renderer 字符串提取缓存键（device id + 驱动版本，不含随机后缀）。 @param {string} renderer */
+export function angleCacheKey(renderer) {
+  if (!renderer || renderer === 'none' || SOFTWARE_GL.test(renderer)) return 'software-or-none';
+  const dev = /\(0x([0-9a-f]+)\)/i.exec(renderer)?.[1] || '';
+  const ver = /(\d+\.\d+\.\d+\.\d+)/.exec(renderer)?.[1] || '';
+  const vendor = /nvidia|amd|intel|qualcomm/i.exec(renderer)?.[0]?.toLowerCase() || '';
+  return `${vendor}:${dev}:${ver}:${dev || ver ? '' : renderer.slice(0, 60)}`;
+}
+
+/** 读缓存的 ANGLE 选择（坏文件返回 null）。 @param {string} [file] @returns {{ key: string, angle: string[] } | null} */
+export function readAngleCache(file) {
+  if (!file) return null;
+  try {
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    if (raw && typeof raw.key === 'string' && Array.isArray(raw.angle) && raw.angle.every((a) => typeof a === 'string')) return { key: raw.key, angle: raw.angle };
+  } catch { /* 无缓存或损坏 */ }
+  return null;
+}
+
+/** 写缓存的 ANGLE 选择（原子改名，失败静默忽略）。 @param {string} [file] @param {{ key: string, angle: string[] }} entry */
+export function writeAngleCache(file, entry) {
+  if (!file) return;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(entry)}\n`);
+    renameSync(tmp, file);
+  } catch { /* 缓存写不了不影响功能 */ }
+}
+
 /**
  * Windows: headless Chromium picks no ANGLE backend by itself and draws WebGL with SwiftShader, on the CPU. Vulkan
  * reaches the GPU (on a laptop with two, the discrete one: d3d11 and gl take the integrated one). A virtual machine, a
@@ -526,8 +557,9 @@ const deviceOf = (/** @type {string} */ renderer) => {
  * when it shows them. When none does, the default.
  * @param {(browser: import('playwright-core').Browser) => Promise<string>} [renderer]
  * @param {(browser: import('playwright-core').Browser) => Promise<boolean>} [presents]
+ * @param {{ cacheFile?: string }} [options]
  */
-export function vulkanFirst(renderer = rendererOf, presents = presentsVideo) {
+export function vulkanFirst(renderer = rendererOf, presents = presentsVideo, options = {}) {
   /** @type {Promise<string[]> | null} what every browser after the first is opened with */
   let chosen = null;
   /* false once a film's videos were never seen in Vulkan's browsers (videoNotShown): its check is not trusted again */
@@ -537,7 +569,26 @@ export function vulkanFirst(renderer = rendererOf, presents = presentsVideo) {
     if (chosen) return open(await chosen);
     /** @type {(angle: string[]) => void} */
     let choose = () => {};
-    chosen = new Promise((r) => { choose = r; });
+    const pending = new Promise((r) => { choose = r; });
+    chosen = pending;
+    const cached = readAngleCache(options.cacheFile);
+    if (cached) {
+      /* 命中缓存：直接按缓存参数开一次并核对 GPU/驱动指纹，匹配就不再跑视频呈现探测（省数秒） */
+      const tryBrowser = await open(cached.angle).catch(() => null);
+      const tryGpu = tryBrowser ? await inTime(renderer(tryBrowser), 15_000, 'no renderer').catch(() => 'none') : 'none';
+      const matched = cached.angle.length === 0
+        ? Boolean(tryBrowser) && (tryGpu === 'none' || SOFTWARE_GL.test(tryGpu) || angleCacheKey(tryGpu) === cached.key)
+        : Boolean(tryBrowser) && tryGpu !== 'none' && !SOFTWARE_GL.test(tryGpu) && angleCacheKey(tryGpu) === cached.key;
+      if (matched && tryBrowser) {
+        choose(cached.angle);
+        return tryBrowser;
+      }
+      await tryBrowser?.close().catch(() => {});
+    }
+    const chooseAndSave = (/** @type {string[]} */ angle, /** @type {string} */ gpuStr) => {
+      choose(angle);
+      writeAngleCache(options.cacheFile, { key: angleCacheKey(gpuStr), angle });
+    };
     const read = (/** @type {import('playwright-core').Browser} */ b) => inTime(renderer(b), 30_000, 'no renderer').catch(() => 'none');
     const shows = (/** @type {import('playwright-core').Browser} */ b) => inTime(presents(b), 30_000, '').catch(() => true);
     const vulkan = ['--use-angle=vulkan'];
@@ -545,11 +596,11 @@ export function vulkanFirst(renderer = rendererOf, presents = presentsVideo) {
     const gpu = browser ? await read(browser) : 'none';
     if (!browser || gpu === 'none' || SOFTWARE_GL.test(gpu)) {
       await browser?.close().catch(() => {});
-      choose([]);
+      chooseAndSave([], gpu);
       return open([]);
     }
     if (vulkanVideo && await shows(browser)) {
-      choose(vulkan);
+      chooseAndSave(vulkan, gpu);
       return browser;
     }
     await browser.close().catch(() => {});
@@ -561,7 +612,7 @@ export function vulkanFirst(renderer = rendererOf, presents = presentsVideo) {
     let directShows = null;
     const directShown = async () => (directShows ??= Boolean(direct) && await shows(/** @type {import('playwright-core').Browser} */ (direct)));
     if (deviceOf(gpu) != null && deviceOf(directGpu) === deviceOf(gpu) && await directShown()) {
-      choose(d3d11);
+      chooseAndSave(d3d11, directGpu);
       return /** @type {import('playwright-core').Browser} */ (direct);
     }
     /* then Vulkan with videos decoded on the CPU: pages stay on its GPU, the discrete one on a laptop with two (#64) */
@@ -569,17 +620,17 @@ export function vulkanFirst(renderer = rendererOf, presents = presentsVideo) {
     const cpu = await open(decoded).catch(() => null);
     if (cpu && await shows(cpu)) {
       await direct?.close().catch(() => {});
-      choose(decoded);
+      chooseAndSave(decoded, gpu);
       return cpu;
     }
     await cpu?.close().catch(() => {});
     /* then Direct3D on the other GPU, still not the CPU */
     if (direct && directGpu !== 'none' && !SOFTWARE_GL.test(directGpu) && await directShown()) {
-      choose(d3d11);
+      chooseAndSave(d3d11, directGpu);
       return direct;
     }
     await direct?.close().catch(() => {});
-    choose([]);
+    chooseAndSave([], directGpu || gpu);
     return open([]);
   };
   /**
@@ -591,11 +642,14 @@ export function vulkanFirst(renderer = rendererOf, presents = presentsVideo) {
     if (!was || was.join() !== '--use-angle=vulkan') return false;
     vulkanVideo = false;
     chosen = null;
+    try { if (options.cacheFile) rmSync(options.cacheFile, { force: true }); } catch { /* 忽略 */ }
     return true;
   };
   return pick;
 }
-const onWindows = vulkanFirst();
+const onWindows = vulkanFirst(rendererOf, presentsVideo, {
+  cacheFile: join(process.env.OPENFILM_HOME || join(homedir(), '.hhai-studio'), 'render-angle.json'),
+});
 
 /** A film's video frames were never seen (FilmPage.seek): on Windows, browsers opened from now on show video another way. */
 export const videoNotShown = () => (process.platform === 'win32' ? onWindows.videoNotShown() : Promise.resolve(false));

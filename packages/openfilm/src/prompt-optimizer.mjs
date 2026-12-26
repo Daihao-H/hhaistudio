@@ -26,6 +26,8 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { isNetworkDrive } from '../studio/server/weight-cache.mjs';
+import { globalResourceBroker } from './resource-broker.mjs';
+import { assignToEngineJob } from './job-guard/job-guard.mjs';
 
 /**
  * Studio 的 home 目录：与 Studio 其它模块一致先看 `OPENFILM_HOME`（正式版 / dev / preview 各用各的），
@@ -368,9 +370,48 @@ const GH_MIRRORS = ['https://gh-proxy.com/', ''];
 /** @type {{ phase: 'server' | 'model' | 'unpack' | 'done' | 'failed' | 'idle', done: number, total: number, error?: string } | null} */
 let job = null;
 
-/** 跑着的那个子进程，和它的端口。 */
-/** @type {{ child: import('node:child_process').ChildProcess, port: number, log: string, ready: Promise<unknown> } | null} */
+/** 跑着的那个子进程（adopt 的旧实例 child 为 null，用 pid 管理），和它的端口。 */
+/** @type {{ child: import('node:child_process').ChildProcess | null, pid: number, port: number, log: string, ready: Promise<unknown>, adopted?: boolean } | null} */
 let running = null;
+/** Studio 重启 detach 时置 true：进程退出钩子不再杀 llama-server，留给新 Studio 接管。 */
+let keepAliveOnExit = false;
+
+/** 只有非测试注入（未传 deps.spawn / deps.fetch）才读写 llama-server.json，避免单测污染真实 home。 @param {Record<string, any>} [deps] */
+function persistRuntime(deps = {}) {
+  return Object.keys(deps).length === 0 && process.env.HHAI_PROMPT_NO_STATE !== '1';
+}
+function llamaRuntimeFile() {
+  return join(studioHomeDir(), 'llama-server.json');
+}
+/** @param {any} entry */
+function writeLlamaRuntime(entry) {
+  try {
+    mkdirSync(studioHomeDir(), { recursive: true });
+    writeFileSync(llamaRuntimeFile(), `${JSON.stringify({ pid: entry.pid, port: entry.port, startedAt: Date.now() })}\n`);
+  } catch { /* 写失败不影响运行 */ }
+}
+function clearLlamaRuntime() {
+  try { rmSync(llamaRuntimeFile(), { force: true }); } catch { /* 无文件 */ }
+}
+/** 新 Studio 启动后尝试接管上一个 Studio 留下的 llama-server（健康检查通过才认，不然自己重新起）。 @param {Record<string, any>} deps @param {typeof fetch} fetchImpl */
+async function adoptLlama(deps, fetchImpl) {
+  if (!persistRuntime(deps)) return null;
+  try {
+    const saved = JSON.parse(readFileSync(llamaRuntimeFile(), 'utf8'));
+    const pid = Number(saved?.pid), port = Number(saved?.port);
+    if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(port) || port <= 0) return null;
+    try { process.kill(pid, 0); } catch { return null; }
+    const response = await fetchImpl(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1500) });
+    if (!response.ok) return null;
+    const body = await response.json().catch(() => ({}));
+    if (body?.status !== 'ok' && body?.status !== 'no slot available') return null;
+    const entry = { child: null, pid, port, log: '', ready: Promise.resolve(), adopted: true };
+    running = entry;
+    globalResourceBroker()?.reportWarm('llama-prompt', 1800);
+    ensureExitHook();
+    return entry;
+  } catch { return null; }
+}
 /** 空闲多久自己关掉（毫秒）：十分钟没人问就不占显存。 */
 const IDLE_MS = 10 * 60 * 1000;
 /** @type {NodeJS.Timeout | null} */
@@ -662,10 +703,12 @@ export function promptInstall() {
   return promptState();
 }
 
-/** 一个空闲端口：从 8188 往上试（和 ComfyUI 的默认端口错开）。 */
+/** 一个空闲端口：从 39200 往上试（彻底避开 ComfyUI 默认 8188 端口段）。 */
 async function freePort() {
   const net = await import('node:net');
-  for (let port = 8188; port < 8230; port += 1) {
+  /* 旧端口段 8188–8230 与 ComfyUI 默认 8188 完全重叠：先起的 llama-server 把 8188 占掉后 ComfyUI 就起不来。
+     改到独立高位段 39200–39399（调用方测试注入 deps.freePort 时仍走注入）。 */
+  for (let port = 39200; port < 39400; port += 1) {
     const open = await new Promise((resolve) => {
       const server = net.createServer();
       server.once('error', () => resolve(false));
@@ -678,7 +721,7 @@ async function freePort() {
 }
 
 /** 正在启动的那一份共享 Promise：并发的 promptChat / start 只起一个 llama-server。 */
-/** @type {Promise<{ child: import('node:child_process').ChildProcess, port: number, log: string, ready: Promise<unknown> }> | null} */
+/** @type {Promise<{ child: import('node:child_process').ChildProcess | null, pid: number, port: number, log: string, ready: Promise<unknown>, adopted?: boolean }> | null} */
 let starting = null;
 
 /** @param {{ spawn?: typeof spawn, fetch?: typeof fetch, freePort?: () => Promise<number>, pollMs?: number, timeoutMs?: number }} deps */
@@ -695,8 +738,8 @@ async function launch(deps) {
   } catch (error) {
     throw new Error(`llama-server 启动失败：${error instanceof Error ? error.message : String(error)}`);
   }
-  /** @type {{ child: import('node:child_process').ChildProcess, port: number, log: string, ready: Promise<unknown> }} */
-  const entry = { child, port, log: '', ready: Promise.resolve() };
+  /** @type {{ child: import('node:child_process').ChildProcess | null, pid: number, port: number, log: string, ready: Promise<unknown>, adopted?: boolean }} */
+  const entry = { child, pid: Number(child.pid) || 0, port, log: '', ready: Promise.resolve() };
   const keep = (/** @type {unknown} */ chunk) => { entry.log = (entry.log + String(chunk)).slice(-4000); };
   child.stdout?.on('data', keep);
   child.stderr?.on('data', keep);
@@ -717,7 +760,11 @@ async function launch(deps) {
     failEarly(new Error(`llama-server 启动后退出了（代码 ${code}）${entry.log ? `：${entry.log.trim().split('\n').slice(-3).join(' / ')}` : ''}`));
   });
   running = entry;
+  keepAliveOnExit = false;
+  globalResourceBroker()?.reportWarm('llama-prompt', 1800);
   ensureExitHook();
+  void assignToEngineJob(child);
+  if (persistRuntime(deps)) writeLlamaRuntime(entry);
   const started = Date.now();
   const until = started + timeoutMs;
   const poll = (async () => {
@@ -781,7 +828,7 @@ export function start(options = {}) {
     }), signal);
   }
   if (!starting) {
-    const p = launch(deps);
+    const p = (async () => (await adoptLlama(deps, deps.fetch ?? globalThis.fetch)) ?? launch(deps))();
     starting = p;
     const clear = () => { if (starting === p) starting = null; };
     p.then(clear, clear);
@@ -790,6 +837,7 @@ export function start(options = {}) {
 }
 
 /** 杀子进程并带上它的子进程树（Windows 下 llama-server 可能带辅助进程；taskkill 失败退回 child.kill）。 */
+/** @param {any} child */
 function killProcessTree(child) {
   if (!child) return;
   try {
@@ -811,7 +859,9 @@ function ensureExitHook() {
   process.on('exit', () => {
     const entry = running;
     running = null;
-    if (entry?.child) killProcessTree(entry.child);
+    if (keepAliveOnExit || !entry) return;
+    const target = entry.child ?? { pid: entry.pid, kill: (/** @type {any} */ sig) => process.kill(entry.pid, sig) };
+    killProcessTree(target);
   });
 }
 
@@ -820,17 +870,26 @@ function ensureExitHook() {
  * 杀掉并尽量等它真正退出（最多约 2 s）再 resolve，调用方 `await stop()` 后显存已释放；假 child（无真实 pid）立即 resolve。
  */
 export function stop() {
+  keepAliveOnExit = false;
+  clearLlamaRuntime();
+  globalResourceBroker()?.clearWarm('llama-prompt');
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   const entry = running;
   running = null;
   starting = null;
   if (!entry) return Promise.resolve({ ok: true });
+  if (!entry.child) {
+    if (Number.isInteger(entry.pid) && entry.pid > 0) {
+      killProcessTree({ pid: entry.pid, kill: (/** @type {any} */ sig) => process.kill(entry.pid, sig) });
+    }
+    return Promise.resolve({ ok: true });
+  }
   const child = entry.child;
   if (!Number.isInteger(child.pid) || child.exitCode != null || child.signalCode != null) {
     killProcessTree(child);
     return Promise.resolve({ ok: true });
   }
-  const exited = new Promise((resolve) => {
+  const exited = new Promise((/** @type {(value?: unknown) => void} */ resolve) => {
     if (typeof child.once !== 'function') { resolve(); return; }
     const done = () => { clearTimeout(timer); resolve(); };
     const timer = setTimeout(done, 2000);
@@ -838,6 +897,19 @@ export function stop() {
   });
   killProcessTree(child);
   return exited.then(() => ({ ok: true }));
+}
+
+/**
+ * Studio 重启时脱离 llama-server 而不杀它（由 llama-server.json 供下一个 Studio adopt）。
+ * 只有主进程真退出（keepEngines: false）才会走 stop() 或退出钩子把它清掉。
+ */
+export function detach() {
+  keepAliveOnExit = true;
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+  const port = running?.port ?? null;
+  running = null;
+  starting = null;
+  return { ok: true, kept: port != null, port };
 }
 
 /** 空闲就自己关：下一次问的时候重新起（冷启动 2–4 秒，能接受，换来不常驻显存）。 */
@@ -903,7 +975,7 @@ export function systemPromptFor(kind) {
 
 /** 合并多个 AbortSignal（任一触发即触发），Node 18+ 通用。 @param {(AbortSignal | undefined)[]} signals */
 export function combineSignals(signals) {
-  const list = signals.filter(Boolean);
+  const list = /** @type {AbortSignal[]} */ (signals.filter(Boolean));
   if (!list.length) return undefined;
   if (list.length === 1) return list[0];
   if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);

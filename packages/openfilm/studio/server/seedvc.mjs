@@ -18,6 +18,7 @@
  * weights), `runtime.json` (where its Python is).
  */
 import { execFile, spawn } from 'node:child_process';
+import { assignToEngineJob } from '../../src/job-guard/job-guard.mjs';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { readPrefs, writePrefs } from './prefs.mjs';
@@ -279,6 +280,7 @@ function spawnSidecar(folder, python, runtime, port) {
   }
   own.pid = child.pid ?? null;
   own.child = child;
+  void assignToEngineJob(child);
   logLine('started ' + python + ' --port ' + port + ' (pid ' + (child.pid ?? '?') + ')');
   for (const stream of [child.stdout, child.stderr]) {
     stream?.setEncoding('utf8');

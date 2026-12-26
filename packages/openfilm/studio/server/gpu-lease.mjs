@@ -21,7 +21,11 @@
  * 这样 moss.mjs / ace-music.mjs 都能 import 它而不形成循环依赖。
  */
 
+import { globalResourceBroker } from '../../src/resource-broker.mjs';
+
 /** @typedef {'comfy' | 'ace' | 'tela'} Engine */
+/** @type {Record<string, number>} */
+const WARM_ESTIMATE_MB = { comfy: 8000, ace: 9000 };
 /** @type {Engine[]} */
 export const ENGINES = ['comfy', 'ace', 'tela'];
 
@@ -64,6 +68,11 @@ export function bindEngineLease(bindings = {}) {
   if (bindings.log) logger = bindings.log;
   if (bindings.mode) modeOf = bindings.mode;
   if (bindings.idleMs) idleMsOf = bindings.idleMs;
+  const broker = globalResourceBroker();
+  if (broker) {
+    broker.registerEvictor('comfy', async () => { await releaseEngine('comfy'); });
+    broker.registerEvictor('ace', async () => { await releaseEngine('ace'); });
+  }
 }
 
 /** 卡片现在租给谁（'' 表示空着）。 @returns {Engine | ''} */
@@ -90,6 +99,10 @@ export function engineOfKind(kind, engine) {
   return 'comfy';
 }
 
+function reportWarmToBroker(/** @type {Engine} */ engine) {
+  globalResourceBroker()?.reportWarm(engine, WARM_ESTIMATE_MB[engine] ?? 6000);
+}
+
 /** 取消某个引擎还没到点的空闲卸载。 @param {Engine} engine */
 function cancelIdle(engine) {
   const timer = idleAt.get(engine);
@@ -102,6 +115,7 @@ function cancelIdle(engine) {
  * @param {Engine} engine @param {number} [ms] 省略时用 prefs.mossIdleReleaseMs（'idle' 档） */
 function scheduleIdle(engine, ms) {
   cancelIdle(engine);
+  reportWarmToBroker(engine);
   const hook = idleHooks[engine];
   if (hook) { hook(); return; }
   const wait = ms ?? Number(idleMsOf());
@@ -116,13 +130,9 @@ function scheduleIdle(engine, ms) {
   idleAt.set(engine, timer);
 }
 
-/**
- * ACE 的「跑完就卸」先留这么久。ACE 没有只卸模型的接口（docs/API.md：只有 `/api/shutdown`），
- * 卸显存＝把服务停掉，下一次要从头起（本机冷启 90 s 以上，任务书 T3 把权重挪到 NVMe 之后约 30 s）；
- * 而一次生成是连着发两条候选的，立刻停会变成两条歌各付一次冷启。这一分钟里任何出图/视频任务 claim 时
- * 都会把它真正停掉，所以不会和别人抢显存——只是空转一分钟才把显存还回去。
- */
-const ACE_COOLDOWN_MS = 60_000;
+/* ACE 动态保温（用户拍板）：'always' 档不再机械等固定 60 s 冷却就关服，而是按 prefs.mossIdleReleaseMs 保温——
+ * 空档没有别的引擎来抢卡就一直留着热模型（免掉 30 s～90 s 冷启）；一旦出图/视频/Tela 来 claim，
+ * claimEngine 立刻把它真正停掉再交接（绝不和别人同时占显存）。若用户在设置里把空闲释放调短，保温也跟着变短。 */
 
 /**
  * All ownership changes, including idle timers, share the claim queue.
@@ -156,6 +166,7 @@ async function unloadEngine(engine) {
   cancelIdle(engine);
   const unload = unloaders[engine];
   if (!unload) return { released: false, reason: 'no-unloader' };
+  globalResourceBroker()?.clearWarm(engine);
   try {
     const said = await unload();
     const box = said && typeof said === 'object' ? /** @type {{ released?: unknown, reason?: unknown }} */ (said) : null;
@@ -209,13 +220,13 @@ export async function finishJob(engine) {
   if (engine === 'tela') { await releaseEngine('tela'); return { released: true, mode }; }
   if (mode === 'never') return { released: false, mode };
   if (mode === 'idle') { scheduleIdle(engine); return { released: false, mode } }
-  /* 'always'：出图/视频当下就卸（ComfyUI 的 /free 只清显存，进程还在，下一张只付加载）；ACE 按上面的冷却走 */
-  if (engine === 'ace') { scheduleIdle('ace', ACE_COOLDOWN_MS); return { released: false, mode } }
+  /* 'always'：ComfyUI 的 /free 只清显存、当下就卸；ACE 改动态保温，有重任务抢卡时由 claimEngine 立即卸载 */
+  if (engine === 'ace') { scheduleIdle('ace', idleMsOf()); return { released: false, mode } }
   return { ...(await releaseEngine(engine)), mode };
 }
 
 /** 进程退出前把计时器清干净（dispose 用）。 */
 export function disposeEngineLease() {
-  for (const engine of ENGINES) cancelIdle(engine);
+  for (const engine of ENGINES) { cancelIdle(engine); globalResourceBroker()?.clearWarm(engine); }
   holder = '';
 }

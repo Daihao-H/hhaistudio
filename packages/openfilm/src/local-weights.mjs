@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanLibrary, scanWeights } from '../studio/server/sfx-weights.mjs';
+import { createLibraryLocator } from './library-locator.mjs';
 
 /** The weight folder named in the environment. */
 const ENV_ROOTS = 'HHAI_SFX_WEIGHTS';
@@ -89,14 +90,26 @@ const isFolder = (path) => { try { return statSync(path).isDirectory(); } catch 
 const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
 
 /** The folders the person kept in Studio's preferences: the sfx weight roots, the (old) model root/folders, and (v04 B) each kind's own root/folders. */
+/** @type {ReturnType<typeof createLibraryLocator> | null} */
+let locatorForHome = null;
+let locatorHome = '';
+/** @param {string} home */
+function weightsLocator(home) {
+  if (locatorForHome && locatorHome === home) return locatorForHome;
+  locatorHome = home;
+  locatorForHome = createLibraryLocator({ stateFile: join(home, 'library-locator.json') });
+  return locatorForHome;
+}
+
 function prefsRoots() {
   /* prefs.mjs keeps Studio's own fields and drops the ones it does not know, so its file is read as it is */
   const home = process.env.OPENFILM_HOME || join(homedir(), '.hhai-studio');
+  const loc = weightsLocator(home);
   let prefs = null;
   try { prefs = JSON.parse(readFileSync(join(home, 'prefs.json'), 'utf8')); } catch { return { kept: [], modelRoot: null, folders: [], byKind: /** @type {Record<string, { root: string | null, folders: string[] }>} */ ({}) }; }
   const p = /** @type {{ sfxWeightRoots?: unknown, modelRoot?: unknown, modelFolders?: unknown, modelFoldersByKind?: unknown } | null} */ (prefs && typeof prefs === 'object' && !Array.isArray(prefs) ? prefs : null);
-  const paths = (/** @type {unknown} */ v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).map((x) => resolve(/** @type {string} */ (x).trim())) : []);
-  const abs = (/** @type {unknown} */ v) => (typeof v === 'string' && isAbsolute(v) ? resolve(v) : null);
+  const paths = (/** @type {unknown} */ v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).map((x) => resolve(loc.resolveExisting(/** @type {string} */ (x).trim()))) : []);
+  const abs = (/** @type {unknown} */ v) => (typeof v === 'string' && isAbsolute(v) ? resolve(loc.resolveExisting(v)) : null);
   /** @type {Record<string, { root: string | null, folders: string[] }>} */
   const byKind = {};
   const raw = p?.modelFoldersByKind;

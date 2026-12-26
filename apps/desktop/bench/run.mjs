@@ -47,3 +47,5 @@ const out = join(here, 'results', `${values.label}.json`);
 writeFileSync(out, `${JSON.stringify(results, null, 2)}\n`);
 console.log(report(results));
 console.log(`\n→ ${out}`);
+/* 场景中途失败时个别 CDP WebSocket 可能还开着，显式退出避免 runner 无限挂住；失败返回非零退出码。 */
+process.exit(results.runs.some((r) => r?.error) ? 1 : 0);

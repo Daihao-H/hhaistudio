@@ -44,6 +44,8 @@
     "./skills-cli": "./src/skills-cli.mjs",
     "./studio": "./studio/server/server.mjs",
     "./desktop-account": "./studio/server/account.mjs",
+    "./locations": "./src/locations.mjs",
+    "./control-pipe": "./src/control-pipe.mjs",
     "./studio-ui/*": "./studio/ui/src/*",
     "./package.json": "./package.json"
   },

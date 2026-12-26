@@ -636,7 +636,7 @@ export async function bringIn(root, into, paths, mode, { anywhere = false, platf
         catch (e) {
           const code = /** @type {NodeJS.ErrnoException} */ (e).code;
           if (platform !== 'win32' || !rel.startsWith('assets/') || !['UNKNOWN', 'EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL', 'ENOSYS', 'EXDEV'].includes(code ?? '')) throw e;
-          changeMediaReferences(root, (entries) => [...entries, { name: rel, to: from, directory: info.isDirectory(), added: Date.now() }]);
+          changeMediaReferences(root, (entries) => [...entries, { name: rel, to: from, directory: info.isDirectory(), added: Date.now(), size: info.size, mtimeMs: info.mtimeMs }]);
         }
         return rel;
       }));

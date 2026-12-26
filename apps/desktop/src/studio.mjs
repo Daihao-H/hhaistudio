@@ -45,6 +45,9 @@ function readAccount(child, { fresh = false } = {}) {
   });
 }
 
+export { createRpcClient } from './studio-rpc.mjs';
+import { createRpcClient } from './studio-rpc.mjs';
+
 /** The Studio `openfilm open` started, if it answers. */
 async function advertised(home) {
   let run;
@@ -87,7 +90,7 @@ async function takeOver(home, log) {
  * @param {{ home: string, port: number, env: Record<string, string>, onOpen: (url: string) => void,
  *           onBrowser: (state: { state: string, message?: string }) => void, onAsk?: AskHandler,
  *           onRelease?: (folder: string) => Promise<void> | void, log: (line: string) => void }} options
- * @returns {Promise<{ origin: string, filmOrigin: string, key: string, child: Electron.UtilityProcess, readAccount: (options?: { fresh?: boolean }) => Promise<any>, prompt: (op: 'state' | 'install' | 'stop', opts?: { timeoutMs?: number }) => Promise<any> }>}
+ * @returns {Promise<{ origin: string, filmOrigin: string, key: string, child: Electron.UtilityProcess, readAccount: (options?: { fresh?: boolean }) => Promise<any>, prompt: (op: 'state' | 'install' | 'stop', opts?: { timeoutMs?: number }) => Promise<any>, rpc: (method: string, params?: any, opts?: { timeoutMs?: number }) => Promise<any> }>}
  */
 function fork({ port, env, onOpen, onBrowser, onAsk, onRelease, log }) {
   return new Promise((resolve, reject) => {
@@ -98,6 +101,7 @@ function fork({ port, env, onOpen, onBrowser, onAsk, onRelease, log }) {
       env: { ...env, OPENFILM_STUDIO_PORT: String(port), OPENFILM_NO_UPDATE_CHECK: '1' },
       stdio: 'pipe',
     });
+    const rpcClient = createRpcClient(child);
     child.stdout?.on('data', (d) => log(String(d)));
     child.stderr?.on('data', (d) => log(String(d)));
     const timer = setTimeout(() => { child.kill(); reject(new Error('Studio did not start in time')); }, START_WAIT_MS);
@@ -106,7 +110,7 @@ function fork({ port, env, onOpen, onBrowser, onAsk, onRelease, log }) {
       if (message?.type === 'ready' && !settled) {
         settled = true;
         clearTimeout(timer);
-        resolve({ origin: message.origin, filmOrigin: message.filmOrigin, key: message.key, child, readAccount: (options) => readAccount(child, options), prompt: (op, opts) => requestPrompt(child, op, opts) });
+        resolve({ origin: message.origin, filmOrigin: message.filmOrigin, key: message.key, child, readAccount: (options) => readAccount(child, options), prompt: (op, opts) => requestPrompt(child, op, opts), rpc: (method, params, opts) => rpcClient.call(method, params, opts) });
       } else if (message?.type === 'failed' && !settled) {
         settled = true;
         clearTimeout(timer);
@@ -157,9 +161,9 @@ export async function startWindowStudio(options) {
   const stopControl = createStopController({
     child: studio.child,
     quitWaitMs: QUIT_WAIT_MS,
-    killTree: (proc) => {
-      /* kill the whole tree on Windows: a stuck Studio may still have llama-server running under it */
-      if (process.platform === 'win32' && proc.pid != null) execFileSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+    killTree: (proc, forRestart) => {
+      /* 真退出整树收掉；重启只杀卡住的 Studio 本体（不带 /T），避免树杀连同重启后要保活的常驻引擎一起带走 */
+      if (process.platform === 'win32' && proc.pid != null) execFileSync('taskkill', ['/pid', String(proc.pid), ...(forRestart ? [] : ['/T']), '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
       else proc.kill();
     },
   });

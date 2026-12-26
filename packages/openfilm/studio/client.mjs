@@ -11,6 +11,7 @@ import { request } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { studioHome, studioKey } from './server/projects.mjs';
+import { callControlPipe, controlPipeAddress, readControlToken } from '../src/control-pipe.mjs';
 
 const MAIN = fileURLToPath(new URL('./server/main.mjs', import.meta.url));
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -187,6 +188,32 @@ export async function ensureStudio(say = () => {}, { fresh = false } = {}) {
 }
 
 /**
+ * 尝试通过桌面控制管道打开工程（同步返回 null 表示管道不可用，由调用方回退 HTTP）。
+ * @param {string | null} folder @param {{ fallback?: number, now?: boolean }} [opts]
+ * @param {{ address?: string, token?: string, home?: string, timeoutMs?: number }} [options]
+ * @returns {Promise<{ project: any, url: string, pages: number } | null>}
+ */
+export async function openViaControlPipe(folder, { fallback = 15, now = false } = {}, options = {}) {
+  if (process.env.OPENFILM_DISABLE_PIPE === '1') return null;
+  /* 单测环境下绝不误连开发者机器上正在运行的真实桌面窗口（显式传 options.address 的测试除外） */
+  if (process.env.NODE_TEST_CONTEXT && !options.address && !process.env.OPENFILM_CONTROL_PIPE) return null;
+  try {
+    const address = options.address || controlPipeAddress();
+    const token = options.token || readControlToken(options.home);
+    if (!token) return null;
+    const result = /** @type {any} */ (await callControlPipe({
+      address, token, method: 'project.open',
+      params: { ...(folder != null ? { path: resolve(folder) } : {}), fallback, now },
+      timeoutMs: options.timeoutMs ?? 2500,
+    }));
+    if (!result || typeof result.url !== 'string') return null;
+    return { project: result.project ?? null, url: result.url, pages: Number(result.pages) || 0 };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * `openfilm update`: the newest openfilm, and Studio on it. This one is the newest, or the newest is run to do it
  * (`npx -y openfilm@<latest> update` fetches it); then a Studio on an older one is started again on it once it is
  * idle, and the pages open on it come back on the new version. The desktop app's Studio updates with the app, and a
@@ -227,6 +254,9 @@ export async function updateOpenfilm(say = () => {}) {
  * @param {string | null} folder @param {{ fallback?: number, now?: boolean, say?: (line: string) => void }} [options]
  */
 export async function openInStudio(folder, { fallback = 15, now = false, say } = {}) {
+  /* 优先直连桌面窗口的控制管道（切桌面标签页，不弹外部浏览器）；桌面没开则回退原有 HTTP Studio */
+  const viaPipe = await openViaControlPipe(folder, { fallback, now });
+  if (viaPipe) return viaPipe;
   /* the running one when it answers and is this version: starting it afresh would drop every page open on it (and the
      person's own work there) each time an agent opens a project; one that does not answer is started anew */
   const run = await ensureStudio(say);

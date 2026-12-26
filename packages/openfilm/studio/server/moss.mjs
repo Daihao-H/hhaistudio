@@ -20,6 +20,7 @@
  * line in Chinese with what to do; Python's traceback stays in `~/.hhai-studio/logs/moss.log`.
  */
 import { execFile, spawn } from 'node:child_process';
+import { assignToEngineJob } from '../../src/job-guard/job-guard.mjs';
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -445,8 +446,28 @@ const MODEL_LINKS = [['3D/unirig', 'unirig'], ['3D/mia', 'mia']];
  * @param {string} root
  * @returns {Array<{ at: string, cats: string[] }>}
  */
+/** @type {Map<string, { at: number, list: Array<{ at: string, cats: string[], preferred?: boolean }> }>} */
+const modelSectionsCache = new Map();
+const MODEL_SECTIONS_TTL_MS = 15000;
+
+/** @param {string} root */
 function modelSections(root) {
   const prefs = readPrefs();
+  const stamp = JSON.stringify([root, prefs.modelRoot, prefs.libraryRoot, prefs.modelFolders, prefs.imageWeightRoots, prefs.weightCacheGB]);
+  const key = root + '|' + stamp;
+  const hit = modelSectionsCache.get(key);
+  if (hit && Date.now() - hit.at < MODEL_SECTIONS_TTL_MS) return hit.list;
+  const list = computeModelSections(root, prefs);
+  if (modelSectionsCache.size > 16) modelSectionsCache.clear();
+  modelSectionsCache.set(key, { at: Date.now(), list });
+  return list;
+}
+
+/**
+ * @param {string} root @param {ReturnType<typeof readPrefs>} prefs
+ * @returns {Array<{ at: string, cats: string[], preferred?: boolean }>}
+ */
+function computeModelSections(root, prefs) {
   const isSvc = (/** @type {string} */ p) => { try { return isServiceInstall(p); } catch { return false; } };
   /** @type {string[]} */
   const roots = [];
@@ -508,6 +529,7 @@ function cacheWorthIt() {
 }
 
 /** 纯判定：`HHAI_WEIGHT_CACHE=0/1` 强制开关优先；未指定时只有权重根含网络卷才值得预热缓存层。 */
+/** @param {string | undefined} envValue @param {boolean} hasNetworkRoot */
 export function weightCacheWorthIt(envValue, hasNetworkRoot) {
   if (envValue === '0') return false;
   if (envValue === '1') return true;
@@ -901,6 +923,7 @@ function spawnSidecar(folder, python, port, weightsRoot, smartMemory = false) {
   }
   own.pid = child.pid ?? null;
   own.child = child;
+  void assignToEngineJob(child);
   logLine(`started ${python} --port ${port} (pid ${child.pid ?? '?'}) smartMemory=${smartMemory}`);
   for (const stream of [child.stdout, child.stderr]) {
     stream?.setEncoding('utf8');

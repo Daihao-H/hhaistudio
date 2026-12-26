@@ -26,10 +26,12 @@ export function restartDelay(last, ran) {
 export function createStopController({ child, killTree, quitWaitMs = 10_000 }) {
   let quitting = false;
   let stopping = null;
+  let lastForRestart = false;
   const killFallback = () => {
-    try { killTree(child); } catch { try { child.kill(); } catch { /* gone */ } }
+    try { killTree(child, lastForRestart); } catch { try { child.kill(); } catch { /* gone */ } }
   };
   const stop = (forRestart = false) => {
+    lastForRestart = forRestart;
     if (!forRestart) quitting = true;
     if (stopping) return stopping;
     stopping = new Promise((done) => {
@@ -40,7 +42,7 @@ export function createStopController({ child, killTree, quitWaitMs = 10_000 }) {
       }, quitWaitMs);
       child.once('exit', () => { clearTimeout(timer); done(undefined); });
       try {
-        child.postMessage({ type: 'quit' });
+        child.postMessage({ type: 'quit', keepEngines: forRestart });
       } catch {
         clearTimeout(timer);
         killFallback();

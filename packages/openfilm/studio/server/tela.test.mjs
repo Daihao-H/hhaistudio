@@ -400,10 +400,17 @@ test('generateVideo: multi-ref Ref2VA --ref repeated, VRAM budget from remaining
   const vb = spawns[0].args[spawns[0].args.indexOf('--vram-budget') + 1];
   assert.equal(vb, '8gb', `remaining-free VRAM budget, got ${vb}`);
 
-  // > 3.6 GB still occupied -> vram-busy, never spawns "anyway"
-  resetHooks({ searchDirs: () => [f.ssdDir], vramTotal: async () => 12287, vramUsed: async () => 5000, vramWaitMs: 0, spawn: () => { throw new Error('must not spawn'); } });
+  // 12GB 卡被外部吃掉 8GB 后剩余不够最小预算（约 3GB 可用）-> vram-busy, never spawns "anyway"
+  resetHooks({ searchDirs: () => [f.ssdDir], vramTotal: async () => 12287, vramUsed: async () => 8000, vramWaitMs: 0, spawn: () => { throw new Error('must not spawn'); } });
   await assert.rejects(generateVideo({ prompt: 'x', width: 480, height: 288, frames: 5, base: 'tela-fl2va-int8', accel: 'none' }),
-    (e) => e.code === 'vram-busy' && /4\.9 GB/.test(e.message) && /爆显存/.test(e.message));
+    (e) => e.code === 'vram-busy' && /7\.8 GB/.test(e.message) && /爆显存/.test(e.message));
+  assertTmpClean();
+
+  // 24GB 大卡/多屏场景：外部占了 5GB（旧 3.6GB 阈值必误伤），仍有 ~18GB 可用预算 -> 正常按剩余预算出片
+  resetHooks({ searchDirs: () => [f.ssdDir], vramTotal: async () => 24576, vramUsed: async () => 5000, vramWaitMs: 0, spawn: (bin, args) => { const c = fakeChild(52000); spawns.push({ bin, args, child: c }); setImmediate(() => finishFakeOk(c, args)); return c; } });
+  await generateVideo({ prompt: 'wide', width: 480, height: 288, frames: 5, base: 'tela-fl2va-int8', accel: 'none' });
+  const bigVb = spawns.at(-1).args[spawns.at(-1).args.indexOf('--vram-budget') + 1];
+  assert.equal(bigVb, '18gb', `24GB card with 5GB desktop usage gets remaining budget, got ${bigVb}`);
   assertTmpClean();
 
   // Another engine cannot be evicted -> claimEngine fails -> LocalError engine-busy

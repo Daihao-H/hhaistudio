@@ -22,11 +22,15 @@ import { LocalError } from '../../src/local-errors.mjs';
 import { TELA_ACCELS, TELA_BASES, TELA_REF2VA_DIT, TELA_WEIGHTS, telaRecipe } from '../../src/local-tela-engines.mjs';
 import { defaultRun, parseNvidiaSmi } from '../../src/hardware-probe.mjs';
 import { inferenceEnv } from '../../src/inference-gate.mjs';
+import { globalResourceBroker } from '../../src/resource-broker.mjs';
 import { beginTask, endTask, reportTask } from '../../src/task-progress.mjs';
 import { claimEngine, finishJob, leaseState } from './gpu-lease.mjs';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { findFolders, walkFolders } from './discover.mjs';
+import { createLibraryLocator } from '../../src/library-locator.mjs';
+import { planTelaSsdCache } from '../../src/tela-cache-policy.mjs';
+import { statfsSync } from 'node:fs';
 import { studioHome } from './projects.mjs';
 
 const EXE = process.platform === 'win32' ? 'tela.exe' : 'tela';
@@ -90,11 +94,29 @@ function telaFromIndex() {
  * what lets a fresh machine work with no settings at all, as long as the folder was copied somewhere on a local disk.
  * @returns {string}
  */
+let sharedLocator = null;
+/** 进程内共享的库定位器（状态文件放 studioHome/library-locator.json）。 */
+export function libraryLocator() {
+  return (sharedLocator ??= createLibraryLocator({ stateFile: join(studioHome(), 'library-locator.json') }));
+}
+
+/** Tela SSD 热缓存计划：默认上限 24GB，C 盘可用 < 60GB 不写 C 盘（prefs.telaCacheGB / telaCacheDir 可覆盖上限或目录）。 */
+export function telaSsdCachePlan() {
+  const prefs = readPrefs();
+  const rawPrefs = /** @type {Record<string, any>} */ (prefs);
+  /* 只认显式的 Tela 缓存目录 telaCacheDir，不把通用 weightCacheDir 当缓存根（否则会把 w4a4 写进别的引擎共享目录并丢掉 Tela 原热缓存） */
+  const requestedDir = /** @type {string | null} */ (rawPrefs.telaCacheDir || null);
+  const freeGbOf = (/** @type {string} */ p) => { try { const s = statfsSync(p); return (s.bavail * s.bsize) / 1024 ** 3; } catch { return null; } };
+  const dirFree = requestedDir ? freeGbOf(requestedDir) : null;
+  const sysFree = freeGbOf(process.env.SystemDrive ? `${process.env.SystemDrive}\\` : 'C:\\');
+  return planTelaSsdCache({ requestedDir, systemDrive: process.env.SystemDrive || 'C:', cacheDriveFreeGb: dirFree, systemDriveFreeGb: sysFree, requestedGb: /** @type {number | null} */ (rawPrefs.telaCacheGB ?? null) });
+}
+
 export function telaFolder() {
   const prefs = readPrefs();
   /** @type {string[]} */
   const candidates = [];
-  if (typeof prefs.telaFolder === 'string' && prefs.telaFolder) candidates.push(prefs.telaFolder);
+  if (typeof prefs.telaFolder === 'string' && prefs.telaFolder) candidates.push(libraryLocator().resolveExisting(prefs.telaFolder));
   const indexed = telaFromIndex();
   if (indexed) candidates.push(indexed);
   const envModels = process.env.TELA_MODELS;
@@ -178,7 +200,7 @@ function mxLibraryRoots() {
   /** @type {string[]} */
   const roots = [];
   for (const v of [prefs.libraryRoot, prefs.modelRoot]) {
-    if (typeof v === 'string' && v.trim() && isAbsolute(v.trim())) roots.push(resolve(v.trim()));
+    if (typeof v === 'string' && v.trim() && isAbsolute(v.trim())) roots.push(resolve(libraryLocator().resolveExisting(v.trim())));
   }
   if (folder && basename(folder).toLowerCase() === 'tela') roots.push(dirname(folder));
   return roots;
@@ -194,9 +216,10 @@ function modelDirCandidates() {
   const folder = telaFolder();
   const idxModels = telaIndex().models;
   const prefModels = /** @type {{ telaModelsDir?: unknown }} */ (prefs).telaModelsDir;
+  const resolvedPrefModels = typeof prefModels === 'string' && prefModels.trim() ? libraryLocator().resolveExisting(prefModels.trim()) : '';
   const raw = [
     typeof process.env.TELA_MODELS === 'string' ? process.env.TELA_MODELS.trim() : '',
-    typeof prefModels === 'string' ? prefModels.trim() : '',
+    resolvedPrefModels,
     folder ? join(folder, 'models') : '',
     typeof idxModels === 'string' ? idxModels.trim() : '',
     process.platform === 'win32' ? 'C:\\AI\\tela-models' : '',
@@ -368,7 +391,7 @@ export function telaEnv(extra = {}) {
   return {
     ...inferenceEnv(),
     TELA_MODELS: main,
-    TELA_CACHE: process.env.TELA_CACHE || join(folder, 'cache'),
+    TELA_CACHE: process.env.TELA_CACHE || (() => { const p = telaSsdCachePlan(); return p.enabled && p.dir ? p.dir : join(folder, 'cache'); })(),
     TELA_OUTPUT_DIR: process.env.TELA_OUTPUT_DIR || join(folder, 'output'),
     COMFYUI_MODELS: others[0]?.dir ?? 'off',
     HF_HUB_CACHE: 'off',
@@ -722,6 +745,19 @@ async function executeRender(bin, req, recipe, refs, budgets) {
 }
 
 /**
+ * 纯函数：按剩余真实可用显存算 Tela 流式预算，取代旧的「已占用 > 3.6GB 一刀切」——
+ * 旧规则在多屏 4K 桌面/副屏吃掉 4GB 显存或 24GB 大卡上全是误伤，而 Tela 本来就能把 DiT 分块流式跑在较小预算里。
+ * @param {{ cardMb?: number|null, usedMb?: number|null, minBudgetGb?: number, reserveGb?: number }} p
+ */
+export function planTelaVram({ cardMb, usedMb, minBudgetGb = 5, reserveGb = 1 }) {
+  if (!cardMb) return { ok: true, vramBudget: '10gb', budgetGb: 10, freeMb: null, minBudgetGb };
+  const capGb = Math.max(4, Math.round(cardMb / 1024) - 2);
+  const remainGb = Math.floor(Math.max(0, cardMb - (usedMb ?? 0)) / 1024) - reserveGb;
+  const budgetGb = Math.max(4, Math.min(capGb, remainGb));
+  return { ok: remainGb >= minBudgetGb, vramBudget: `${budgetGb}gb`, budgetGb, freeMb: Math.max(0, cardMb - (usedMb ?? 0)), minBudgetGb };
+}
+
+/**
  * @param {TelaRenderReq} req @param {ReturnType<typeof telaRecipe>} recipe @param {string[]} refs
  */
 async function runQueuedRender(req, recipe, refs) {
@@ -744,21 +780,18 @@ async function runQueuedRender(req, recipe, refs) {
       throw new LocalError('engine-busy', '显卡正被其他任务占用，暂时无法启动 Tela 视频。', '请等当前生成任务结束，或稍等几秒后重试。', { detail: e instanceof Error ? e.message : String(e) });
     }
     if (shuttingDown || req.signal?.aborted) throw cancelledError();
+    /* 先请走统一账本里登记的空闲暖模型（如提示词 llama-server 等非租约 holder），再读真实剩余显存 */
+    await globalResourceBroker()?.evictAllWarm().catch(() => undefined);
     const stillUsed = await waitForVramAtMost(3000, testHooks.vramWaitMs, req.signal);
     if (shuttingDown || req.signal?.aborted) throw cancelledError();
-    if (stillUsed != null && stillUsed > 3600) {
+    const cardMb = await vramTotalMb();
+    const plan = planTelaVram({ cardMb, usedMb: stillUsed });
+    if (!plan.ok) {
       throw new LocalError('vram-busy',
-        `显卡上还有约 ${(stillUsed / 1024).toFixed(1)} GB 显存被其它程序占用，Tela 视频跑起来会爆显存。`,
+        `显卡可用显存不足：约 ${((stillUsed ?? 0) / 1024).toFixed(1)} GB 被其它程序占用，只剩约 ${((plan.freeMb ?? 0) / 1024).toFixed(1)} GB（需要约 ${plan.minBudgetGb} GB 可用预算），直接跑 Tela 视频会爆显存。`,
         '请关闭占显存的软件，或在设置 → 服务 里点停止其它引擎后再试。');
     }
-    const cardMb = await vramTotalMb();
-    let vramBudget = '10gb';
-    if (cardMb) {
-      const totalGb = Math.round(cardMb / 1024);
-      const capGb = Math.max(4, totalGb - 2);
-      const remainGb = Math.floor(Math.max(0, cardMb - (stillUsed ?? 0)) / 1024) - 1;
-      vramBudget = `${Math.max(4, Math.min(capGb, remainGb))}gb`;
-    }
+    const vramBudget = plan.vramBudget;
     const ramBudget = process.env.TELA_RAM_BUDGET || 'auto';
     return await executeRender(bin, req, recipe, refs, { vramBudget, ramBudget });
   } finally {
@@ -985,7 +1018,7 @@ export async function telaRoute(req, res, parts) {
   try {
     if (parts.length === 1 && parts[0] === 'status' && req.method === 'GET') {
       await refreshTelaDoctor().catch(() => null);
-      return json(res, 200, { ...telaStatus(), version: await telaVersion(), lease: leaseState() });
+      return json(res, 200, { ...telaStatus(), version: await telaVersion(), lease: leaseState(), ssdCache: telaSsdCachePlan() });
     }
     if (parts.length === 1 && parts[0] === 'folder' && req.method === 'PUT') {
       const body = await readJson(req);

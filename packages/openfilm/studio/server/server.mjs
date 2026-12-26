@@ -73,6 +73,8 @@ import { setAceMusicProbe } from '../../src/local-engines.mjs';
 import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram, startMoss } from './moss.mjs';
 import { engineScanRoute } from './engine-scan.mjs';
 import { disposeTela, releaseTelaForLease, telaRoute } from './tela.mjs';
+import { createResourceBroker, globalResourceBroker, setGlobalResourceBroker } from '../../src/resource-broker.mjs';
+import { defaultRun } from '../../src/hardware-probe.mjs';
 import { bindEngineLease, disposeEngineLease, leaseHolder } from './gpu-lease.mjs';
 import { model3dRoute } from './model3d.mjs';
 import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
@@ -105,6 +107,9 @@ import { charactersRoute, projectCharactersRoute } from './canvas-characters.mjs
 import { transitionPageRoutes } from './transition-pages.mjs';
 import { createAsks, getRoute, subtitleTranscriber, subtitleTranslator } from './get.mjs';
 import { LOCATION_KEYS, chooseFolder, locations, usableFolder } from '../../src/locations.mjs';
+import { relinkMissingMedia } from '../../src/media-relink.mjs';
+import { planRootReassignPrefs, ensureLibraryMarker } from '../../src/library-locator.mjs';
+import { libraryLocator } from './tela.mjs';
 import { doctor } from '../../src/doctor.mjs';
 import { recentProblems } from '../../src/problems.mjs';
 import { exportDiagnostics } from './diagnostics.mjs';
@@ -183,6 +188,21 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     }
   }
   void refreshCommunity();
+  /* 统一资源账本（方案 A P0）：把 inferenceGate 和 gpu-lease 接到同一本真实 MB 显存账上。
+     卸载空闲暖模型走 gpu-lease 的 releaseEngine（串行队列，绝不强杀正在生成任务）。 */
+  const resourceBroker = createResourceBroker({
+    log: (line) => console.log(line),
+    probeVram: async () => {
+      try {
+        const out = await defaultRun('nvidia-smi', ['--query-gpu=memory.total,memory.free', '--format=csv,noheader,nounits'], { timeoutMs: 1500 });
+        const m = String(out).match(/(\d+)\s*,\s*(\d+)/);
+        return m ? { totalMb: Number(m[1]), freeMb: Number(m[2]) } : null;
+      } catch { return null; }
+    },
+  });
+  resourceBroker.registerEvictor('llama-prompt', () => import('../../src/prompt-optimizer.mjs').then((mod) => mod.stop()));
+  setGlobalResourceBroker(resourceBroker);
+  void resourceBroker.syncHardware();
   /* 一张卡只租给一个引擎（T1/T2，gpu-lease.mjs）：出图/视频在 ComfyUI 那边，出歌在 ACE 那边。
      'always' 时一次生成做完就卸载，另一侧不必等它腾显存；'idle' 按 mossIdleReleaseMs 空闲再卸；'never' 一直留着。 */
   bindEngineLease({
@@ -722,7 +742,26 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
           if (patch[key] == null) continue;
           try { patch[key] = usableFolder(patch[key]); } catch (e) { throw new HttpError(400, /** @type {Error} */ (e).message); }
         }
-        return json(res, 200, writePrefs(patch));
+        /* 库根换位置时，把仍指向旧库子目录的 Tela / ComfyUI / TTS 目录偏好一起平移，并把旧根→新根教给 LibraryLocator（盘符漂移也能认） */
+        let merged = patch;
+        try {
+          const before = /** @type {Record<string, any>} */ (readPrefs());
+          const rootPairs = [];
+          for (const key of ['libraryRoot', 'modelRoot']) {
+            const oldV = before[key], newV = patch[key];
+            if (typeof oldV === 'string' && oldV && typeof newV === 'string' && newV && oldV !== newV) {
+              rootPairs.push([oldV, newV]);
+              libraryLocator().learn(oldV, newV);
+              ensureLibraryMarker(newV);
+            }
+          }
+          for (const [oldR, newR] of rootPairs) {
+            const moved = planRootReassignPrefs(before, oldR, newR);
+            for (const [k, v] of Object.entries(moved)) if (!(k in patch)) patch[k] = v;
+          }
+          merged = patch;
+        } catch { merged = patch; }
+        return json(res, 200, writePrefs(merged));
       }
     }
     /* where new projects go (src/locations.mjs): the folder, its default, and its disk's free space; a POST opens it
@@ -901,7 +940,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
 
     if (parts[0] !== 'projects') throw new HttpError(404, 'no such API');
     if (parts.length === 1) {
-      if (req.method === 'GET') return json(res, 200, { projects: (await listProjects()).map((p) => (agentIn(p.path) ? { ...p, working: true } : p)) });
+      if (req.method === 'GET') return json(res, 200, await projectsPayload());
       /* `create` false: only a folder holding a film opens (the editor asks before starting one in a folder) */
       if (req.method === 'POST') {
         const body = /** @type {{ path?: string, name?: string, create?: boolean, subtitleStyle?: unknown }} */ (await readJson(req));
@@ -974,6 +1013,15 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       try { return await work(); }
       finally { if (before !== mediaReferences(project.path)) watchers.emit(project.path, { type: 'files' }); }
     };
+    if (rest === 'media-relink' && req.method === 'POST') {
+      const body = /** @type {Record<string, any>} */ ((await readJson(req) ?? {}));
+      const searchRoots = Array.isArray(body.searchRoots)
+        ? body.searchRoots.filter((p) => typeof p === 'string' && isAbsolute(p) && existsSync(p)).map(String)
+        : [];
+      if (!searchRoots.length) throw new HttpError(400, '请提供至少一个素材现在所在的新文件夹（searchRoots），再自动重定位。', { code: 'bad-request' });
+      const choices = body.choices && typeof body.choices === 'object' && !Array.isArray(body.choices) ? body.choices : {};
+      return notifyReferences(() => relinkMissingMedia({ root: project.path, searchRoots, choices }));
+    }
     /* Never enter or write into a project removed outside Studio, even if cache writers left its folder behind.
        `film`: false where film.html alone missing is no reason to refuse (the project itself, as its page opens) */
     const requireProject = ({ film = true } = {}) => {
@@ -1627,6 +1675,13 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     writeFileSync(runFile(), `${JSON.stringify({ pid: process.pid, ...(supervisor ? { supervisor } : {}), origin, filmOrigin: pages.origin, key })}\n`, { mode: 0o600 });
   }
 
+  /** HTTP /api/projects 与 parentPort RPC 共用同一份载荷构造，保证返回完全一致。 */
+  const projectsPayload = async () => ({ projects: (await listProjects()).map((p) => (agentIn(p.path) ? { ...p, working: true } : p)) });
+  /** 主进程 ↔ Studio 的内存 RPC 表（只放高频纯读，绕开本机 HTTP 往返；返回值过一遍 JSON 确保可结构化克隆）。 */
+  const rpcTable = /** @type {Record<string, (params: any) => any>} */ ({
+    'projects:list': () => projectsPayload(),
+    'prefs:get': () => readPrefs(),
+  });
   /** @type {Promise<void> | null} */
   let closing = null;
   const studio = {
@@ -1634,9 +1689,16 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     filmOrigin: pages.origin,
     port: address.port,
     key,
-    close() { return closing ??= shutDown(); },
+    /** @param {{ keepEngines?: boolean }} [options] */
+    close(options = {}) { return closing ??= shutDown(Boolean(options.keepEngines)); },
+    /** @param {string} method @param {any} [params] */
+    async handleRpc(method, params = {}) {
+      if (!Object.prototype.hasOwnProperty.call(rpcTable, method)) throw Object.assign(new Error(`Unknown Studio RPC method: ${method}`), { code: 'METHOD_NOT_FOUND' });
+      return JSON.parse(JSON.stringify(await rpcTable[method](params)));
+    },
   };
-  async function shutDown() {
+  /** @param {boolean} [keepEngines] keepEngines=true（Studio 重启）：保留常驻推理引擎（新 Studio 按端口直接复用），llama-server 走 detach 供接管；Tela 与导出因 HTTP 请求方消失仍停。 @param {boolean} keepEngines */
+  async function shutDown(keepEngines = false) {
     studioClosing = true;
     clearTimeout(warmTimer);
     /* the file is ours unless a later Studio has written its own (with the same key: it is the machine's) */
@@ -1645,22 +1707,23 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     const exporting = exports.stopAll();
     fetches.stopAll();
     autoVersions.stop();
-    /* VoiceLab, if this Studio started it: its model holds 10–17 GB, so it goes with Studio */
-    disposeBreeze();
-    /* Seed-VC v2, if this Studio started it: its model holds VRAM too, so it goes with Studio */
-    disposeSeedvc();
-    /* IndexTTS 2, if this Studio started it: its model holds VRAM too, so it goes with Studio */
-    disposeIndextts();
-    /* ACE Music V1 Flash, if this Studio started it: its service holds VRAM too, so it goes with Studio */
-    disposeAceMusic();
-    /* ComfyUI (MOSS-Image), if this Studio started it: an instance the person started is left alone */
-    disposeMoss();
-    /* Prompt optimizer's local llama-server lives in this Studio process: stop it and wait so its VRAM is freed before exit */
-    await import('../../src/prompt-optimizer.mjs').then((mod) => mod.stop()).catch(() => undefined);
+    if (!keepEngines) {
+      /* 真退出（app quit）：本 Studio 起的常驻引擎与 llama-server 全部停掉，释放显存 */
+      disposeBreeze();
+      disposeSeedvc();
+      disposeIndextts();
+      disposeAceMusic();
+      disposeMoss();
+      await import('../../src/prompt-optimizer.mjs').then((mod) => mod.stop()).catch(() => undefined);
+    } else {
+      /* 重启：常驻引擎保留运行，llama-server 脱离退出钩子由新 Studio adopt */
+      await import('../../src/prompt-optimizer.mjs').then((mod) => mod.detach()).catch(() => undefined);
+    }
     /* Tela 渲染子进程不随父进程退出：关 Studio 时必须等它杀干净，否则会残留进程占着 ~10 GB 显存 */
     await disposeTela().catch(() => undefined);
     /* 两个引擎都走了：把租约与它的空闲计时一起清掉 */
     disposeEngineLease();
+    if (globalResourceBroker() === resourceBroker) setGlobalResourceBroker(null);
     await closePageFrames();
     await closeScopeRenderer();
     watchers.closeAll();

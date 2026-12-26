@@ -18,6 +18,7 @@
  * server must start the same with or without it.
  */
 import { execFile, spawn } from 'node:child_process';
+import { assignToEngineJob } from '../../src/job-guard/job-guard.mjs';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -325,6 +326,7 @@ function spawnSidecar(folder, python, port) {
   }
   own.pid = child.pid ?? null;
   own.child = child;
+  void assignToEngineJob(child);
   logLine(`started ${python} --port ${port} (pid ${child.pid ?? '?'})`);
   for (const stream of [child.stdout, child.stderr]) {
     stream?.setEncoding('utf8');

@@ -11,6 +11,7 @@ import { Worker } from 'node:worker_threads';
 /** @type {{ worker: Worker, pending: Map<number, Pending>, next: number } | null} */
 let shared = null;
 
+/** @param {any} err */
 function drop(err) {
   const cur = shared;
   if (!cur) return;
