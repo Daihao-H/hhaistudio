@@ -15,7 +15,7 @@ test('the layout menu switches between exactly the three editing structures', ()
 });
 
 test('portable workspaces round-trip mode, docks, hidden panels, preferred sizes and automatic timeline fitting', () => {
-  const saved = [{ id: 'my-edit', name: 'My edit', layout: { ...DEFAULT_WORKSPACE, layers: true, inspector: false, libraryDock: 'bottom' as const, chatSide: 'right' as const, layersSide: 'right' as const, inspectorSide: 'left' as const, timelineEdge: 'top' as const, assetsWidth: 375, libraryHeight: 420, chatWidth: 520 } }, { id: 'board', name: 'Board', layout: DEFAULT_CANVAS_WORKSPACE }];
+  const saved = [{ id: 'my-edit', name: 'My edit', layout: { ...DEFAULT_WORKSPACE, timelineHeight: null, layers: true, inspector: false, libraryDock: 'bottom' as const, chatSide: 'right' as const, layersSide: 'right' as const, inspectorSide: 'left' as const, timelineEdge: 'top' as const, assetsWidth: 375, libraryHeight: 420, chatWidth: 520 } }, { id: 'board', name: 'Board', layout: DEFAULT_CANVAS_WORKSPACE }];
   assert.deepEqual(parseWorkspaces(serializeWorkspaces(saved)), saved);
   assert.equal(parseWorkspaces(serializeWorkspaces(saved))[0].layout.timelineHeight, null);
 });

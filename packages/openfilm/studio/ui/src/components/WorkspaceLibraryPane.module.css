@@ -1,5 +1,8 @@
 .pane { position:fixed; z-index:35; display:flex; flex-direction:column; min-width:0; min-height:0; background:var(--bg-panel); border:0; }
 .pane[data-workspace-root] { border-top:1px solid var(--dock-line); }
+/* 库挂在对话面板里时，面板底部是对话自己的输入条（约 80–92 px），库的矩形是整块对话面板，
+   所以这里让出这段高度：否则面板最后一行（音色名、歌词框、模型说明）会被输入条压住。 */
+.pane[data-workspace-library="chat"] { padding-bottom: var(--library-composer-inset, 92px); }
 .pane[hidden] { display:none; }
 .handle { flex:0 0 auto; height:10px; cursor:grab; touch-action:none; background:transparent; }
 .handle:active { cursor:grabbing; }

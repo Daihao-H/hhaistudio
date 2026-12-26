@@ -7,10 +7,14 @@ const all = { ...DEFAULT_WORKSPACE, assets:true, layers:true, libraryDock:'left'
 const leaves = (node: DockNode): string[] => 'panel' in node ? [node.panel] : [...leaves(node.first),...leaves(node.second)];
 const equalRect = (a: object|undefined,b:object|undefined) => assert.deepEqual(a,b);
 
-test('every preset stays in its own page and defaults retain the original chat/library UI',()=>{
+test('every preset stays in its own page and the edit default is the library column of the UI pass',()=>{
   for(const page of ['edit','canvas','audio','deliver'] as const)for(const preset of workspacePresets(page))assert.equal(preset.layout.page,page);
-  assert.equal(DEFAULT_WORKSPACE.libraryDock,'chat');
-  assert.equal(DEFAULT_WORKSPACE.assets,false);
+  /* UI pass (docs/tasks/UI-apple-pass.md): the library is a 460 px column of the edit page, not a pane inside the
+     assistant, and the timeline is 320 px tall under it */
+  assert.equal(DEFAULT_WORKSPACE.libraryDock,'left');
+  assert.equal(DEFAULT_WORKSPACE.assets,true);
+  assert.equal(DEFAULT_WORKSPACE.assetsWidth,460);
+  assert.equal(DEFAULT_WORKSPACE.timelineHeight,320);
   assert.equal(DEFAULT_CANVAS_WORKSPACE.assets,false);
   assert.deepEqual(workspacePresets('edit').map(p=>p.id),['standard','library','focus']);
 });
@@ -52,9 +56,11 @@ test('nested docking actually changes panel geometry, including the viewer, chat
   assert.equal(frame.panels.timeline!.top,frame.panels.viewer!.top);
   assert.equal(frame.panels.timeline!.height,frame.panels.viewer!.height);
   const swap=dockFrames(moveDock(moved,'viewer','chat','center'),viewport,visible);
-  equalRect(swap.panels.chat,frame.panels.viewer);
-  // Different minimum widths can fit the split differently; viewer nevertheless occupies the former chat branch.
-  assert.equal(swap.panels.viewer!.left,0);
+  /* the two exchange branches: the viewer lands in the assistant's column and the assistant in the picture's row.
+     Their widths may differ by the split's own accounting, so the row height is what proves the exchange. */
+  assert.deepEqual([swap.panels.viewer!.left,swap.panels.viewer!.top],[0,32]);
+  assert.equal(swap.panels.chat!.height,frame.panels.viewer!.height);
+  assert.ok(swap.panels.chat!.left>swap.panels.viewer!.left);
   const outer=dockFrames(moveDock(tree,'chat','root','bottom'),viewport,visible);
   assert.equal(outer.panels.chat!.top+outer.panels.chat!.height,1200);
   assert.equal(outer.panels.chat!.width,2000);

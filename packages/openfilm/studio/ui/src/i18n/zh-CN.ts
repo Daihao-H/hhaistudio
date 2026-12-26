@@ -4097,6 +4097,9 @@ export const zhCN: Words = {
   /* 在这台电脑上做音效或音乐（components/library/sfx/AiGeneratePanel） */
   aiAudio: {
     title: '在本机生成',
+    notInstalled: '还没装在本机',
+    localMissing: '权重不在这台电脑上 · 先去设置里安装',
+    openSettings: '打开设置',
     prompt: '要做什么',
     promptHint: '一扇门吱呀关上、夜晚的城市街道、温暖的钢琴铺底……',
     seconds: '时长',
@@ -4132,8 +4135,8 @@ export const zhCN: Words = {
     delete: '删除',
     deleteConfirm: '确认删除',
     deleteFailed: '删除失败：{why}',
-    noModel: '这个模型不在本机：在 Settings → Services → Local services 里查看。',
-    goSettings: 'Settings → Services → Local services',
+    noModel: '这个模型还没装到这台电脑：去「设置 › 服务 › 本地服务」安装，或把模型库根指向已有权重。',
+    goSettings: '设置 › 服务 › 本地服务',
     cancelled: '已取消',
     error: '没能做出来',
     taskGone: '这次运行已经结束，结果没有留下来；可以重新生成一次。',
@@ -4517,6 +4520,7 @@ export const zhCN: Words = {
       clearSelection: '取消选择',
     },
     results: '做出来的东西',
+    resultsElsewhere: '另有 {n} 条别的类型（配音 / 音乐 / 音效），去对应页签里看。',
     source: { make: '生成', online: '在线', script: "多人脚本", shelf: '本机素材' },
     online: {
       provider: '服务商',

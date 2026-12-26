@@ -29,7 +29,7 @@ export function WorkspacePageTabs({ page, onSelect, disabled = false, className 
   };
   if (!pages.length) return null;
   return <div ref={root} role="tablist" aria-label={t('workspacePages.title')} data-workspace-page={page}
-    className={`flex h-[32px] min-w-0 items-center gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-1 py-[3px] ${className}`}>
+    className={`flex h-[26px] min-w-0 items-center gap-[2px] overflow-x-auto rounded-full border border-[var(--border)] bg-[var(--bg-field)] p-[2px] ${className}`}>
     {pages.map((id) => {
       const active = id === page, profile = pageProfile(id), Icon = ICONS[id];
       const unavailable = disabled || !profile.enabled;
@@ -38,11 +38,11 @@ export function WorkspacePageTabs({ page, onSelect, disabled = false, className 
         aria-selected={active} aria-disabled={!profile.enabled || undefined} disabled={disabled} tabIndex={active ? 0 : -1}
         title={t(`workspacePages.${id}Tip`)} aria-label={t(`workspacePages.${id}`)}
         onClick={() => choose(id)} onKeyDown={(event) => key(event, id)}
-        className={`flex h-[24px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-[12px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]
-          ${active ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}
+        className={`flex h-[20px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-[11.5px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]
+          ${active ? 'bg-white/[0.08] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}
           ${unavailable ? 'cursor-not-allowed opacity-50 hover:bg-transparent hover:text-[var(--text-muted)]' : ''}`}
-        style={active ? { boxShadow: 'inset 0 -2px 0 var(--accent)' } : undefined}>
-        <span className="grid shrink-0 place-items-center" style={active ? { color: "var(--accent)" } : undefined}><Icon size={15} /></span>
+        style={active ? { boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.06)' } : undefined}>
+        <span className="grid shrink-0 place-items-center" style={active ? { color: 'var(--accent)' } : undefined}><Icon size={13} /></span>
         <span className="hidden min-[1380px]:inline">{t(`workspacePages.${id}`)}</span>
       </button>;
     })}

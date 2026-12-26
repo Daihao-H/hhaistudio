@@ -38,7 +38,13 @@ const BASE_WORKSPACE = {
   mixerHeight: 260, scopesWidth: 320, exportQueueWidth: 320, timelineHeight: null, chatWidth: 420,
 };
 /** Canvas and Edit are the layouts of the old build, field for field; Audio and Deliver add their own geometry. */
-export const DEFAULT_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'edit', mode: 'edit' };
+/* Edit's own default (UI pass, docs/tasks/UI-apple-pass.md): the library is a real column of 460 px on the left — not
+   a pane dropped inside the assistant, where the composer covered its bottom — the inspector is 380 px on the right,
+   and the timeline is 320 px tall under all three. A saved layout keeps its own shape. */
+export const DEFAULT_WORKSPACE: WorkspaceLayout = {
+  ...BASE_WORKSPACE, page: 'edit', mode: 'edit',
+  assets: true, libraryDock: 'left', assetsWidth: 460, inspectorWidth: 380, timelineHeight: 320,
+};
 export const DEFAULT_CANVAS_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'canvas', mode: 'canvas', timeline: false, inspector: false };
 export const DEFAULT_AUDIO_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'audio', mode: 'edit', libraryDock: 'left', assets: true, chatSide: 'right', mixer: false };
 export const DEFAULT_DELIVER_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'deliver', mode: 'edit', libraryDock: 'left', assets: true, inspector: false, exportQueue: true };

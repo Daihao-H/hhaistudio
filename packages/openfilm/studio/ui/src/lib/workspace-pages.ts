@@ -53,7 +53,7 @@ export function defaultDockTree(layout: WorkspaceLayout, timelineHeight = 200): 
   return base;
 }
 
-function editDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
+function editDockTree(layout: WorkspaceLayout, timelineHeight = 320): DockNode {
   let node = leaf(layout.mode === 'canvas' ? 'canvas' : 'viewer');
   if (layout.mode === 'edit') {
     if (layout.inspectorSide === 'left') node = split('x', leaf('inspector'), node, layout.inspectorWidth, 'first');
@@ -63,9 +63,15 @@ function editDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
       if (layout.layersSide === 'right') node = split('x', node, leaf('layers'), layout.layersWidth, 'second');
     }
     if (layout.inspectorSide === 'right') node = split('x', node, leaf('inspector'), layout.inspectorWidth, 'second');
+  }
+  /* the library joins the picture's row before the timeline is placed, so the timeline runs the full width below
+     library + picture + inspector — the shape every editor (DaVinci, Premiere, FCP) has, instead of a timeline that
+     stops where the library begins */
+  node = layout.libraryDock === 'bottom' ? split('y', node, leaf('library'), layout.libraryHeight, 'second') : layout.libraryDock === 'right' ? split('x', node, leaf('library'), layout.assetsWidth, 'second') : split('x', leaf('library'), node, layout.assetsWidth, 'first');
+  if (layout.mode === 'edit') {
     node = layout.timelineEdge === 'top' ? split('y', leaf('timeline'), node, layout.timelineHeight ?? timelineHeight, 'first') : split('y', node, leaf('timeline'), layout.timelineHeight ?? timelineHeight, 'second');
   }
-  node = layout.libraryDock === 'bottom' ? split('y', node, leaf('library'), layout.libraryHeight, 'second') : layout.libraryDock === 'right' ? split('x', node, leaf('library'), layout.assetsWidth, 'second') : split('x', leaf('library'), node, layout.assetsWidth, 'first');
+  /* the assistant is a column of its own, so it stays outside the timeline's width */
   return layout.chatSide === 'left' ? split('x', leaf('chat'), node, layout.chatWidth, 'first') : split('x', node, leaf('chat'), layout.chatWidth, 'second');
 }
 

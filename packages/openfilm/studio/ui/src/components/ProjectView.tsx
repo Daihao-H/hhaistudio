@@ -291,11 +291,11 @@ const CANVAS_KEY = 'openfilm.canvas.open';
 const CANVAS_HIDDEN = false;
 
 /**
- * The one page the top bar reaches directly (V3.6 D1): the Canvas.
- * The other six stay where they were — the layout menu and the panels themselves — so the bar carries one
- * small switch instead of a second navigation of its own.
+ * Every page the top bar reaches directly: the seven workspaces, in their own order (canvas last, as before).
+ * V3.6 D1 kept only the Canvas here, which left the other six reachable only from the 视图 menu or a keyboard
+ * shortcut; the segmented switch now carries all of them (see docs/tasks/UI-apple-pass.md).
  */
-const TOP_BAR_PAGES: readonly WorkspacePage[] = ['canvas'];
+const TOP_BAR_PAGES: readonly WorkspacePage[] = WORKSPACE_PAGES;
 
 const TOP_BTN =
   'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';

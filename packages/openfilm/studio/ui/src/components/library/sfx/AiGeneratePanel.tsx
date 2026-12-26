@@ -13,7 +13,7 @@
  * results list (`audioWork.results`) is where it is then seen.
  */
 import React from 'react';
-import { AudioWaveform, Check, ChevronDown, Music, Sparkles, Square } from 'lucide-react';
+import { AudioWaveform, Check, ChevronDown, Music, Settings, Sparkles, Square } from 'lucide-react';
 import { api, type AceMusicStatus } from '@/api';
 import { useT } from '@/i18n';
 import { aiAssistantError } from '@/lib/ai-page';
@@ -88,7 +88,7 @@ const STAGE_TEXT = { prepare: 'aiAudio.stagePrepare', load: 'aiAudio.stageLoad',
 
 const within = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
-export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, initialPrompt }: {
+export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, initialPrompt, onOpenSettings }: {
   verb: Verb;
   /** the project's own folder: what is made lands in it (the server refuses one that has no film.html) */
   folder?: string;
@@ -100,6 +100,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
   onGenerated?: (path: string, origin?: AudioOrigin) => void;
   /** Words brought from another entry (e.g. a timeline clip); applied once per `n`. */
   initialPrompt?: { text: string; n: number };
+  /** 「这个模型不在本机」时那颗真按钮：打开 设置 › 服务 › 本地服务（没给就不画按钮，不留假链接） */
+  onOpenSettings?: () => void;
 }) {
   const t = useT();
   const { models } = useLocalModels();
@@ -583,8 +585,13 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
           {verb === 'music' ? <Music size={15} strokeWidth={1.75} /> : <AudioWaveform size={15} strokeWidth={1.75} />}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-semibold text-[var(--text)]">{t('aiAudio.title')}</div>
-          <div className="truncate text-[11px] text-[var(--text-faint)]">{t(`settings.local.kinds.${verb}`)} · {t('settings.local.tagline')}</div>
+          {/* 头部说的必须是真实状态：模型不在本机时不能还写「在这台电脑上运行 · 内容不离开电脑」 */}
+          <div className="truncate text-[13px] font-semibold text-[var(--text)]">
+            {absent ? t('aiAudio.notInstalled') : t('aiAudio.title')}
+          </div>
+          <div className="truncate text-[11px] text-[var(--text-faint)]">
+            {t(`settings.local.kinds.${verb}`)} · {absent ? t('aiAudio.localMissing') : t('settings.local.tagline')}
+          </div>
         </div>
       </div>
 
@@ -657,7 +664,10 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
           </div>
           <div className="min-w-0 pb-1 text-[11px] leading-snug text-[var(--text-faint)]">
             <div className="tabular-nums">{`${limits.min}–${limits.max} s`}</div>
-            <div>{t('aiAudio.estimateLabel')}: {verb === 'music' ? t('aiAudio.estimateSeconds').replace('{n}', String(estimate)) : t('aiAudio.estimateInstant')}</div>
+            {/* 模型没装时不给「几乎立刻」这种承诺：它是按已装引擎估的 */}
+            {absent ? null : (
+              <div>{t('aiAudio.estimateLabel')}: {verb === 'music' ? t('aiAudio.estimateSeconds').replace('{n}', String(estimate)) : t('aiAudio.estimateInstant')}</div>
+            )}
           </div>
         </div>
       )}
@@ -764,9 +774,14 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
       ) : null}
 
       {absent ? (
-        <div className="mt-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+        <div data-ai-audio-absent="" className="mt-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
           <div>{t('aiAudio.noModel')}</div>
-          <div className="mt-1 text-[var(--text-faint)]">{t('aiAudio.goSettings')}</div>
+          {onOpenSettings ? (
+            <button type="button" data-ai-audio-open-settings="" onClick={onOpenSettings}
+              className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] px-2 text-[11.5px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
+              <Settings size={12} />{t('aiAudio.openSettings')}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {root ? null : <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--err)]">{t('aiAudio.noFolder')}</p>}
@@ -779,7 +794,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
           </button>
         ) : (
           <button type="button" onClick={generate}
-            disabled={!root || needsStyle || (verb === 'music' ? !style.trim() : !prompt.trim())}
+            disabled={!root || absent || needsStyle || (verb === 'music' ? !style.trim() : !prompt.trim())}
             className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
             <Sparkles size={13} />{t('aiAudio.generate')}
           </button>

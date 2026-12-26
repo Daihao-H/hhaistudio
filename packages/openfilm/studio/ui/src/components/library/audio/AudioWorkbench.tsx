@@ -899,7 +899,10 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   };
 
   /* what is listed: the runs of this session first, then what was made before, each file once */
-  const shown = [...runs, ...results].filter((item, i, all) => all.findIndex((one) => keyOf(one) === keyOf(item)) === i);
+  const listed = [...runs, ...results].filter((item, i, all) => all.findIndex((one) => keyOf(one) === keyOf(item)) === i);
+  /* 每个页签只看自己这一类：音效页原来会列出「配音 2」，两栏各说一件事 */
+  const shown = listed.filter((one) => !one.verb || one.verb === domain);
+  const elsewhere = listed.length - shown.length;
   /* 选中的源歌与它的反查结果：有编号才能发（X16），带不带谱决定要不要 SheetSage2 的说明块 */
   const pickedInfo = songPath ? songInfo[songPath] : undefined;
   const pickedId = pickedInfo?.id ?? '';
@@ -1022,6 +1025,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
               onAdd={onAdd ? (path, durationMs, origin) => onAdd(path, durationMs, origin ?? recallAudioOrigin(path)) : undefined}
               onGenerated={(path, origin) => { rememberAudioOrigin(path, origin); setMade((n) => n + 1); }}
               initialPrompt={panelPrefill ?? undefined}
+              onOpenSettings={onOpenSettings}
             />
           ) : (
             <div className="flex flex-col px-3 pb-4 pt-3">
@@ -1286,6 +1290,11 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
 
         <div className={stacked ? 'min-h-0 min-w-0 shrink-0 bg-[var(--bg-panel)] px-3 py-3' : 'min-h-0 min-w-0 overflow-y-auto bg-[var(--bg-panel)] px-3 py-3'}>
           <div className="mb-2 text-[11px] font-medium text-[var(--text-faint)]">{t('audioWork.results')}</div>
+          {elsewhere > 0 ? (
+            <div data-audio-results-elsewhere="" className="mb-2 text-[11px] leading-snug text-[var(--text-faint)]">
+              {t('audioWork.resultsElsewhere').replace('{n}', String(elsewhere))}
+            </div>
+          ) : null}
           <AudioResultList domain={domain} audioPlayer={audioPlayer} items={shown} folders={shelf} onFoldersChange={changeShelf} favorites={favorites} onAdd={onAdd ? addToFilm : undefined} projectId={projectId}
             onDownload={download} onFavorite={(id) => setFavorites((kept) => (kept.includes(id) ? kept.filter((one) => one !== id) : [...kept, id]))}
             onRetry={retry} onCancel={cancel} onDetails={() => {}} />

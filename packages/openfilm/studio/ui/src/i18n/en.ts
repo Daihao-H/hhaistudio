@@ -4095,6 +4095,9 @@ export const en = {
   /* A sound effect or music made on this computer (components/library/sfx/AiGeneratePanel) */
   aiAudio: {
     title: 'Make it here',
+    notInstalled: 'Not installed here',
+    localMissing: 'The weights are not on this computer · install them in Settings',
+    openSettings: 'Open Settings',
     prompt: 'What to make',
     promptHint: 'A door creaking shut, a city street at night, a warm piano bed…',
     seconds: 'Length',
@@ -4130,7 +4133,7 @@ export const en = {
     delete: 'Delete',
     deleteConfirm: 'Confirm delete',
     deleteFailed: 'Could not delete: {why}',
-    noModel: 'This model is not on this computer: see Settings → Services → Local services.',
+    noModel: 'This model is not installed on this computer yet: install it in Settings › Services › Local services, or point the model library root at weights you already have.',
     goSettings: 'Settings → Services → Local services',
     cancelled: 'Cancelled',
     error: 'It could not be made',
@@ -4514,6 +4517,7 @@ export const en = {
       clearSelection: 'Clear the selection',
     },
     results: 'What was made',
+    resultsElsewhere: '{n} more of another kind (voice / music / sound) — they are in their own tab.',
     source: { make: 'Create', online: 'Online', script: "Script", shelf: 'On this computer' },
     online: {
       provider: 'Service',
