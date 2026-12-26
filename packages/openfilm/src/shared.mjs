@@ -338,7 +338,10 @@ export function audioSectionGraph(source, key, parts) {
     if (part.speed === 0) {
       lines.push(`${inputs[i]}atrim=${part.from > 0 ? `start=${n(part.from)}` : ''},asetpts=PTS-STARTPTS,atrim=end_sample=1,aloop=loop=-1:size=1,${fit}${output}`);
     } else if (part.speed < 0) {
-      lines.push(`${inputs[i]}atrim=start=${n(part.to)}:end=${n(part.from)},areverse,asetpts=PTS-STARTPTS,${tempoChain(Math.abs(part.speed))},${fit}${output}`);
+      /* a reversed section at its own rate — the one a clip played backwards is made of — has no tempo stage at all:
+         an empty stage between two commas is a filter with no name, and ffmpeg refuses the whole graph */
+      const tempo = tempoChain(Math.abs(part.speed));
+      lines.push(`${inputs[i]}atrim=start=${n(part.to)}:end=${n(part.from)},areverse,asetpts=PTS-STARTPTS${tempo ? `,${tempo}` : ''},${fit}${output}`);
     } else {
       const trim = `atrim=${part.from > 0 ? `start=${n(part.from)}` : ''}${part.from > 0 && part.to != null ? ':' : ''}${part.to != null ? `end=${n(part.to)}` : ''}`;
       lines.push(`${inputs[i]}${trim},asetpts=PTS-STARTPTS${part.speed === 1 ? '' : `,${tempoChain(part.speed)}`},${fit}${output}`);

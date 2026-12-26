@@ -285,6 +285,27 @@ test('audio sections trim atempo output to their exact output-clock duration', {
   }
 });
 
+test('a reversed section at its own rate builds no empty stage, and ffmpeg runs it', { timeout: 30_000 }, () => {
+  /* 倒放一个声音片段走的就是这里：speed = -1 时没有变速级，早先的拼法会留下 ",," —— 一个没有名字的滤镜，
+     ffmpeg 直接整张图报 "No such filter: ''"，导出的声音片段就此崩掉 */
+  const graph = audioSectionGraph('[0:a]', 'bake', [{ from: 1, to: 0, speed: -1, length: 1 }]);
+  assert.match(graph.lines.at(-1), /atrim=start=0:end=1,areverse,asetpts=PTS-STARTPTS,apad=whole_dur=1,atrim=0:1\[bakev0\]$/);
+  assert.ok(!graph.lines.some((line) => line.includes(',,')), `no empty stage: ${graph.lines.join(' ; ')}`);
+  const dir = mkdtempSync(join(tmpdir(), 'openfilm-audio-section-reverse-'));
+  try {
+    const tone = join(dir, 'tone.wav'), out = join(dir, 'reverse.wav');
+    spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1:sample_rate=48000', tone]);
+    const run = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', tone, '-filter_complex', graph.lines.join(';'),
+      '-map', graph.out, '-c:a', 'pcm_s16le', out], { encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const seconds = Number(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', out], { encoding: 'utf8' }).stdout);
+    assert.ok(Math.abs(seconds - 1) < 0.01, `${seconds} s`);
+    assert.ok(levelAt(out, 0.5) > 0.05, 'the reversed section is audible');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('an NLE frozen audio bake uses its segment seconds as the hold duration', { timeout: 30_000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'openfilm-nle-freeze-'));
   try {
