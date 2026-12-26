@@ -31,6 +31,15 @@ let buf = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (chunk) => {
   buf += chunk;
+  /* 暂停/继续：真 helper 会回这两个事件（stdin 收 pause/resume，见 native/wgc-capture/src/main.cpp） */
+  if (buf.includes('pause\\n')) {
+    buf = buf.replace('pause\\n', '');
+    console.log(JSON.stringify({ event: 'recording-paused', schemaVersion: 2 }));
+  }
+  if (buf.includes('resume\\n')) {
+    buf = buf.replace('resume\\n', '');
+    console.log(JSON.stringify({ event: 'recording-resumed', schemaVersion: 2 }));
+  }
   if (!buf.includes('stop')) return;
   fs.mkdirSync(config.outputPath.replace(/[\\\\/][^\\\\/]+$/, ''), { recursive: true });
   fs.writeFileSync(config.outputPath, Buffer.alloc(1024, 1));
@@ -207,6 +216,50 @@ test('start 拉起采集与采样两个进程，写出 timeline.json（光标/�
     assert.ok(timeline.timeline.zoomSegments[0].endMs > timeline.timeline.zoomSegments[0].startMs);
   } finally {
     delete process.env.RECORD_TEST_REQUEST_COPY;
+    delete process.env.RECORD_TEST_SAMPLES;
+  }
+});
+
+test('暂停/继续：stdin 走 pause、resume，时间轴记下暂停段且片长不含它', async () => {
+  const f = fixture();
+  const samples = [];
+  for (let ms = 0; ms <= 1200; ms += 33) samples.push([1000 + ms, 300, 300, false]);
+  process.env.RECORD_TEST_SAMPLES = JSON.stringify(samples);
+  try {
+    const worker = new RecordWorker(f.helper, { samplerPath: f.sampler });
+    /** @type {string[]} */
+    const events = [];
+    worker.on((e) => events.push(e.type));
+    const done = worker.start({
+      outputPath: f.outputPath,
+      timelineOutPath: f.timelineOutPath,
+      displays: f.displays,
+      fps: 30,
+      includeCursor: true,
+    });
+    await until(worker, 'recording');
+    /* 没开录之前按不算数、重复按也不再发：pause() 自己管这个面 */
+    assert.equal(worker.paused, false);
+    assert.equal(worker.pause(), true);
+    assert.equal(worker.paused, true);
+    assert.equal(worker.pause(), false, '按第二次不再发 pause');
+    assert.equal(worker.resume(), true);
+    assert.equal(worker.paused, false);
+    assert.equal(worker.resume(), false, '没停着就不发 resume');
+    worker.stop();
+    const result = await done;
+
+    assert.deepEqual(events, ['ready', 'recording', 'paused', 'resumed', 'done']);
+    assert.equal(worker.running, false);
+    assert.ok(result.durationMs >= 0);
+
+    const timeline = JSON.parse(readFileSync(f.timelineOutPath, 'utf8'));
+    /* 暂停段进了元数据（剪辑页拿它画断点），且不进成片时长 */
+    assert.equal(timeline.timeline.pausedIntervals.length, 1);
+    assert.equal(timeline.timeline.config.pausedCount, 1);
+    const span = timeline.timeline.pausedIntervals[0];
+    assert.ok(span.endMs >= span.startMs, `span=${JSON.stringify(span)}`);
+  } finally {
     delete process.env.RECORD_TEST_SAMPLES;
   }
 });

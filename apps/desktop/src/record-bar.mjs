@@ -2,14 +2,15 @@
  * record-bar.mjs — 录制中的悬浮控制条窗口（T6）。
  *
  * 为什么是主进程的一个窗口、不是页面里的一块：录制时用户会切到别的程序上（这正是录屏的意义），主窗口可能被盖住、
- * 最小化、甚至搬到另一块屏；条必须一直浮在所有窗口之上，还要能在页面自己卡住时仍然按得动「停止」。所以它是一个
- * 独立的无边框置顶窗（与 region-picker 同一套窗口参数），页面不参与。
+ * 最小化、甚至搬到另一块屏；条必须一直浮在所有窗口之上，还要能在页面自己卡住时仍然按得动「暂停」「停止」。
+ * 所以它是一个独立的无边框置顶窗（与 region-picker 同一套窗口参数），页面不参与。
  *
- * 条上：计时（`record-bar-state.mjs` 算）、停止、双 Ctrl 聚光灯的开关状态；整条可拖动，位置记在 userData 里，
- * 下次录从原处出现。**没有暂停**：Worker 只有 `stop()`/`abort()`（record-worker.mjs），做不出接着录。
+ * 条上：计时（`record-bar-state.mjs` 算）、暂停/继续、停止、双 Ctrl 聚光灯的开关状态；整条可拖动，位置记在
+ * userData 里，下次录从原处出现。暂停是真的停：采集进程 stdin 收 `pause`/`resume`，暂停期间不写帧、
+ * 时间戳扣掉这段（record-worker.mjs 的 pause()），续录后画面接着走。
  *
- * 桥：`record-bar-preload.cjs` 只暴露 `onState(listener)` 与 `stop()`（都走 `record-bar:*` 通道）；主进程把状态
- * 推给条（250 ms 一次，够跟手又不费），条从不读文件、不碰 Node。
+ * 桥：`record-bar-preload.cjs` 只暴露 `onState(listener)`、`stop()` 与 `pause()`（都走 `record-bar:*` 通道）；
+ * 主进程把状态推给条（250 ms 一次，够跟手又不费），条从不读文件、不碰 Node。
  */
 import { BrowserWindow, ipcMain, screen } from 'electron';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -50,6 +51,8 @@ function workAreasNow() {
 let handlersReady = false;
 /** @type {((from: any) => void) | null} */
 let stopListener = null;
+/** @type {((from: any) => void) | null} */
+let pauseListener = null;
 
 function ensureHandlers() {
   if (handlersReady) return;
@@ -57,6 +60,10 @@ function ensureHandlers() {
   ipcMain.on('record-bar:stop', (event) => {
     /* 只交一次：条上的停止与页面的停止都要落到同一个收场 */
     if (typeof stopListener === 'function') stopListener(event.sender);
+  });
+  /* 条上只有一个「暂停/继续」键：不带参数，由主进程按当前状态翻面，条不用自己记 */
+  ipcMain.on('record-bar:pause', (event) => {
+    if (typeof pauseListener === 'function') pauseListener(event.sender);
   });
 }
 
@@ -66,11 +73,12 @@ function ensureHandlers() {
  *   userData: string,
  *   locale?: string,
  *   region?: { x: number, y: number, w: number, h: number } | null,
- *   view: () => { phase: string, elapsed: string, countdownLeft: number | null, spotlight: boolean, canStop: boolean, title?: string },
+ *   view: () => { phase: string, elapsed: string, countdownLeft: number | null, spotlight: boolean, canStop: boolean, canPause?: boolean, title?: string },
  *   stop: () => void,
+ *   pause?: () => void,
  * }} how
  */
-export function openRecordBar({ userData, locale = 'zh-CN', region = null, view, stop }) {
+export function openRecordBar({ userData, locale = 'zh-CN', region = null, view, stop, pause = null }) {
   ensureHandlers();
   const { workAreas, primary, scales } = workAreasNow();
   const saved = readPlace(userData);
@@ -124,6 +132,12 @@ export function openRecordBar({ userData, locale = 'zh-CN', region = null, view,
     try { stop(); } catch { /* 已经停了 */ }
     return true;
   };
+  pauseListener = (sender) => {
+    if (sender !== one.webContents) return false;
+    /* 翻面由主进程定（它才知道现在停没停）：条只负责把这一下交上去 */
+    try { pause?.(); } catch { /* 已经收尾了 */ }
+    return true;
+  };
 
   const push = () => {
     if (one.isDestroyed()) return;
@@ -152,6 +166,7 @@ export function openRecordBar({ userData, locale = 'zh-CN', region = null, view,
       clearInterval(timer);
       clearTimeout(placeTimer);
       if (stopListener) stopListener = null;
+      if (pauseListener) pauseListener = null;
       if (!one.isDestroyed()) {
         try { writePlace(userData, one.getBounds()); } catch { /* 关窗时记不上也不影响关机 */ }
         one.destroy();

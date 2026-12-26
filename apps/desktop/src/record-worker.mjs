@@ -71,6 +71,8 @@ const FRAME_META = Object.freeze({
 /**
  * @typedef {{type: 'ready'}
  *   | {type: 'recording', epochWallMs: number}
+ *   | {type: 'paused'}
+ *   | {type: 'resumed'}
  *   | {type: 'done', result: RecordResult}
  *   | {type: 'error', message: string}} WorkerEvent
  */
@@ -231,6 +233,8 @@ export class RecordWorker {
   listeners = [];
   /** @type {import('node:child_process').ChildProcessWithoutNullStreams | null} */
   sampler = null;
+  /** 采集进程此刻是否按在暂停上（helper 回了 recording-paused 且没回 resumed） */
+  paused = false;
 
   /** @param {string} exePath 采集进程可执行文件，或测试用的 .mjs 假进程 */
   constructor(exePath, /** @type {{samplerPath?: string}} */ options = {}) {
@@ -297,6 +301,14 @@ export class RecordWorker {
     /** @type {Array<{timestampMs?: number, x?: number, y?: number, visible?: boolean, cursorType?: string | null, leftButtonPressed?: boolean}>} */
     const cursorRows = [];
 
+    /* 暂停区间（墙钟毫秒）。helper 是真暂停：暂停时不写帧、时间戳整体扣掉暂停时长
+       （native/wgc-capture/src/main.cpp 的 pausedDurationHns / 编码时间戳），音频 mixer 也一起 setPaused。
+       所以光标轨迹得同口径：把落在暂停里的采样行删掉，再把后面行的时间前移，否则续录后光标比画面早走一段。 */
+    /** @type {Array<{from: number, to: number}>} */
+    const pauseSpans = [];
+    /** @type {number | null} */
+    let pausedFrom = null;
+
     /* 光标采样与采集同时起：两边都用系统时钟，换算成录制内的毫秒靠 recordingAt 对齐 */
     this.startSampler(cursorRows);
 
@@ -327,6 +339,19 @@ export class RecordWorker {
           break;
         case 'recording-stopped':
           break;
+        case 'recording-paused':
+          if (pausedFrom === null) pausedFrom = Date.now();
+          this.paused = true;
+          this.emit({ type: 'paused' });
+          break;
+        case 'recording-resumed':
+          if (pausedFrom !== null) {
+            pauseSpans.push({ from: pausedFrom, to: Date.now() });
+            pausedFrom = null;
+          }
+          this.paused = false;
+          this.emit({ type: 'resumed' });
+          break;
         default:
           break;
       }
@@ -353,6 +378,12 @@ export class RecordWorker {
       });
     });
     this.child = null;
+    /* 收尾时还按在暂停上：那一段按到此刻为止，别让它从时间轴里漏出去 */
+    if (pausedFrom !== null) {
+      pauseSpans.push({ from: pausedFrom, to: Date.now() });
+      pausedFrom = null;
+    }
+    this.paused = false;
     await this.stopSampler();
     const rows = cursorRows;
 
@@ -370,12 +401,24 @@ export class RecordWorker {
 
     /* 采集进程自己报了开录时刻就用它；没报（极短的片）就退回采样里的第一行 */
     const startMs = recordingAt ?? rows.find((row) => Number.isFinite(row.timestampMs))?.timestampMs ?? Date.now();
+    /* 某个墙钟时刻之前一共暂停了多久；暂停内的行按「到暂停开始为止」算，边界行不会被多扣 */
+    const pausedMsBefore = (wall) => pauseSpans.reduce((sum, span) => sum + Math.max(0, Math.min(wall, span.to) - span.from), 0);
+    /** @type {typeof rows} */
+    let keptRows = rows;
+    if (pauseSpans.length) {
+      keptRows = rows
+        .filter((row) => !(Number.isFinite(row.timestampMs)
+          && pauseSpans.some((span) => row.timestampMs >= span.from && row.timestampMs < span.to)))
+        .map((row) => (Number.isFinite(row.timestampMs)
+          ? { ...row, timestampMs: row.timestampMs - pausedMsBefore(row.timestampMs) }
+          : row));
+    }
     const shapeIds = new Map();
-    const { samples, clicks } = telemetry(rows, { startMs, crop: plan.crop, cursorTypes: shapeIds });
+    const { samples, clicks } = telemetry(keptRows, { startMs, crop: plan.crop, cursorTypes: shapeIds });
     const durationMs = Math.max(
       0,
       Number(samples.at(-1)?.[0]) || 0,
-      Date.now() - startMs,
+      Date.now() - startMs - pausedMsBefore(Date.now()),
     );
     /* 片长以容器为准更准，但这里不为了几十毫秒再起一次 ffprobe：页面拿到素材后会自己探时长 */
     const zoomSegments = suggestZoomSegments({
@@ -407,6 +450,11 @@ export class RecordWorker {
         focusEvents: [],
         cutSegments: [],
         windowEvents: [],
+        /* 暂停过的段（成片时间轴坐标，已扣掉更早的暂停）：剪辑页拿它在时间轴上画断点，不画也不影响播 */
+        pausedIntervals: pauseSpans.map((span) => ({
+          startMs: Math.max(0, Math.round(span.from - startMs - pausedMsBefore(span.from))),
+          endMs: Math.max(0, Math.round(span.to - startMs - pausedMsBefore(span.to))),
+        })),
         ...FRAME_META,
         config: {
           backend,
@@ -418,6 +466,7 @@ export class RecordWorker {
           captureMicrophone: request.captureMic,
           captureCursor: request.captureCursor,
           cursorSampling: CURSOR_INTERVAL_MS,
+          pausedCount: pauseSpans.length,
         },
       },
     };
@@ -497,6 +546,37 @@ export class RecordWorker {
       this.child.stdin.write('stop\n');
     } catch {
       /* 子进程可能已退出 */
+    }
+  }
+
+  /**
+   * 暂停（helper 的 stdin 契约：`pause`）。真暂停——不写帧、时间戳扣掉这段、音频一起停；
+   * 所以续录后画面接着走，不会出现一段静止画面。没在录就什么都不做。
+   * @returns {boolean} 是否真的发出去了
+   */
+  pause() {
+    if (!this.child || this.paused) return false;
+    try {
+      this.child.stdin.write('pause\n');
+      this.paused = true;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 继续录（helper 的 stdin 契约：`resume`）。
+   * @returns {boolean} 是否真的发出去了
+   */
+  resume() {
+    if (!this.child || !this.paused) return false;
+    try {
+      this.child.stdin.write('resume\n');
+      this.paused = false;
+      return true;
+    } catch {
+      return false;
     }
   }
 

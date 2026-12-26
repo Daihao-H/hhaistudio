@@ -237,6 +237,9 @@ export const zhCN: Words = {
   screenRecord: {
     start: '录制屏幕',
     recording: '正在录屏',
+    paused: '已暂停',
+    pause: '暂停',
+    resume: '继续',
     stop: '停止录制',
     saving: '正在保存录制…',
     unavailable: '屏幕录制不可用',

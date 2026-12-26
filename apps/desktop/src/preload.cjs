@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   record: {
     start: (opts) => ipcRenderer.invoke('desktop:record:start', opts ?? null),
     stop: () => ipcRenderer.invoke('desktop:record:stop'),
+    /* 暂停/继续：不传参就是翻面（页面只有一个键，不用自己记是停着还是在录） */
+    pause: (next) => ipcRenderer.invoke('desktop:record:pause', typeof next === 'boolean' ? next : undefined),
     status: () => ipcRenderer.invoke('desktop:record:status'),
     /* the recorder's own panel: the screens, a picture of one to draw an area on, and the windows that could be recorded */
     displays: () => ipcRenderer.invoke('desktop:record:displays'),

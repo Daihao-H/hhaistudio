@@ -14,7 +14,7 @@
  */
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, Square, Video } from 'lucide-react';
+import { Loader2, Pause, Play, Square, Video } from 'lucide-react';
 import { useT } from '@/i18n';
 import type {
   HostRecordDisplay, HostRecordRegion, HostRecordShot, HostRecordWindow, HostScreenRecordStatus, HostScreenRecording,
@@ -49,6 +49,10 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
   const [phase, setPhase] = React.useState<Phase>(bridge ? 'idle' : 'unavailable');
   const [why, setWhy] = React.useState<ScreenRecordWhy>(bridge ? 'missing' : 'no-host');
   const [seconds, setSeconds] = React.useState(0);
+  /* 按在暂停上（主进程说了算：它会连带停掉采集，条上也显示同一个面） */
+  const [paused, setPaused] = React.useState(false);
+  /* 暂停是从哪一刻开始的（继续时用它把这段从计时里扣掉） */
+  const heldFrom = React.useRef(0);
   /* when the recording began: the app's own time for one already running, this page's for one begun here */
   const startedAt = React.useRef(0);
   /* the person used the button: the first status (it can arrive a moment later) must not undo what it did */
@@ -151,6 +155,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
       }
       if (status.running) {
         startedAt.current = status.startedAt ?? Date.now();
+        setPaused(status.paused === true);
         setPhase('recording');
       }
     }, () => {
@@ -163,14 +168,27 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
     return () => { live = false; };
   }, [bridge]);
 
-  /* the counter, once a second while it records */
+  /* the counter, once a second while it records. 暂停时不数：采集也停了，秒数跟着停；
+     继续时把开始时刻整体往后推这一段的长度，于是计时永远等于「真的录了多久」。 */
   React.useEffect(() => {
-    if (phase !== 'recording') return undefined;
+    if (phase !== 'recording' || paused) return undefined;
     const tick = () => setSeconds(Math.max(0, Math.floor((Date.now() - startedAt.current) / 1000)));
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [phase]);
+  }, [phase, paused]);
+
+  /* 暂停开始 / 结束的那两下：结束（继续）时把暂停的这段从计时里扣掉 */
+  React.useEffect(() => {
+    if (paused) {
+      heldFrom.current = Date.now();
+      return;
+    }
+    if (heldFrom.current) {
+      startedAt.current += Date.now() - heldFrom.current;
+      heldFrom.current = 0;
+    }
+  }, [paused]);
 
   /* 没有点停止就结束的那一种（录制程序自己失败、或者从桌面按 F9 停的）：不再靠这里轮询——主进程在录制的开头与
      结尾都会广播 `desktop:record:state`，下面那个 settle 把它接成与自己点停止同一条保存路径。 */
@@ -426,9 +444,21 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
     if (!bridge || phase !== 'recording') return;
     used.current = true;
     setPhase('stopping');
+    setPaused(false);
     try {
       await bridge.stop();
       await finish();
+    } catch (e) {
+      problemOf(e instanceof Error ? e.message : null);
+    }
+  };
+
+  /** 暂停 / 继续：真停（采集程序暂停时不写帧），面由主进程回的那一句定，页面不自己翻 */
+  const togglePause = async () => {
+    if (!bridge?.pause || phase !== 'recording') return;
+    try {
+      const answer = await bridge.pause();
+      if (answer && typeof answer.paused === 'boolean') setPaused(answer.paused);
     } catch (e) {
       problemOf(e instanceof Error ? e.message : null);
     }
@@ -491,14 +521,19 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
   React.useEffect(() => {
     if (!bridge) return undefined;
     let live = true;
-    const settle = (next: { running: boolean; startedAt: number | null }) => {
+    const settle = (next: { running: boolean; startedAt: number | null; paused?: boolean }) => {
       if (!live) return;
       if (next.running) {
         /* 已经在录（自己在面板里点的）：只把开始时刻校成主进程的，别的都不动 */
-        if (phaseNow.current === 'recording' || phaseNow.current === 'stopping') return;
+        if (phaseNow.current === 'recording' || phaseNow.current === 'stopping') {
+          /* 暂停面还是要跟上：条上按了暂停，页面的红点也得跟着变 */
+          if (phaseNow.current === 'recording' && typeof next.paused === 'boolean') setPaused(next.paused);
+          return;
+        }
         startedAt.current = next.startedAt ?? Date.now();
         used.current = true;
         setSeconds(0);
+        setPaused(next.paused === true);
         setPhase('recording');
         return;
       }
@@ -507,7 +542,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
     };
     const off = bridge.onState?.(settle);
     /* 打开页面时已经在录（快捷键先按了、页面后加载）：一次的现状够用，之后靠广播 */
-    void bridge.status().then((one) => settle({ running: one.running, startedAt: one.startedAt }), () => {});
+    void bridge.status().then((one) => settle({ running: one.running, startedAt: one.startedAt, paused: one.paused }), () => {});
     return () => { live = false; off?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridge, finish]);
@@ -571,10 +606,23 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
 
   if (phase === 'recording') {
     return (
-      <div data-screen-record="" data-screen-record-state="recording"
-        className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-md bg-[color-mix(in_srgb,var(--err)_14%,transparent)] pl-2 pr-1">
-        <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--err)]" aria-hidden />
-        <span className="text-[11px] tabular-nums text-[var(--text)]" aria-label={t('screenRecord.recording')}>{elapsedLabel(seconds)}</span>
+      <div data-screen-record="" data-screen-record-state="recording" data-screen-record-paused={paused ? '' : undefined}
+        className={`flex h-[26px] shrink-0 items-center gap-1.5 rounded-md pl-2 pr-1 ${paused
+          ? 'bg-[color-mix(in_srgb,var(--warn)_16%,transparent)]'
+          : 'bg-[color-mix(in_srgb,var(--err)_14%,transparent)]'}`}>
+        <span className={`h-2 w-2 shrink-0 rounded-full ${paused ? 'bg-[var(--warn)]' : 'animate-pulse bg-[var(--err)]'}`} aria-hidden />
+        <span className={`text-[11px] tabular-nums ${paused ? 'text-[var(--text-muted)]' : 'text-[var(--text)]'}`}
+          aria-label={t(paused ? 'screenRecord.paused' : 'screenRecord.recording')}>{elapsedLabel(seconds)}</span>
+        {bridge?.pause ? (
+          <Tooltip side="bottom" label={t(paused ? 'screenRecord.resume' : 'screenRecord.pause')}>
+            <button type="button" data-screen-record-pause="" onClick={() => void togglePause()} onMouseDown={(e) => e.preventDefault()}
+              aria-label={t(paused ? 'screenRecord.resume' : 'screenRecord.pause')} aria-pressed={paused}
+              className={`flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-semibold outline-none hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10 ${paused ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}>
+              {paused ? <Play size={9} fill="currentColor" /> : <Pause size={9} fill="currentColor" />}
+              <span className="hidden min-[1240px]:inline">{t(paused ? 'screenRecord.resume' : 'screenRecord.pause')}</span>
+            </button>
+          </Tooltip>
+        ) : null}
         <Tooltip side="bottom" label={t('screenRecord.stop')}>
           <button type="button" data-screen-record-stop="" onClick={() => void stop()} onMouseDown={(e) => e.preventDefault()}
             aria-label={t('screenRecord.stop')}

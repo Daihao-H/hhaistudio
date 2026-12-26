@@ -1580,7 +1580,7 @@ async function start() {
 
   /* ── 屏幕录制：OpenScreen 的 wgc-capture（MIT，Windows Graphics Capture + Media Foundation，进程边界通信） ── */
   let recordWorker = null;
-  const recordState = { running: false, startedAt: null, last: null, error: null, spotlight: [] };
+  const recordState = { running: false, startedAt: null, paused: false, last: null, error: null, spotlight: [] };
   /* 这一段是桌面按 F9 起的（不是页面点开始的）：beginRecording 开头取走、录完用来决定要不要发通知 */
   let hotkeyThisRun = false;
   const recordWorkerExe = () => (app.isPackaged
@@ -1865,6 +1865,7 @@ async function start() {
     if (recordState.running) throw new Error('a recording is already running');
     recordState.running = true;
     recordState.startedAt = Date.now();
+    recordState.paused = false;
     recordState.last = null;
     recordState.error = null;
     recordState.spotlight = [];
@@ -1910,9 +1911,23 @@ async function start() {
     });
     /* 悬浮控制条（T6）：录制时浮在所有窗口之上的那条。计时以 Worker 报的开录时刻（recording 事件的
        epochWallMs）为准——倒计时多长由 Worker 定，本进程自己数会和它差几秒。聚光灯状态按双 Ctrl 的按下时刻现算。
-       Worker 只有 stop/abort、没有 pause，所以条上没有暂停（record-worker.mjs）。 */
+       暂停/继续：helper 的 stdin 契约里就有，暂停期间不写帧、时间戳扣掉这段（见 record-worker.mjs 的 pause()）。 */
     let recordingAt = null;
     let stopping = false;
+    /* 页面、悬浮条两个入口都走这一个开关：条上的按钮和页面的按钮显示的是同一个 paused */
+    const setPaused = (next) => {
+      const want = next === true;
+      if (!recordState.running || stopping || want === recordState.paused) return recordState.paused;
+      const ok = want ? recordWorker?.pause() : recordWorker?.resume();
+      if (ok) {
+        recordState.paused = want;
+        /* 条上的秒数冻在按下的那一刻：画面停了，数字也得停，不然人以为还在录 */
+        recordState.pausedAt = want ? Date.now() : null;
+        bar?.sync();
+        broadcast('desktop:record:state', { ...recordStateNote(true, startedAt), paused: want });
+      }
+      return recordState.paused;
+    };
     const bar = openRecordBar({
       userData: app.getPath('userData'),
       locale: app.getLocale(),
@@ -1925,13 +1940,18 @@ async function start() {
           countdownMs: Number(job.countdown ?? 0),
           presses: spotlightWatch?.presses ?? [],
           stopping,
+          paused: recordState.paused,
+          pausedAt: recordState.pausedAt ?? null,
         });
         return { ...one, title: barTitle(one) };
       },
       stop: () => { stopping = true; bar.sync(); stopCamera(); recordWorker?.stop(); },
+      /* 条上只有一个键：按一下翻面 */
+      pause: () => setPaused(!recordState.paused),
     });
     /* 页面自己点「停止」时条也要变成「保存中…」，不能两个入口显示两种状态 */
     recordState.stop = () => { stopping = true; bar.sync(); stopCamera(); recordWorker?.stop(); };
+    recordState.setPaused = setPaused;
     const unwatch = recordWorker.on((event) => {
       if (event.type === 'recording' && Number(event.epochWallMs) > 0) {
         recordingAt = Number(event.epochWallMs);
@@ -1966,8 +1986,10 @@ async function start() {
       unwatch();
       bar.close();
       if (recordState.stop) recordState.stop = null;
+      if (recordState.setPaused) recordState.setPaused = null;
       recordState.running = false;
       recordState.startedAt = null;
+      recordState.paused = false;
       broadcast('desktop:record:state', recordStateNote(false, null));
     });
   };
@@ -1982,7 +2004,29 @@ async function start() {
     setTimeout(() => recordWorker?.stop(), 30_000).unref();
     log('record: internal 30 s smoke started\n');
   };
-  ipcMain.handle('desktop:record:start', (event, opts) => {
+  /**
+   * 这次录制落在哪个文件夹。
+   * 开了工程就落工程的 `assets/recordings/<时间戳>/`：片段引用的是工程自己的文件，不会被系统清掉；
+   * 没开工程（F9 从桌面直接录）就落「视频」目录下的 HHAIStudio/recordings，同样是用户自己的地方。
+   * 以前一律落 %TEMP%，Windows 一清临时文件，时间轴上的片段就变红「找不到媒体」，导出也被拦。
+   * @returns {Promise<string>}
+   */
+  async function recordingsDir() {
+    const stamp = String(Date.now());
+    try {
+      const id = activeProjectId();
+      if (id) {
+        const { projects } = await studioApi('/api/projects');
+        const root = projects.find((/** @type {{id:string}} */ one) => one.id === id)?.path;
+        if (root) return join(/** @type {string} */ (root), 'assets', 'recordings', stamp);
+      }
+    } catch (error) {
+      log(`record: no project folder (${reason(error)}); keeping this one beside the videos\n`);
+    }
+    return join(app.getPath('videos'), 'HHAIStudio', 'recordings', stamp);
+  }
+
+  ipcMain.handle('desktop:record:start', async (event, opts) => {
     if (!fromPage(event)) throw new Error('not the window\'s page');
     const here = recordAvailability();
     if (!here.available) return { ok: false, reason: here.reason };
@@ -1993,9 +2037,10 @@ async function start() {
     const checked = recordOptions(opts, { bounds: recordScreenBounds(), systemAudio: recordSystemAudioCapability() });
     if (!checked.ok) throw new Error('the recording area is not on this screen');
     if (checked.degraded === 'systemAudio') log('record: no system-sound capability; recording without it\n');
-    /* the top bar names no paths: the recording lands in this computer's temp folder, and the page brings the file into
-       the project's media through the media pane's own import (its own copy, under its own name) */
-    const dir = join(app.getPath('temp'), 'hhai-studio-recordings', String(Date.now()));
+    /* the top bar names no paths: the recording lands in the open project's own assets/recordings (or, with no project
+       open, beside the user's videos), and the page brings the file into the project's media through the media pane's
+       own import (its own copy, under its own name) */
+    const dir = await recordingsDir();
     /* 摄像头画中画：页面给的是设备名（从 desktop:record:cameras 拿的），没给就是不叠 */
     const camera = typeof opts?.camera === 'string' && opts.camera.trim() ? opts.camera.trim() : null;
     beginRecording({
@@ -2059,12 +2104,20 @@ async function start() {
     else recordWorker?.stop();
     return { ok: true };
   });
+  ipcMain.handle('desktop:record:pause', (event, next) => {
+    if (!fromPage(event)) throw new Error('not the window\'s page');
+    /* next 省掉就是切换：页面只有一个「暂停/继续」按钮，不用自己记状态 */
+    const want = typeof next === 'boolean' ? next : !recordState.paused;
+    const paused = typeof recordState.setPaused === 'function' ? recordState.setPaused(want) : recordState.paused;
+    return { ok: true, paused };
+  });
   ipcMain.handle('desktop:record:status', (event) => {
     if (!fromPage(event)) throw new Error('not the window\'s page');
     return {
       ...recordAvailability(),
       running: recordState.running,
       startedAt: recordState.startedAt,
+      paused: recordState.paused === true,
       last: recordState.last,
       error: recordState.error,
     };
@@ -2133,7 +2186,7 @@ async function start() {
     try { writeFileSync(recordLastPath(), JSON.stringify(savedRecall(options, post)), 'utf8'); }
     catch (error) { log(`record: last job not saved: ${error?.message ?? error}\n`); }
   };
-  const toggleRecording = () => {
+  const toggleRecording = async () => {
     const here = recordAvailability();
     const intent = hotkeyIntent({ running: recordState.running, available: here.available });
     if (!intent) {
@@ -2154,7 +2207,7 @@ async function start() {
       return;
     }
     try {
-      const dir = join(app.getPath('temp'), 'hhai-studio-recordings', String(Date.now()));
+      const dir = await recordingsDir();
       hotkeyThisRun = true;
       beginRecording({
         outputPath: join(dir, 'screen.mp4'),
@@ -2168,9 +2221,10 @@ async function start() {
       log(`record: ${RECORD_HOTKEY} failed: ${error?.message ?? error}\n`);
     }
   };
-  /* 注册失败（别的软件占着 F9、系统不允许）不影响别的功能：面板照旧能录，只是没有桌面快捷键 */
+  /* 注册失败（别的软件占着 F9、系统不允许）不影响别的功能：面板照旧能录，只是没有桌面快捷键。
+     toggleRecording 现在是 async（要先问出工程目录再开录）：快捷键不 await，内部自己 try/catch 兜住 */
   try {
-    if (!globalShortcut.register(RECORD_HOTKEY, toggleRecording)) log(`record: ${RECORD_HOTKEY} is taken by another app\n`);
+    if (!globalShortcut.register(RECORD_HOTKEY, () => { void toggleRecording(); })) log(`record: ${RECORD_HOTKEY} is taken by another app\n`);
   } catch (error) {
     log(`record: ${RECORD_HOTKEY} not registered: ${error?.message ?? error}\n`);
   }

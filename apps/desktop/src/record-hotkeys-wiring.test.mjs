@@ -16,14 +16,14 @@ const preload = here('./preload.cjs');
 
 test('F9 注册成全局快捷键，退出时全部注销', () => {
   assert.match(main, /import \{ RECORD_HOTKEY, hotkeyIntent, recalledJob, recordStateNote, savedNote, savedRecall \} from '\.\/record-hotkeys\.mjs';/);
-  assert.match(main, /globalShortcut\.register\(RECORD_HOTKEY, toggleRecording\)/);
+  assert.match(main, /globalShortcut\.register\(RECORD_HOTKEY, \(\) => \{ void toggleRecording\(\); \}\)/);
   /* 被别的软件占着、系统不允许：记一行日志就算了，面板照旧能录 */
   assert.match(main, /record: \$\{RECORD_HOTKEY\} is taken by another app/);
   assert.match(main, /globalShortcut\.unregisterAll\(\)/);
 });
 
 test('按 F9 开录：上次那一次的选择，区域按现在的屏幕再查一遍', () => {
-  const at = main.indexOf('const toggleRecording = () => {');
+  const at = main.indexOf('const toggleRecording = async () => {');
   assert.ok(at > 0, 'F9 的处理还在');
   const body = main.slice(at, main.indexOf('/* 注册失败', at));
   /* 在录就停：与页面、悬浮条同一个收场 */

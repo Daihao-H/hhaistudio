@@ -155,6 +155,9 @@ export const ja: Words = {
   screenRecord: {
     start: '画面を録画',
     recording: '画面を録画中',
+    paused: '一時停止中',
+    pause: '一時停止',
+    resume: '再開',
     stop: '録画を停止',
     saving: '録画を保存しています…',
     unavailable: '画面録画は使えません',

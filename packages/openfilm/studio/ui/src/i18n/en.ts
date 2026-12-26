@@ -235,6 +235,9 @@ export const en = {
   screenRecord: {
     start: 'Record screen',
     recording: 'Recording the screen',
+    paused: 'Paused',
+    pause: 'Pause',
+    resume: 'Resume',
     stop: 'Stop recording',
     saving: 'Saving the recording…',
     unavailable: 'Screen recording unavailable',

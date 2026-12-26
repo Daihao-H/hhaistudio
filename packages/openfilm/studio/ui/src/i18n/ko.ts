@@ -152,6 +152,9 @@ export const ko: Words = {
   screenRecord: {
     start: '화면 녹화',
     recording: '화면 녹화 중',
+    paused: '일시정지됨',
+    pause: '일시정지',
+    resume: '계속',
     stop: '녹화 중지',
     saving: '녹화를 저장하는 중…',
     unavailable: '화면 녹화를 사용할 수 없습니다',

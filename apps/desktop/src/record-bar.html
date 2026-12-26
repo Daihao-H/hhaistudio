@@ -4,56 +4,79 @@
 <meta charset="utf-8" />
 <title>HHAIStudio 录制</title>
 <style>
-  /* 录制中的悬浮控制条（T6）：一条深色小条，整条可拖，右边一颗停止键。
-     没有暂停——Worker 没有 pause（record-worker.mjs），摆个按不动的键不如不摆。 */
+  /* 录制中的悬浮控制条（T6）：一条深色胶囊小条，整条可拖，右边依次是暂停/继续、聚光灯、停止。
+     造型照苹果那套：48 px 高的整颗胶囊（圆角 = 高度的一半）、半透明深色 + 背后模糊、1 px 内描边、
+     图标 1.5 px 线宽、按钮只在 hover 时浮出一层浅色底。 */
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
-  body { font: 12px/1.25 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; color: #f4f5f7; user-select: none; }
+  body {
+    font: 12px/1.2 -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    color: #f5f5f7; user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
 
   #bar {
     display: flex; align-items: center; gap: 8px;
-    width: 100%; height: 100%; padding: 0 8px 0 10px;
-    border-radius: 12px;
-    background: rgba(16, 18, 24, 0.94);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-    /* 整条是拖动区：按在哪儿都能拖走 */
-    -webkit-app-region: drag;
+    width: 100%; height: 100%; padding: 0 8px 0 14px;
+    border-radius: 24px;                      /* 48 高 → 整颗胶囊 */
+    background: rgba(28, 28, 30, 0.72);       /* 苹果深色面板的透明度口径 */
+    backdrop-filter: saturate(180%) blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+    -webkit-app-region: drag;                 /* 整条是拖动区：按在哪儿都能拖走 */
   }
-  body[data-phase="stopping"] #bar { border-color: rgba(255, 255, 255, 0.28); }
+  body[data-phase="paused"] #bar { border-color: rgba(255, 159, 10, 0.42); }
+  body[data-phase="stopping"] #bar { border-color: rgba(255, 255, 255, 0.24); }
 
-  /* 红点：录制中是呼吸的，等待倒计时里不闪（还没开始录） */
+  /* 红点：录制中呼吸；暂停是琥珀色常亮；等待倒计时里灰着 */
   .dot {
     flex: none; width: 8px; height: 8px; border-radius: 50%;
-    background: #5b616e;
+    background: #636366; transition: background 160ms ease;
   }
-  body[data-phase="recording"] .dot { background: #ef4444; animation: pulse 1.6s ease-in-out infinite; }
-  body[data-phase="stopping"] .dot { background: #f59e0b; }
-  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  body[data-phase="recording"] .dot { background: #ff453a; animation: breathe 1.8s ease-in-out infinite; }
+  body[data-phase="paused"] .dot { background: #ff9f0a; }
+  body[data-phase="stopping"] .dot { background: #ff9f0a; }
+  @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
-  .text { display: flex; flex-direction: column; justify-content: center; min-width: 0; flex: 1 1 auto; }
-  #note { font-size: 10px; color: #a9b1c0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #timer { font-size: 15px; font-weight: 600; letter-spacing: 0.4px; font-variant-numeric: tabular-nums; }
+  .text { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; flex: 1 1 auto; }
+  #note {
+    font-size: 10px; letter-spacing: 0.2px; color: #98989d;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #timer {
+    font-size: 15px; font-weight: 600; letter-spacing: 0.3px;
+    font-variant-numeric: tabular-nums; font-feature-settings: "tnum";
+  }
+  body[data-phase="paused"] #timer { color: #d1d1d6; }
 
-  /* 聚光灯状态：开着才亮（金色），关着是灰的；它不是按钮（双 Ctrl 才是开关），只显示 */
-  #spot {
-    flex: none; display: grid; place-items: center; width: 22px; height: 22px;
-    border-radius: 7px; color: #6b7280; background: transparent;
+  /* 条上的三个键：统一 30×30、圆角 10，只在 hover 时浮出浅色底；按下轻微下沉 */
+  .key {
+    flex: none; display: grid; place-items: center;
+    width: 30px; height: 30px; padding: 0;
+    border: 0; border-radius: 10px; cursor: pointer;
+    color: #ebebf0; background: rgba(255, 255, 255, 0.08);
     -webkit-app-region: no-drag;
+    transition: background 140ms ease, transform 90ms ease, color 140ms ease;
   }
-  body[data-spotlight="on"] #spot { color: #fbbf24; background: rgba(251, 191, 36, 0.14); }
+  .key:hover { background: rgba(255, 255, 255, 0.16); }
+  .key:active { transform: scale(0.94); }
+  .key[disabled] { cursor: default; background: rgba(255, 255, 255, 0.04); color: #636366; transform: none; }
+  .key svg { pointer-events: none; }
 
-  #stop {
-    flex: none; display: grid; place-items: center; width: 30px; height: 30px;
-    border: 0; border-radius: 9px; cursor: pointer;
-    color: #fff; background: rgba(239, 68, 68, 0.92);
-    -webkit-app-region: no-drag;
-  }
-  #stop:hover { background: #ef4444; }
-  #stop:active { transform: translateY(1px); }
-  #stop[disabled] { cursor: default; background: rgba(120, 126, 140, 0.6); }
-  #stop svg { pointer-events: none; }
+  /* 暂停键：按住时换成「继续」，底色跟着状态走 */
+  body[data-phase="paused"] #pause { background: rgba(255, 159, 10, 0.20); color: #ffb340; }
+  body[data-phase="paused"] #pause:hover { background: rgba(255, 159, 10, 0.30); }
+
+  /* 聚光灯：只显示状态（双 Ctrl 才是开关），开着是金色 */
+  #spot { background: transparent; color: #636366; cursor: default; }
+  #spot:hover { background: transparent; }
+  body[data-spotlight="on"] #spot { color: #ffd60a; background: rgba(255, 214, 10, 0.14); }
+
+  /* 停止：苹果红，实心 */
+  #stop { color: #fff; background: #ff453a; }
+  #stop:hover { background: #ff6961; }
+  #stop[disabled] { background: rgba(255, 255, 255, 0.06); color: #8e8e93; }
 </style>
 </head>
 <body data-phase="waiting" data-spotlight="off">
@@ -63,16 +86,25 @@
       <div id="note">录制中</div>
       <div id="timer">00:00</div>
     </div>
+    <button id="pause" class="key" type="button" title="暂停录制" aria-label="暂停录制">
+      <svg id="pauseIcon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="6" y="5" width="4" height="14" rx="1.4"></rect>
+        <rect x="14" y="5" width="4" height="14" rx="1.4"></rect>
+      </svg>
+      <svg id="playIcon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+        <path d="M8 5.2v13.6a1 1 0 0 0 1.52.85l10.9-6.8a1 1 0 0 0 0-1.7L9.52 4.35A1 1 0 0 0 8 5.2Z"></path>
+      </svg>
+    </button>
     <div id="spot" title="双 Ctrl 聚光灯">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="10" r="3"></circle>
         <path d="M12 3v1M12 16v1M5.6 5.6l.7.7M17.7 14.7l.7.7M3 10h1M20 10h1M5.6 14.4l.7-.7M17.7 5.3l.7-.7"></path>
       </svg>
     </div>
-    <button id="stop" type="button" title="停止录制">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <rect x="5" y="5" width="14" height="14" rx="2.5"></rect>
+    <button id="stop" class="key" type="button" title="停止录制">
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="5" y="5" width="14" height="14" rx="3"></rect>
       </svg>
     </button>
   </div>
@@ -80,17 +112,38 @@
   const lang = (new URLSearchParams(location.search).get('lang') || 'zh').toLowerCase();
   const zh = !lang.startsWith('en');
   const words = zh
-    ? { waiting: '准备录制…', recording: '录制中', stopping: '保存中…', none: '未开始', stop: '停止录制', spot: '双 Ctrl 聚光灯', left: (n) => `${n} 秒后开始` }
-    : { waiting: 'Starting…', recording: 'Recording', stopping: 'Saving…', none: 'Not started', stop: 'Stop recording', spot: 'Double-Ctrl spotlight', left: (n) => `Starts in ${n}s` };
+    ? {
+      waiting: '准备录制…', recording: '录制中', paused: '已暂停', stopping: '保存中…',
+      stop: '停止录制', pause: '暂停录制', resume: '继续录制', spot: '双 Ctrl 聚光灯',
+      left: (n) => `${n} 秒后开始`,
+    }
+    : {
+      waiting: 'Starting…', recording: 'Recording', paused: 'Paused', stopping: 'Saving…',
+      stop: 'Stop recording', pause: 'Pause recording', resume: 'Resume recording', spot: 'Double-Ctrl spotlight',
+      left: (n) => `Starts in ${n}s`,
+    };
 
   const body = document.body;
   const note = document.getElementById('note');
   const timer = document.getElementById('timer');
   const stop = document.getElementById('stop');
   const spot = document.getElementById('spot');
+  const pause = document.getElementById('pause');
+  const pauseIcon = document.getElementById('pauseIcon');
+  const playIcon = document.getElementById('playIcon');
   stop.title = words.stop;
   spot.title = words.spot;
   let phase = 'waiting';
+
+  /* 暂停键的两副图标：录着显示「暂停」，停着显示「继续」，标题跟着换 */
+  const paintPause = (state) => {
+    const held = phase === 'paused';
+    pauseIcon.hidden = held;
+    playIcon.hidden = !held;
+    pause.title = held ? words.resume : words.pause;
+    pause.setAttribute('aria-label', pause.title);
+    pause.disabled = (state && state.canPause === false) || phase === 'stopping';
+  };
 
   const paint = (state) => {
     if (!state) return;
@@ -100,18 +153,27 @@
     timer.textContent = state.elapsed || '00:00';
     note.textContent = state.title
       || (phase === 'stopping' ? words.stopping
-        : phase === 'recording' ? words.recording
-          : state.countdownLeft > 0 ? words.left(state.countdownLeft) : words.waiting);
+        : phase === 'paused' ? words.paused
+          : phase === 'recording' ? words.recording
+            : state.countdownLeft > 0 ? words.left(state.countdownLeft) : words.waiting);
     stop.disabled = state.canStop === false || phase === 'stopping';
+    paintPause(state);
   };
 
   stop.addEventListener('click', () => {
     if (stop.disabled) return;
     /* 立刻变灰：落盘要一两秒，不能让人以为没点上再点一次 */
     stop.disabled = true;
+    pause.disabled = true;
     body.dataset.phase = 'stopping';
     note.textContent = words.stopping;
     window.recordBar.stop();
+  });
+
+  pause.addEventListener('click', () => {
+    if (pause.disabled) return;
+    /* 不在本地翻面：主进程下一帧会把真状态推回来，条只负责把这一下交上去 */
+    window.recordBar.pause();
   });
 
   window.recordBar.onState(paint);

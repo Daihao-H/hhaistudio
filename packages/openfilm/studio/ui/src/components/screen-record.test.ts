@@ -63,10 +63,16 @@ test('three states: not recording, recording (a red dot, the time, Stop), unavai
   assert.match(button, /<Video size=\{13\} \/>/);
   /* 录制中：红点、计时、明确的停止按钮 */
   assert.match(button, /data-screen-record-state="recording"/);
-  assert.match(button, /animate-pulse rounded-full bg-\[var\(--err\)\]/);
+  assert.match(button, /animate-pulse bg-\[var\(--err\)\]/);
   assert.match(button, /elapsedLabel\(seconds\)/);
   assert.match(button, /data-screen-record-stop=""/);
   assert.match(button, /\{t\('screenRecord\.stop'\)\}/);
+  /* 暂停：录制态里有一颗暂停/继续键，面由主进程回的那一句定（条上也一样）；暂停时红点转琥珀、计时停住 */
+  assert.match(button, /data-screen-record-pause=""/);
+  assert.match(button, /bridge\.pause\(\)/);
+  assert.match(button, /bg-\[var\(--warn\)\]/);
+  assert.match(button, /screenRecord\.paused/);
+  assert.match(button, /screenRecord\.resume/);
   /* 不可用：写明原因，而且点得开——点一下弹出「为什么 + 怎么办」，不再是一颗没有任何反应的死按钮。
      但也不许写成 aria-disabled：那会让读屏（和自动化）认定「不可用、点不了」，正好封掉唯一的解释入口。 */
   assert.match(button, /data-screen-record-state="unavailable"/);

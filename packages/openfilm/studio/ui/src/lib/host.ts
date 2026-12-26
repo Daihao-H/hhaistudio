@@ -100,6 +100,8 @@ export interface HostScreenRecordStatus {
   running: boolean;
   /** when it began (ms since the epoch); null when none is running */
   startedAt: number | null;
+  /** the recording is held on pause (the capture helper writes no frames while paused) */
+  paused?: boolean;
   /** the recording that just ended: the file on this computer, how long it ran, and the recorder's own metadata beside it */
   last: { rawPath: string; durationMs: number; timelinePath?: string | null } | null;
   /** why the last one failed, as the recorder said it; null when it did not */
@@ -110,6 +112,8 @@ export interface HostScreenRecordStatus {
 export interface HostScreenRecording {
   start(opts?: HostRecordStartOptions): Promise<{ ok: boolean; reason?: HostScreenRecordReason | null; systemAudio?: boolean; degraded?: 'systemAudio' }>;
   stop(): Promise<{ ok: boolean }>;
+  /** 暂停/继续：不给参数就是翻面；回的是翻完之后的面（主进程说了算，页面不自己记） */
+  pause?(next?: boolean): Promise<{ ok: boolean; paused: boolean }>;
   status(): Promise<HostScreenRecordStatus>;
   /** the screens an area may be picked on */
   displays(): Promise<HostRecordDisplay[]>;
@@ -128,8 +132,8 @@ export interface HostScreenRecording {
   onState?(listener: (state: HostRecordState) => void): () => void;
 }
 
-/** 主进程推给页面的那一份：录起来了没有、什么时候开始的（F9 从桌面开录时页面没有点过按钮） */
-export interface HostRecordState { running: boolean; startedAt: number | null }
+/** 主进程推给页面的那一份：录起来了没有、什么时候开始的（F9 从桌面开录时页面没有点过按钮）、是否按在暂停上 */
+export interface HostRecordState { running: boolean; startedAt: number | null; paused?: boolean }
 
 /** 本机搜索里的一条：这台电脑上的一个文件（只有图片、音频、视频会出现在结果里）。 */
 export interface HostSearchHit {

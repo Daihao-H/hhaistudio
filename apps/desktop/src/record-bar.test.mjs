@@ -85,7 +85,19 @@ test('the bar says counting down, then how long it has recorded, and whether the
   const stopping = barView({ nowMs: press(20_000), startedAt, recordingAt, stopping: true });
   assert.equal(stopping.phase, 'stopping');
   assert.equal(stopping.canStop, false);
+  assert.equal(stopping.canPause, false);
   assert.equal(barTitle(stopping), '保存中…');
+
+  /* 暂停：计时冻在按下那一刻（画面也停了，数字再走会让人以为还在录），按钮变成「可继续」 */
+  const pausedAt = recordingAt + 8000;
+  const held = barView({ nowMs: pausedAt + 45_000, startedAt, recordingAt, paused: true, pausedAt });
+  assert.equal(held.phase, 'paused');
+  assert.equal(held.elapsed, '00:08');
+  assert.equal(held.spotlight, false);
+  assert.equal(held.canPause, true);
+  assert.equal(barTitle(held), '已暂停');
+  /* 没开录就按暂停不算数（还在倒计时里，没有可停的东西） */
+  assert.equal(barView({ nowMs: startedAt, startedAt, recordingAt: null, paused: true, pausedAt: startedAt }).phase, 'waiting');
 });
 
 test('the bar is its own always-on-top window, wired to the recorder and closable', () => {
@@ -116,12 +128,15 @@ test('the bar is its own always-on-top window, wired to the recorder and closabl
   assert.match(page, /-webkit-app-region: no-drag/);
   assert.match(page, /recordBar\.stop\(\)/);
   assert.match(page, /recordBar\.onState\(paint\)/);
-  /* Worker 没有暂停，条上就不能摆一个按不动的暂停键 */
-  assert.ok(!/id="pause"/.test(page), 'no pause button: the worker cannot pause');
+  /* 暂停键：worker 的 stdin 收 pause/resume，条上就有这一颗；翻面由主进程定，条不自己记账 */
+  assert.match(page, /id="pause"/);
+  assert.match(page, /recordBar\.pause\(\)/);
+  assert.match(page, /body\[data-phase="paused"\]/);
 
   const preload = readFileSync(here('record-bar-preload.cjs'), 'utf8');
   assert.match(preload, /contextBridge\.exposeInMainWorld\('recordBar'/);
   assert.match(preload, /'record-bar:stop'/);
+  assert.match(preload, /'record-bar:pause'/);
   assert.match(preload, /'record-bar:state'/);
 });
 

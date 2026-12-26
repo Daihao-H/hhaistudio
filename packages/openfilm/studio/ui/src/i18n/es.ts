@@ -155,6 +155,9 @@ export const es: Words = {
   screenRecord: {
     start: 'Grabar pantalla',
     recording: 'Grabando la pantalla',
+    paused: 'En pausa',
+    pause: 'Pausar',
+    resume: 'Reanudar',
     stop: 'Detener la grabación',
     saving: 'Guardando la grabación…',
     unavailable: 'Grabación de pantalla no disponible',
