@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { jobGuardPaths, findCscPath, jobGuardEnabled, ensureEngineJobGuard, assignToEngineJob } from './job-guard/job-guard.mjs';
 
+process.env.HHAI_JOB_GUARD = '1';
+
 function pidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch { return false; }

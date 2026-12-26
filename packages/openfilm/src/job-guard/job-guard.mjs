@@ -4,7 +4,7 @@
  * - 常驻守护器 `hhai-job-guard.exe` 用系统自带 .NET Framework `csc.exe` 现场编译一次并缓存到 `<home>/runtime/job-guard-v1/`（避开 asar 里不能直接跑 exe 的问题）。
  * - 守护器监听主进程 PID（桌面版由 `main.mjs` 传 `OPENFILM_MAIN_PID`；独立 CLI 退回 Studio 自身 PID），Job 开启 `KILL_ON_JOB_CLOSE`。
  * - 引擎 spawn 后调用 `assignToEngineJob(child)`：异步、绝不阻塞引擎启动，失败自动退回原有 taskkill 清理逻辑。
- * - 环境变量 `HHAI_JOB_GUARD=0` 可整体关闭。
+ * - 环境变量 `HHAI_JOB_GUARD=0` 可整体关闭；`node --test` 测试进程默认关闭（避免测试临时 home 下的守护器 exe/log 占住导致目录删不掉），专门测 Job Guard 时显式设 `HHAI_JOB_GUARD=1`。
  */
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, openSync, closeSync } from 'node:fs';
@@ -21,7 +21,9 @@ const ensuring = new Map();
 
 /** Job Guard 是否可用（Windows 且未被环境变量关闭）。 */
 export function jobGuardEnabled() {
-  return process.platform === 'win32' && process.env.HHAI_JOB_GUARD !== '0';
+  if (process.platform !== 'win32' || process.env.HHAI_JOB_GUARD === '0') return false;
+  if (process.env.NODE_TEST_CONTEXT && process.env.HHAI_JOB_GUARD !== '1') return false;
+  return true;
 }
 
 /** 计算守护器缓存路径与命名管道名（按 ownerPid 隔离，多个 HHAIStudio 实例互不抢管）。 @param {{ homeDir?: string, ownerPid?: number }} [opts] */
