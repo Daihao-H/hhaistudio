@@ -213,6 +213,22 @@ function layout() {
   for (const v of views.values()) v.setBounds({ x: 0, y: 0, width, height });
 }
 
+/** 首屏的合成面有时不显示（页里已画好、窗口全黑，动一下尺寸才出来）：推一帧，必要时把视图按 1 px 差重排一次。 */
+let surfaceNudged = false;
+function nudgeSurface(view) {
+  if (!view || view.webContents.isDestroyed()) return;
+  setTimeout(() => {
+    if (!win || quitting || view.webContents.isDestroyed()) return;
+    if (!surfaceNudged) {
+      surfaceNudged = true;
+      const box = view.getBounds();
+      view.setBounds({ ...box, width: Math.max(1, box.width - 1) });
+    }
+    view.webContents.invalidate();
+    layout();
+  }, 120).unref?.();
+}
+
 function saveState() {
   if (!win) return;
   const maximized = win.isMaximized() || win.isFullScreen();
@@ -697,6 +713,10 @@ function presentation() {
       if (!win) return;
       revealPage(win.contentView, v, views.values());
       if (!windows) v.webContents.setBackgroundThrottling(true);
+      /* 3 处「装好却整窗黑」都出在这里：视图挂上去了、页里已经画好了（CDP 截得到「我的项目」），可窗口的合成面一直
+         不显示，动一下窗口尺寸才出来（1.1.29 装机实测：最大化与非最大化启动各 3 次全黑，点一次「还原」立刻正常）。
+         全量重画一次把首帧推上去；下一帧才做，免得盖住页自己的首次布局。 */
+      nudgeSurface(v);
       /* the pages now behind it are told: one waiting to be covered (its projects window opening another tab) is done */
       for (const page of views.values()) if (page !== v && !page.webContents.isDestroyed()) page.webContents.send('desktop:tabs:covered');
     },
