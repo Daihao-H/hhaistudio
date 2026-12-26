@@ -157,10 +157,15 @@ export function readWorkspaceProfiles(storage: Pick<Storage, 'getItem'>): Worksp
       const profiles = readCurrentProfiles(JSON.parse(storage.getItem(key) ?? 'null'), defaults);
       if (profiles) return profiles;
     }
+    /* Only a profile written by the flat `openfilm.project.*` era is worth migrating. With no such key
+       at all the answer is the page default: a first run must not inherit the old numbers, or the
+       library stays closed at 320 and the new edit layout never shows up. */
+    const legacyKeys = ['assets', 'layers', 'timeline', 'inspector', 'assetsW', 'layersW', 'inspectorW', 'timelineH'];
+    if (!legacyKeys.some(key => storage.getItem(`openfilm.project.${key}`) !== null)) return defaults;
     const flag = (key: string, fallback: boolean) => { const v = storage.getItem(`openfilm.project.${key}`); return v === null ? fallback : v !== '0'; };
     const size = (key: string, fallback: number) => { const n = Number(storage.getItem(`openfilm.project.${key}`)); return Number.isFinite(n) && n > 0 ? n : fallback; };
-    const legacy = readWorkspaceLayout({ ...defaults.edit, assets: flag('assets', false), layers: flag('layers', false), timeline: flag('timeline', true), inspector: flag('inspector', true),
-      assetsWidth: size('assetsW', 320), layersWidth: size('layersW', 240), inspectorWidth: size('inspectorW', 360), timelineHeight: storage.getItem('openfilm.project.timelineH') ? size('timelineH', 200) : null });
+    const legacy = readWorkspaceLayout({ ...defaults.edit, assets: flag('assets', defaults.edit.assets), layers: flag('layers', defaults.edit.layers), timeline: flag('timeline', defaults.edit.timeline), inspector: flag('inspector', defaults.edit.inspector),
+      assetsWidth: size('assetsW', defaults.edit.assetsWidth), layersWidth: size('layersW', defaults.edit.layersWidth), inspectorWidth: size('inspectorW', defaults.edit.inspectorWidth), timelineHeight: storage.getItem('openfilm.project.timelineH') ? size('timelineH', 200) : null });
     return { ...defaults, edit: legacy ?? defaults.edit };
   } catch { return defaults; }
 }

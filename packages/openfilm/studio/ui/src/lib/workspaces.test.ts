@@ -63,8 +63,15 @@ test('every page profile restores independently, recovering a broken page withou
   assert.deepEqual(readWorkspaceProfiles({ getItem: () => { throw new Error('Storage unavailable'); } }), { edit: DEFAULT_WORKSPACE, canvas: DEFAULT_CANVAS_WORKSPACE, audio: DEFAULT_AUDIO_WORKSPACE, deliver: DEFAULT_DELIVER_WORKSPACE, media: defaultWorkspace('media'), color: defaultWorkspace('color'), composite: defaultWorkspace('composite') });
 });
 
-test('legacy panel preferences migrate once into edit, leaving canvas defaults independent', () => {
-  const result = readWorkspaceProfiles(storage({ 'openfilm.project.layers': '1', 'openfilm.project.inspector': '0', 'openfilm.project.layersW': '300', 'openfilm.project.timelineH': '456' }));
+test('empty storage hands back the page defaults, never the old flat numbers', () => {
+  const profiles = readWorkspaceProfiles(storage({}));
+  assert.deepEqual(profiles.edit, DEFAULT_WORKSPACE);
+  assert.equal(profiles.edit.assets, true);
+  assert.equal(profiles.edit.assetsWidth, 460);
+  assert.equal(profiles.edit.inspectorWidth, 380);
+});
+
+test('legacy panel preferences migrate once into edit, leaving canvas defaults independent', () => {  const result = readWorkspaceProfiles(storage({ 'openfilm.project.layers': '1', 'openfilm.project.inspector': '0', 'openfilm.project.layersW': '300', 'openfilm.project.timelineH': '456' }));
   assert.equal(result.edit.layers, true);
   assert.equal(result.edit.inspector, false);
   assert.equal(result.edit.layersWidth, 300);

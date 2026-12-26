@@ -527,12 +527,15 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
           spacing however wide the panel is, and more than fit scroll sideways (a wheel too), fading at the edge while
           the line under them runs whole; a button at the end takes them to their last (») and back to their first («),
           for a mouse without a sideways wheel */}
-      <div className="flex h-10 shrink-0 border-b border-[var(--border)] bg-[var(--bg-panel)]" data-studio-host-panel="">
+      {/* the categories, two rows high so seventeen of them read whole names instead of one scrolled line of
+          stumps (the panel is a column, and a column has height to spare). They still keep the person's own
+          order, still scroll sideways past the last column, and the button at the end still pages them (») / («) */}
+      <div className="flex h-[72px] shrink-0 border-b border-[var(--border)] bg-[var(--bg-panel)]" data-studio-host-panel="">
         <nav
           ref={bar.ref}
           onScroll={bar.read}
           onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY; }}
-          className={`flex h-full min-w-0 flex-1 overflow-x-auto px-1 [scrollbar-width:none] ${bar.end ? '' : '[mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)]'}`}
+          className={`grid h-full min-w-0 flex-1 auto-cols-[minmax(48px,1fr)] grid-flow-col grid-rows-2 overflow-x-auto px-1 [scrollbar-width:none] ${bar.end ? '' : '[mask-image:linear-gradient(to_right,black_calc(100%-20px),transparent)]'}`}
         >
           {categories.map((id) => (
             <button
@@ -540,10 +543,10 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
               type="button"
               onClick={() => show(id)}
               aria-pressed={cat === id}
-              className={`relative my-1 flex min-w-[46px] shrink-0 flex-col items-center justify-center gap-px whitespace-nowrap rounded-md px-2 text-[10.5px] leading-[13px] ${cat === id ? 'font-semibold text-[var(--accent)]' : 'font-medium text-[var(--text)] hover:text-[var(--accent)]'}`}
+              className={`relative flex shrink-0 flex-col items-center justify-center gap-px whitespace-nowrap rounded-md px-1.5 text-[10.5px] leading-[12px] ${cat === id ? 'font-semibold text-[var(--accent)]' : 'font-medium text-[var(--text)] hover:text-[var(--accent)]'}`}
             >
               {/* the one shown: its icon and name in the accent, nothing else */}
-              <CategoryIcon id={id} on={cat === id} size={18} />
+              <CategoryIcon id={id} on={cat === id} size={16} />
               {t(`assetDrawer.cat_${id}`)}
             </button>
           ))}
