@@ -8,6 +8,7 @@
 import { ChevronLeft, ChevronRight, Diamond, Power, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ColorField, NumField, SelectField, SliderField } from '../inspector-fields';
+import { HIT_24 } from '../dock-pane-bar';
 import { Tooltip } from '../Tooltip';
 import { useT } from '@/i18n';
 import { encodeLut, lutNameOf, parseCube } from '@/lib/effects/lut.ts';
@@ -57,7 +58,7 @@ function FileParam({
       {name ? (
         <button type="button" disabled={disabled} aria-label={t('effects.lut.clear')} title={t('effects.lut.clear')}
           onClick={() => { setFailed(false); onCommit(''); }}
-          className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40">
+          className={`${HIT_24} flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40`}>
           <X size={11} />
         </button>
       ) : null}

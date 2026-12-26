@@ -10,11 +10,12 @@ const equalRect = (a: object|undefined,b:object|undefined) => assert.deepEqual(a
 test('every preset stays in its own page and the edit default is the library column of the UI pass',()=>{
   for(const page of ['edit','canvas','audio','deliver'] as const)for(const preset of workspacePresets(page))assert.equal(preset.layout.page,page);
   /* UI pass (docs/tasks/UI-apple-pass.md): the library is a 460 px column of the edit page, not a pane inside the
-     assistant, and the timeline is 320 px tall under it */
+     assistant; the timeline keeps fitting its content (null) and falls back to 320 px when it has nothing to fit */
   assert.equal(DEFAULT_WORKSPACE.libraryDock,'left');
   assert.equal(DEFAULT_WORKSPACE.assets,true);
   assert.equal(DEFAULT_WORKSPACE.assetsWidth,460);
-  assert.equal(DEFAULT_WORKSPACE.timelineHeight,320);
+  assert.equal(DEFAULT_WORKSPACE.timelineHeight,null);
+  assert.equal(dockFrames(defaultDockTree(DEFAULT_WORKSPACE),{width:2000,height:1200},visibleDockPanels(DEFAULT_WORKSPACE,true)).panels.timeline?.height,320);
   assert.equal(DEFAULT_CANVAS_WORKSPACE.assets,false);
   assert.deepEqual(workspacePresets('edit').map(p=>p.id),['standard','library','focus']);
 });

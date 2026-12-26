@@ -684,8 +684,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
           {vocalMode === 'vocal' ? (
             <>
               <label className={`${LABEL} mt-3`} htmlFor="ai-audio-lyrics">{t('aiAudio.lyrics')}</label>
-              <textarea id="ai-audio-lyrics" rows={2} value={lyrics} onChange={(e) => { setLyrics(e.target.value); setMusicEdit(n=>n+1); }}
-                placeholder={t('aiAudio.lyricsHint')} className={`${FIELD} mt-1 min-h-[64px] flex-1 resize-none leading-relaxed`} />
+              <textarea id="ai-audio-lyrics" rows={4} value={lyrics} onChange={(e) => { setLyrics(e.target.value); setMusicEdit(n=>n+1); }}
+                placeholder={t('aiAudio.lyricsHint')} className={`${FIELD} mt-1 min-h-[120px] flex-1 resize-none leading-relaxed`} />
             </>
           ) : null}
 

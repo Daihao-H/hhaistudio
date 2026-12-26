@@ -164,7 +164,7 @@ import { WORKSPACE_PAGES, pageProfile } from '@/lib/workspace-pages';
 import { WorkspaceEditor, WorkspaceSeams } from './WorkspaceEditor';
 import { WorkspacePageTabs } from './WorkspacePageTabs';
 import { WorkspaceLibraryPane } from './WorkspaceLibraryPane';
-import { PANE_BAR, PANE_BTN_ON, PANE_TOGGLE, PANE_TOGGLE_ICON } from './dock-pane-bar';
+import { HIT_24, PANE_BAR, PANE_BTN_ON, PANE_TOGGLE, PANE_TOGGLE_ICON } from './dock-pane-bar';
 import { Tooltip } from './Tooltip';
 import { ProjectTitle } from './ProjectTitle';
 import { useHostTabs } from './ProjectCard';
@@ -7465,14 +7465,14 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                       <Tooltip label={t('mix.open')} side="bottom">
                         <button type="button" aria-label={t('mix.open')} aria-pressed={mixOpen} aria-haspopup="dialog" disabled={!mixSources.length || audioDetached}
                           onClick={() => setMixOpen((on) => !on)}
-                          className="grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40">
+                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
                           <AudioLines size={14} />
                         </button>
                       </Tooltip>
                       <Tooltip label={t('scopes.open')} side="bottom">
                         <button type="button" aria-label={t('scopes.open')} aria-pressed={scopesOpen} aria-haspopup="dialog" disabled={!scopeSource}
                           onClick={() => setScopesOpen((on) => !on)}
-                          className="grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40">
+                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
                           <Activity size={14} />
                         </button>
                       </Tooltip>
@@ -7481,14 +7481,14 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                         <button type="button" aria-label={t('scopes.compare.open')} aria-pressed={compareView === 'before'} disabled={!fxShownLoc}
                           data-compare-view={compareView}
                           onClick={() => setCompareView((view) => otherCompareView(view))}
-                          className="grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40">
+                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
                           <Columns2 size={14} />
                         </button>
                       </Tooltip>
                       <Tooltip label={t('multicam.open')} side="bottom">
                         <button type="button" aria-label={t('multicam.open')} aria-haspopup="dialog" disabled={!multicamSources.length}
                           onClick={() => setMulticamOpen(true)}
-                          className="grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40">
+                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
                           <LayoutGrid size={14} />
                         </button>
                       </Tooltip>

@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 import { Trash2 } from 'lucide-react';
 
 import { useT } from '@/i18n';
+import { HIT_24 } from './dock-pane-bar';
 import { MARKER_COLORS, MARKER_NAME_MAX, MARKER_PAINT, type Marker, type MarkerColor, type PlacedMarker } from '@/lib/markers';
 import { formatTimecode, snapToFrame } from '@/lib/timecode';
 
@@ -129,7 +130,7 @@ function MarkerCard({ placed, x, y, focusName, actions, onClose }: {
             aria-label={t(`editorTools.colors.${c}`)}
             title={t(`editorTools.colors.${c}`)}
             onClick={() => actions.onChange(marker.id, { color: c })}
-            className="flex h-[22px] w-[22px] items-center justify-center rounded-full outline-none transition hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10"
+            className={`${HIT_24} flex h-[22px] w-[22px] items-center justify-center rounded-full outline-none transition hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10`}
           >
             <span className="block h-3 w-3 rounded-full" style={{ background: MARKER_PAINT[c], boxShadow: marker.color === c ? `0 0 0 2px var(--bg-panel), 0 0 0 3.5px ${MARKER_PAINT[c]}` : undefined }} />
           </button>

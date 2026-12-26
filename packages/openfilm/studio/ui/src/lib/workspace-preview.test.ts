@@ -5,14 +5,18 @@ import {workspacePreviewFrames} from './workspace-preview.ts';
 
 test('preset previews respect the host, actual window and idle inspector fitting',()=>{
   const viewport={width:1000,height:700};
+  /* UI pass 后的剪辑页默认：对话 420 | 素材库 460 | 监看 | 检视器 380。窄窗口里素材库被压到它的下限 320，
+     监看于是从 360+320 起，而不是像老默认那样紧贴对话 */
   const desktop=workspacePreviewFrames(DEFAULT_WORKSPACE,viewport,{hasChat:true});
   assert.equal(desktop.chat?.width,360);
+  assert.equal(desktop.library?.width,320);
   assert.equal(desktop.inspector,undefined);
-  assert.equal(desktop.viewer?.left,360);
+  assert.equal(desktop.viewer?.left,681);
   const browser=workspacePreviewFrames(DEFAULT_WORKSPACE,viewport,{hasChat:false});
-  assert.equal(browser.chat,undefined);assert.equal(browser.viewer?.left,0);assert.equal(browser.inspector?.width,360);
+  assert.equal(browser.chat,undefined);assert.equal(browser.library?.width,460);assert.equal(browser.viewer?.left,461);assert.equal(browser.inspector,undefined);
   const selected=workspacePreviewFrames(DEFAULT_WORKSPACE,viewport,{hasChat:true,inspectorIdle:false});
-  assert.equal(selected.inspector?.width,352);
+  /* 1000 px 摆不下三段 460/320/380，检视器被挤到边上的窄条：仍然贴着窗口右缘 */
+  assert.equal(selected.inspector!.left+selected.inspector!.width,1000);
 });
 test('preview timeline height follows the content fit and short-window constraints; canvas has no edit panels',()=>{
   const options={hasChat:true,timelineFitHeight:400};

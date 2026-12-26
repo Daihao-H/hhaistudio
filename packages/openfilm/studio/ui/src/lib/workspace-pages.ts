@@ -40,7 +40,7 @@ const split = (axis: 'x' | 'y', first: DockNode, second: DockNode, size: number,
   ({ axis, first, second, ratio: .5, size, anchor });
 
 /** The default tree of every page: the original edit and canvas trees, unchanged; Audio adds its mixer and scopes, Deliver its queue. */
-export function defaultDockTree(layout: WorkspaceLayout, timelineHeight = 200): DockNode {
+export function defaultDockTree(layout: WorkspaceLayout, timelineHeight = 320): DockNode {
   const base = editDockTree(layout, timelineHeight);
   if (layout.page === 'audio') {
     const withScopes = split('x', base, leaf('scopes'), layout.scopesWidth ?? 300, 'second');

@@ -7,8 +7,14 @@
  */
 export const PANE_BAR = 'flex h-10 shrink-0 items-center gap-1 px-1.5';
 export const PANE_TITLE = 'min-w-0 truncate text-[12px] font-medium text-[var(--text-muted)]';
+/**
+ * Every icon button keeps its 22 px look but reaches 24 px of hit area: one extra pixel on each side comes from a
+ * pseudo-element, so the visible box (and the bars' spacing) does not move. 24 px is the floor this UI holds itself
+ * to — the Apple HIG control minimum is 20 pt, and a 22 px box next to a 14 px glyph invites mis-clicks.
+ */
+export const HIT_24 = "relative after:absolute after:-inset-[1px] after:content-['']";
 export const PANE_BTN =
-  'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';
+  `flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] ${HIT_24}`;
 export const PANE_BTN_ON = 'bg-[var(--bg-hover)] text-[var(--text)]';
 export const PANE_ICON = 14;
 /** The viewer's two panel switches (assets, inspector): the buttons a person reaches for most, one size up. */

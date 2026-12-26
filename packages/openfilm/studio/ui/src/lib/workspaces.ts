@@ -39,11 +39,12 @@ const BASE_WORKSPACE = {
 };
 /** Canvas and Edit are the layouts of the old build, field for field; Audio and Deliver add their own geometry. */
 /* Edit's own default (UI pass, docs/tasks/UI-apple-pass.md): the library is a real column of 460 px on the left — not
-   a pane dropped inside the assistant, where the composer covered its bottom — the inspector is 380 px on the right,
-   and the timeline is 320 px tall under all three. A saved layout keeps its own shape. */
+   a pane dropped inside the assistant, where the composer covered its bottom — and the inspector is 380 px on the right.
+   The timeline keeps timelineHeight: null, so it still fits its content; with nothing to fit, editDockTree's own
+   fallback is 320 px. A saved layout keeps its own shape. */
 export const DEFAULT_WORKSPACE: WorkspaceLayout = {
   ...BASE_WORKSPACE, page: 'edit', mode: 'edit',
-  assets: true, libraryDock: 'left', assetsWidth: 460, inspectorWidth: 380, timelineHeight: 320,
+  assets: true, libraryDock: 'left', assetsWidth: 460, inspectorWidth: 380,
 };
 export const DEFAULT_CANVAS_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'canvas', mode: 'canvas', timeline: false, inspector: false };
 export const DEFAULT_AUDIO_WORKSPACE: WorkspaceLayout = { ...BASE_WORKSPACE, page: 'audio', mode: 'edit', libraryDock: 'left', assets: true, chatSide: 'right', mixer: false };
