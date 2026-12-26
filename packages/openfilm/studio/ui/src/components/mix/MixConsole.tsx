@@ -239,18 +239,18 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
         onPointerUp={embedded ? undefined : titlePointerUp}
         onPointerCancel={embedded ? undefined : titlePointerUp}>
         <AudioLines size={14} className="text-[var(--text-muted)]" aria-hidden />
-        <span className="text-[12.5px] font-medium">{t('mix.title')}</span>
+        <span className="text-[13px] font-medium">{t('mix.title')}</span>
         <span className="min-w-0 truncate text-[10px] text-[var(--text-faint)]" title={t('mix.monitor')}>{t('mix.monitor')}</span>
         <span className="text-[11px] text-[var(--text-faint)]">
           {saving === 'saving' ? t('mix.saving') : saving === 'saved' ? t('mix.saved') : saving === 'failed' ? t('mix.failed') : null}
         </span>
         <span className="min-w-0 flex-1" />
         {embedded && onPopout ? <button type="button" aria-label={t('mix.popout')} title={t('mix.popout')} onClick={onPopout}
-          className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+          className="grid h-6 w-6 place-items-center rounded-[6px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <PictureInPicture2 size={13} />
         </button> : null}
         {embedded ? null : <button type="button" aria-label={t('mix.close')} onClick={onClose}
-          className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+          className="grid h-6 w-6 place-items-center rounded-[6px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <X size={13} />
         </button>}
       </div>
@@ -292,15 +292,15 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
             <button type="button" onClick={()=>setNewBus(null)}>{t('mix.cancelBus')}</button>
             {newBus && !candidate && <span role="alert" className="text-[var(--warn)]">{t('mix.busInvalid')}</span>}
           </form>
-        ) : <button type="button" className="inline-flex items-center gap-1 rounded px-1 hover:bg-[var(--bg-hover)]"
+        ) : <button type="button" className="inline-flex items-center gap-1 rounded-[6px] px-1 hover:bg-[var(--bg-hover)]"
           onClick={()=>setNewBus('')}><Plus size={12}/>{t('mix.addBus')}</button>)}
         {dirty && saving==='failed' && <button type="button" onClick={()=>setRetry(r=>r+1)}>{t('mix.retrySave')}</button>}
         <span className="text-[var(--text-faint)]">{t('mix.exportStems')}</span>
         <button type="button" disabled={dirty || !chain?.tracks.length} onClick={() => exportStems('track')}
-          className="rounded border px-2 py-0.5 outline-none transition disabled:opacity-40 hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          className="rounded-[6px] border px-2 py-0.5 outline-none transition disabled:opacity-40 hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           style={{ borderColor: 'var(--border)' }}>{t('mix.byTrack')}</button>
         <button type="button" disabled={dirty || !chain?.buses.length} onClick={() => exportStems('bus')}
-          className="rounded border px-2 py-0.5 outline-none transition disabled:opacity-40 hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          className="rounded-[6px] border px-2 py-0.5 outline-none transition disabled:opacity-40 hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           style={{ borderColor: 'var(--border)' }}>{t('mix.byBus')}</button>
         <span className="min-w-0 flex-1 truncate text-[var(--text-faint)]">{stems}</span>
         {problems.length ? <span className="text-[var(--warn)]" title={problems.map((p) => `${p.path}: ${p.text}`).join('\n')}>{t('mix.problems').replace('{n}', String(problems.length))}</span> : null}
@@ -346,14 +346,14 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
     return Number.isFinite(n) ? n : fallback;
   };
   return (
-    <div data-bus={which==='buses' ? channel.id : undefined} className="flex w-[188px] shrink-0 flex-col gap-1.5 rounded border p-1.5" style={{ borderColor: 'var(--border)' }}>
+    <div data-bus={which==='buses' ? channel.id : undefined} className="flex w-[188px] shrink-0 flex-col gap-1.5 rounded-[6px] border p-1.5" style={{ borderColor: 'var(--border)' }}>
       <div className="flex items-center gap-1">
         <span className="min-w-0 flex-1 truncate text-[11px] font-medium" title={channel.name ?? channel.id}>
           {channel.name ?? channel.id.split('/').pop() ?? channel.id}
         </span>
         {onRemove && <button type="button" aria-label={t('mix.removeBus')+' '+channel.id}
-          className="rounded p-1 hover:bg-[var(--bg-hover)]" onClick={onRemove}><Trash2 size={12}/></button>}
-        <span className="text-[9px] uppercase text-[var(--text-faint)]">{title}</span>
+          className="rounded-[6px] p-1 hover:bg-[var(--bg-hover)]" onClick={onRemove}><Trash2 size={12}/></button>}
+        <span className="text-[10px] uppercase text-[var(--text-faint)]">{title}</span>
       </div>
 
       <label className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">{t('mix.gain')}
@@ -371,19 +371,19 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
 
       <div className="flex gap-1">
         <button type="button" aria-pressed={channel.mute} onClick={() => toggle('mute')}
-          className="h-5 flex-1 rounded border text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          className="h-5 flex-1 rounded-[6px] border text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           style={{ borderColor: 'var(--border)', background: channel.mute ? 'var(--accent)' : 'transparent', color: channel.mute ? '#000' : 'var(--text-muted)' }}>M</button>
         <button type="button" aria-pressed={channel.solo} onClick={() => toggle('solo')}
-          className="h-5 flex-1 rounded border text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          className="h-5 flex-1 rounded-[6px] border text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           style={{ borderColor: 'var(--border)', background: channel.solo ? 'var(--accent)' : 'transparent', color: channel.solo ? '#000' : 'var(--text-muted)' }}>S</button>
       </div>
 
-      <div className="rounded border p-1" style={{ borderColor: 'var(--border)' }}>
+      <div className="rounded-[6px] border p-1" style={{ borderColor: 'var(--border)' }}>
         <div className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">
           <span className="flex-1">{t('mix.eq')}</span>
           <button type="button" aria-label={t('mix.addBand')} disabled={channel.eq.length >= 6}
             onClick={() => onPatch((c) => { if (c.eq.length < 6) c.eq.push({ type: 'peaking', freq: 1000, q: 1, gainDb: 0 }); })}
-            className="grid h-4 w-4 place-items-center rounded outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+            className="grid h-4 w-4 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
             <Plus size={11} />
           </button>
         </div>
@@ -398,14 +398,14 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
             <input className={INPUT} type="number" step={0.1} value={band.gainDb} aria-label="dB"
               onChange={(e) => { const v = num(e.target.value, band.gainDb); onPatch((c) => { c.eq[i].gainDb = v; }); }} />
             <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.eq.splice(i, 1); })}
-              className="grid h-5 w-5 shrink-0 place-items-center rounded text-[var(--text-faint)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+              className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
               <Trash2 size={10} />
             </button>
           </div>
         ))}
       </div>
 
-      <div className="space-y-0.5 rounded border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
+      <div className="space-y-0.5 rounded-[6px] border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
         <label className="flex items-center gap-1 text-[var(--text-faint)]">
           <input type="checkbox" checked={!!channel.compressor} onChange={(e) => onPatch((c) => {
             c.compressor = e.target.checked ? { thresholdDb: -18, ratio: 4, attackMs: 10, releaseMs: 250 } : null;
@@ -440,12 +440,12 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
       </div>
 
       {which === 'master' ? null : (
-        <div className="rounded border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
+        <div className="rounded-[6px] border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
           <div className="flex items-center gap-1 text-[var(--text-faint)]">
             <span className="flex-1">{t('mix.sends')}</span>
             <button type="button" aria-label={t('mix.addSend')} disabled={!available.length}
               onClick={() => onPatch((c) => { const bus = available[0]; if (bus) c.sends.push({ busId: bus.id, levelDb: -12, preFader: false }); })}
-              className="grid h-4 w-4 place-items-center rounded outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+              className="grid h-4 w-4 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
               <Plus size={11} />
             </button>
           </div>
@@ -457,11 +457,11 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
               </select>
               <input className={INPUT} type="number" step={0.5} value={send.levelDb} aria-label="send dB"
                 onChange={(e) => { const v = num(e.target.value, -12); onPatch((c) => { c.sends[i].levelDb = v; }); }} />
-              <label title={t('mix.preFader')} className="flex shrink-0 items-center gap-0.5 text-[9px] text-[var(--text-faint)]">
+              <label title={t('mix.preFader')} className="flex shrink-0 items-center gap-0.5 text-[10px] text-[var(--text-faint)]">
                 <input type="checkbox" checked={send.preFader} onChange={(e) => { const on = e.target.checked; onPatch((c) => { c.sends[i].preFader = on; }); }} />pre
               </label>
               <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.sends.splice(i, 1); })}
-                className="grid h-5 w-5 shrink-0 place-items-center rounded text-[var(--text-faint)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
                 <Trash2 size={10} />
               </button>
             </div>
@@ -476,17 +476,17 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
       </details>
       <div className="mt-auto flex items-center gap-1 text-[10px] text-[var(--text-faint)]">
         <button type="button" title={t('mix.automation')} aria-pressed={record} onClick={() => setRecord(!record)}
-          className="rounded px-1 font-semibold aria-pressed:bg-red-600 aria-pressed:text-white">●</button>
+          className="rounded-[6px] px-1 font-semibold aria-pressed:bg-red-600 aria-pressed:text-white">●</button>
         <select aria-label={t('mix.automation')} className="min-w-0 flex-1 bg-[var(--bg-field)]" value={lane}
           onChange={e => setLane(e.target.value === 'panAutomation' ? 'panAutomation' : 'gainAutomation')}>
           <option value="gainAutomation">{t('mix.gain')} · {channel.gainAutomation.length}</option>
           <option value="panAutomation">{t('mix.pan')} · {channel.panAutomation.length}</option>
         </select>
-        <button type="button" onClick={() => onPatch(c => point(c,lane))} className="rounded border px-1 outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]" style={{ borderColor: 'var(--border)' }}>
+        <button type="button" onClick={() => onPatch(c => point(c,lane))} className="rounded-[6px] border px-1 outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]" style={{ borderColor: 'var(--border)' }}>
           {t('mix.addPoint')}
         </button>
         <button type="button" aria-label={t('mix.clear')} onClick={() => onPatch((c) => { c[lane] = []; })}
-          className="grid h-5 w-5 place-items-center rounded outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+          className="grid h-5 w-5 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <Trash2 size={10} />
         </button>
       </div>
@@ -512,7 +512,7 @@ function AutomationCurve({points,gain,currentMs,durationMs,onChange}:{
   const next=(i:number,p:CurvePoint)=>[...points.filter((q,j)=>i!==j&&q.atMs!==p.atMs),p].sort((a,b)=>a.atMs-b.atMs);
   const shown=moving?next(moving.index,moving.point):points;
   return <>
-    <svg viewBox="0 0 168 80" data-automation-curve="" className="w-full touch-none rounded bg-[var(--bg-field)]"
+    <svg viewBox="0 0 168 80" data-automation-curve="" className="w-full touch-none rounded-[6px] bg-[var(--bg-field)]"
       onPointerDown={e=>{
         if(e.button!==0)return;
         const i=Number((e.target as Element).getAttribute('data-point')??-1);

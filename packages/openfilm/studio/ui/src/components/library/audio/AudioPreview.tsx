@@ -109,7 +109,7 @@ export function AudioPreview({ player, renderTransport }: {
         ref={track}
         data-audio-clip-track=""
         data-audio-clip-boxing={boxing ? '' : undefined}
-        className={`relative h-[128px] w-full shrink-0 select-none overflow-hidden rounded-lg bg-[#1a2744] ${boxing ? 'cursor-ew-resize' : 'cursor-pointer'}`}
+        className={`relative h-[128px] w-full shrink-0 select-none overflow-hidden rounded-[8px] bg-[#1a2744] ${boxing ? 'cursor-ew-resize' : 'cursor-pointer'}`}
         onPointerDown={(event) => {
           if (grabbing.current || lengthMs <= 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -212,7 +212,7 @@ export function AudioPreview({ player, renderTransport }: {
               .replace('{n}', (part / 1000).toFixed(1))
             : t('audioClip.loading')}
         </span>
-        <button type="button" onClick={whole} className="rounded px-1.5 py-1 hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+        <button type="button" onClick={whole} className="rounded-[6px] px-1.5 py-1 hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
           {t('audioClip.whole')}
         </button>
         <div
@@ -228,7 +228,7 @@ export function AudioPreview({ player, renderTransport }: {
             event.dataTransfer.effectAllowed = 'copyMove';
           }}
           onDragEnd={() => clearResourceDrag()}
-          className="inline-flex h-8 shrink-0 cursor-grab items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-[12px] font-medium text-[var(--on-accent)] active:cursor-grabbing"
+          className="inline-flex h-8 shrink-0 cursor-grab items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-[12px] font-medium text-[var(--on-accent)] active:cursor-grabbing"
         >
           <GripVertical size={13} />{t('audioClip.dragToTimeline')}
         </div>

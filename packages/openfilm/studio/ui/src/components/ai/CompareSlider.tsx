@@ -78,7 +78,7 @@ export function CompareSlider({ before, after, beforeLabel, afterLabel }: Compar
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onKeyDown={onKeyDown}
-      className="relative h-full w-full touch-none select-none overflow-hidden rounded-lg bg-[var(--bg-panel)]"
+      className="relative h-full w-full touch-none select-none overflow-hidden rounded-[8px] bg-[var(--bg-panel)]"
       data-ai-compare-slider={Math.round(percent)}
     >
       <img src={after} alt={afterLabel ?? t('ai.compare.after')} draggable={false} className="absolute inset-0 h-full w-full object-contain" />
@@ -95,10 +95,10 @@ export function CompareSlider({ before, after, beforeLabel, afterLabel }: Compar
         className="pointer-events-none absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[var(--border)] bg-[var(--bg-raised)]"
         style={{ left: `${percent}%` }}
       />
-      <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-[var(--bg-raised)] px-1 text-[10.5px] text-[var(--text-muted)]">
+      <span className="pointer-events-none absolute bottom-1 left-1 rounded-[6px] bg-[var(--bg-raised)] px-1 text-[11px] text-[var(--text-muted)]">
         {beforeLabel ?? t('ai.compare.before')}
       </span>
-      <span className="pointer-events-none absolute bottom-1 right-1 rounded bg-[var(--bg-raised)] px-1 text-[10.5px] text-[var(--text-muted)]">
+      <span className="pointer-events-none absolute bottom-1 right-1 rounded-[6px] bg-[var(--bg-raised)] px-1 text-[11px] text-[var(--text-muted)]">
         {afterLabel ?? t('ai.compare.after')}
       </span>
     </div>

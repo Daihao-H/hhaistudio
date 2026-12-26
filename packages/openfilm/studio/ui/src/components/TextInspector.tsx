@@ -89,7 +89,7 @@ export function TextInspector({ host, boxH, commit }: { host: PropsHost; boxH?: 
           placeholder={t('textInspector.wordsHint')}
           rows={2}
           onBlur={(e) => { if (e.target.value !== words) write(withWords(overrides, e.target.value)); }}
-          className="w-full resize-none rounded-[5px] bg-[var(--bg-field)] px-2 py-1.5 text-[12px] leading-[1.5] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent focus:ring-[var(--accent)]"
+          className="w-full resize-none rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5 text-[12px] leading-[1.5] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent focus:ring-[var(--accent)]"
         />
         <Line label={t('textInspector.font')}>
           <div className="flex gap-1">
@@ -107,7 +107,7 @@ export function TextInspector({ host, boxH, commit }: { host: PropsHost; boxH?: 
             {scope ? (
               <Tooltip label={t('textInspector.addFont')}>
                 <button type="button" aria-label={t('textInspector.addFont')} data-text-add-font="" onClick={() => fontFile.current?.click()}
-                  className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-[5px] bg-[var(--bg-field)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                  className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-[6px] bg-[var(--bg-field)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                   <Plus size={13} />
                 </button>
               </Tooltip>
@@ -166,7 +166,7 @@ export function TextInspector({ host, boxH, commit }: { host: PropsHost; boxH?: 
         <div className="flex h-6 items-center justify-between gap-2">
           <span className="truncate text-[11px] text-[var(--text-muted)]">{t('captionTrack.savedLook')}</span>
           <button type="button" data-text-save-look="" onClick={() => saveLook(ownLook)}
-            className="h-6 shrink-0 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] hover:bg-[var(--bg-hover)]">{t('captionTrack.saveLook')}</button>
+            className="h-6 shrink-0 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] hover:bg-[var(--bg-hover)]">{t('captionTrack.saveLook')}</button>
         </div>
         {saved.length ? (
           <div data-text-presets="" className="mb-2 grid grid-cols-[repeat(auto-fill,minmax(38px,1fr))] gap-1.5">
@@ -238,17 +238,17 @@ function Tiles({ items, on, none, lang, drawn, moving, onPick }: {
 }) {
   const [hover, setHover] = React.useState<string | null>(null);
   const ring = (lit: boolean) => (lit ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-[var(--border)] hover:ring-[var(--text-faint)]');
-  const label = (lit: boolean) => `mt-1 truncate text-center text-[10.5px] ${lit ? 'font-medium text-[var(--accent)]' : 'text-[var(--text-muted)]'}`;
+  const label = (lit: boolean) => `mt-1 truncate text-center text-[11px] ${lit ? 'font-medium text-[var(--accent)]' : 'text-[var(--text-muted)]'}`;
   return (
     <div className={`grid ${drawn ? 'grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-x-2 gap-y-2.5' : 'grid-cols-3 gap-1.5'}`}>
       <button type="button" onClick={() => onPick(null)} className="min-w-0 text-left">
-        <span className={`grid aspect-video place-items-center rounded-[5px] bg-[var(--bg-field)] text-[var(--text-faint)] ${ring(on === '')}`}><Ban size={14} /></span>
+        <span className={`grid aspect-video place-items-center rounded-[6px] bg-[var(--bg-field)] text-[var(--text-faint)] ${ring(on === '')}`}><Ban size={14} /></span>
         <span className={`block ${label(on === '')}`}>{none}</span>
       </button>
       {items.map((item) => (
         <button key={item.id} type="button" onClick={() => onPick(item)} title={nameOf(item.name, lang)} className="min-w-0 text-left"
           onMouseEnter={() => setHover(item.id)} onMouseLeave={() => setHover(null)}>
-          <span className={`relative block aspect-video overflow-hidden rounded-[5px] ${ring(on === item.id)}`}>
+          <span className={`relative block aspect-video overflow-hidden rounded-[6px] ${ring(on === item.id)}`}>
             {drawn ? <TextStyleSample vars={item.vars} lang={lang} />
               : moving ? <TextStyleSample lang={lang} moving={item.vars} playing={hover === item.id} />
               : <img src={posterUrl(item)} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover" />}

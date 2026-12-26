@@ -52,13 +52,13 @@ function FileParam({
       <span className="w-[64px] shrink-0 truncate text-[11px] text-[var(--text-muted)]" title={label}>{label}</span>
       <button type="button" disabled={disabled} onClick={() => input.current?.click()}
         title={name ? t('effects.lut.replace') : t('effects.lut.import')}
-        className="h-[22px] min-w-0 flex-1 truncate rounded border border-[var(--border-strong)] px-2 text-left text-[11px] text-[var(--text)] disabled:opacity-50">
+        className="h-[22px] min-w-0 flex-1 truncate rounded-[6px] border border-[var(--border-strong)] px-2 text-left text-[11px] text-[var(--text)] disabled:opacity-50">
         {failed ? t('effects.lut.invalid') : name || t('effects.lut.import')}
       </button>
       {name ? (
         <button type="button" disabled={disabled} aria-label={t('effects.lut.clear')} title={t('effects.lut.clear')}
           onClick={() => { setFailed(false); onCommit(''); }}
-          className={`${HIT_24} flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40`}>
+          className={`${HIT_24} flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40`}>
           <X size={11} />
         </button>
       ) : null}
@@ -324,7 +324,7 @@ export function EffectParamControl({
               data-fx-keyframe={keyframe.atKeyframe ? 'on' : keyframe.count ? 'some' : 'off'}
               aria-pressed={keyframe.atKeyframe} aria-label={t(keyframe.atKeyframe ? 'effects.keyframe.remove' : 'effects.keyframe.add')}
               onClick={keyframe.onToggle}
-              className={`flex h-[18px] w-[15px] items-center justify-center rounded disabled:opacity-40 ${
+              className={`flex h-[18px] w-[15px] items-center justify-center rounded-[6px] disabled:opacity-40 ${
                 keyframe.atKeyframe ? 'text-[var(--accent)]' : keyframe.count ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)]'}`}>
               <Diamond size={9} fill={keyframe.atKeyframe ? 'currentColor' : 'none'} />
             </button>
@@ -333,7 +333,7 @@ export function EffectParamControl({
           <Tooltip label={switchLabel}>
             <button type="button" disabled data-fx-animation="blocked"
               aria-label={switchLabel} title={switchLabel}
-              className="flex h-[18px] w-[15px] cursor-not-allowed items-center justify-center rounded text-[var(--text-faint)] opacity-40">
+              className="flex h-[18px] w-[15px] cursor-not-allowed items-center justify-center rounded-[6px] text-[var(--text-faint)] opacity-40">
               <Power size={9} />
             </button>
           </Tooltip>
@@ -345,7 +345,7 @@ export function EffectParamControl({
               aria-pressed={keyframe.count > 0 && keyframe.enabled !== false}
               aria-label={switchLabel} title={switchLabel}
               onClick={keyframe.onEnabledChange}
-              className={`flex h-[18px] w-[15px] items-center justify-center rounded disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`flex h-[18px] w-[15px] items-center justify-center rounded-[6px] disabled:cursor-not-allowed disabled:opacity-40 ${
                 keyframe.count === 0 ? 'text-[var(--text-faint)]' : keyframe.enabled === false ? 'text-[var(--text-faint)]' : 'text-[var(--accent)]'}`}>
               <Power size={9} />
             </button>
@@ -355,12 +355,12 @@ export function EffectParamControl({
           <>
             <button type="button" disabled={disabled || !keyframe.hasPrev} aria-label={t('effects.keyframe.prev')}
               onClick={keyframe.onPrev}
-              className="flex h-[18px] w-[13px] items-center justify-center rounded text-[var(--text-muted)] disabled:opacity-30">
+              className="flex h-[18px] w-[13px] items-center justify-center rounded-[6px] text-[var(--text-muted)] disabled:opacity-30">
               <ChevronLeft size={10} />
             </button>
             <button type="button" disabled={disabled || !keyframe.hasNext} aria-label={t('effects.keyframe.next')}
               onClick={keyframe.onNext}
-              className="flex h-[18px] w-[13px] items-center justify-center rounded text-[var(--text-muted)] disabled:opacity-30">
+              className="flex h-[18px] w-[13px] items-center justify-center rounded-[6px] text-[var(--text-muted)] disabled:opacity-30">
               <ChevronRight size={10} />
             </button>
             {keyframe.onClear ? (
@@ -368,7 +368,7 @@ export function EffectParamControl({
                 <button type="button" disabled={disabled} data-fx-keyframe-clear=""
                   aria-label={t('effects.keyframe.clear')} title={t('effects.keyframe.clear')}
                   onClick={keyframe.onClear}
-                  className="flex h-[18px] w-[13px] items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--err)] disabled:opacity-30">
+                  className="flex h-[18px] w-[13px] items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:text-[var(--err)] disabled:opacity-30">
                   <X size={9} />
                 </button>
               </Tooltip>

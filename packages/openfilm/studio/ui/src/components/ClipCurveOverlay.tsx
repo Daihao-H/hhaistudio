@@ -586,11 +586,11 @@ export function ClipCurveOverlay({
           );
         }) : null}
       </svg>
-      {readout && draft && <span role="status" className="pointer-events-none absolute top-0 whitespace-nowrap rounded bg-[var(--bg-raised)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--text)] shadow" style={{left:Math.max(0,Math.min(width-106,readout.x+10))}}>
+      {readout && draft && <span role="status" className="pointer-events-none absolute top-0 whitespace-nowrap rounded-[6px] bg-[var(--bg-raised)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--text)] shadow" style={{left:Math.max(0,Math.min(width-106,readout.x+10))}}>
         {labelOf()} · {valueText(readout.value)}
       </span>}
       {error ? (
-        <span className="pointer-events-none absolute right-1 top-0 max-w-[70%] truncate text-[9px] text-[var(--err)]" title={error}>
+        <span className="pointer-events-none absolute right-1 top-0 max-w-[70%] truncate text-[10px] text-[var(--err)]" title={error}>
           {error}
         </span>
       ) : null}

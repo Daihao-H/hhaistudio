@@ -34,7 +34,7 @@ export function SourceBadge({ source, by }: { source: Source; by?: string }) {
   const t = useT();
   if (source === 'official') return null;
   return (
-    <span className="pointer-events-none absolute left-1 top-1 max-w-[calc(100%-8px)] truncate rounded-[4px] bg-black/55 px-1.5 py-[1px] text-[10px] font-medium text-white">
+    <span className="pointer-events-none absolute left-1 top-1 max-w-[calc(100%-8px)] truncate rounded-[6px] bg-black/55 px-1.5 py-[1px] text-[10px] font-medium text-white">
       {by ?? t(`assetDrawer.source_${source}`)}
     </span>
   );

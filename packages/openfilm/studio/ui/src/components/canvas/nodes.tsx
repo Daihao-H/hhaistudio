@@ -37,7 +37,7 @@ export const KIND_ICON = { video: Video, image: ImageIcon, audio: Music, mg: Cla
 export const MAKE_ICON = { image: ImageIcon, video: Video, sfx: AudioLines, music: Music, tts: Mic, 'seed-audio': Waves } as const;
 /** a job node's icon: what it does, at a glance */
 export const TOOL_ICON = { upscale: Maximize2, model3d: Box } as const;
-const RESIZE_HANDLE = '!h-2 !w-2 !rounded-[2px] !border-0 !bg-[var(--cv-ring)]';
+const RESIZE_HANDLE = '!h-2 !w-2 !rounded-[6px] !border-0 !bg-[var(--cv-ring)]';
 const CARD_TITLE = 'absolute bottom-full left-0 right-0 z-10 flex h-6 items-center gap-1 text-[13px] leading-5 text-[var(--cv-label)]';
 
 /** A group's tint: its frame's fill and line, its name's chip, by its color (muted, so what is in it leads). */
@@ -190,9 +190,9 @@ function Frame({ id, selected, icon: Icon, title, meta, by, note, stack = 0, chi
                 if (event.key === 'Escape') cancel.current = true;
                 if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
               }}
-              className="nodrag min-w-0 flex-1 rounded bg-[var(--cv-float)] px-1 text-[var(--cv-ink)] outline outline-[var(--cv-ring)]" />
+              className="nodrag min-w-0 flex-1 rounded-[6px] bg-[var(--cv-float)] px-1 text-[var(--cv-ink)] outline outline-[var(--cv-ring)]" />
           ) : onRename ? (
-            <span data-canvas-title="" role="button" tabIndex={0} title={t('canvas.video.renameHint')} className="truncate rounded-sm focus-visible:outline"
+            <span data-canvas-title="" role="button" tabIndex={0} title={t('canvas.video.renameHint')} className="truncate rounded-[6px] focus-visible:outline"
               onDoubleClick={(event) => { event.stopPropagation(); rename(); }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); event.stopPropagation(); rename(); }
@@ -332,7 +332,7 @@ function Against({ before, after, kind = 'image', children }: { before?: string;
       {comparable ? (
         <button type="button" title={t('canvas.compare.tip')}
           onClick={(event) => { event.stopPropagation(); setOn(!on); }}
-          className="nodrag absolute left-2.5 top-2.5 z-10 flex h-7 items-center gap-1 rounded-lg bg-black/45 px-2 text-[12px] text-white/90 backdrop-blur-md transition hover:bg-black/65"
+          className="nodrag absolute left-2.5 top-2.5 z-10 flex h-7 items-center gap-1 rounded-[8px] bg-black/45 px-2 text-[12px] text-white/90 backdrop-blur-md transition hover:bg-black/65"
           data-canvas-compare={on ? 'on' : 'off'}>
           <Columns2 size={13} />{on ? t('canvas.compare.hide') : t('canvas.compare.show')}
         </button>
@@ -374,7 +374,7 @@ function UploadPanel({ upload }: { upload: UploadStatus }) {
 function TryLine({ icon: Icon, label, onClick }: { icon: React.ComponentType<{ size?: number }>; label: string; onClick: () => void }) {
   return (
     <button type="button" onClick={(event) => { event.stopPropagation(); onClick(); }}
-      className="nodrag flex h-8 items-center gap-1.5 rounded-full border-[0.5px] !border-[var(--cv-float-line)] bg-[var(--cv-chip)] px-3.5 text-[12.5px] text-[var(--cv-ink-2)] transition hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]">
+      className="nodrag flex h-8 items-center gap-1.5 rounded-full border-[0.5px] !border-[var(--cv-float-line)] bg-[var(--cv-chip)] px-3.5 text-[13px] text-[var(--cv-ink-2)] transition hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]">
       <Icon size={13} />{label}
     </button>
   );
@@ -482,7 +482,7 @@ export function NoteNodeView({ id, data, selected, width, height }: NodeProps<No
             onBlur={() => { setTimeout(() => { if (document.activeElement !== area.current && !document.activeElement?.closest('[data-writing-bar]') && !barPressed.current) board.edit(null); barPressed.current = false; }, 0); }}
             onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { barPressed.current = false; board.edit(null); } }}
             placeholder={hint}
-            className="nodrag nowheel h-full w-full resize-none bg-transparent px-4 py-3.5 text-[14px] leading-[1.65] text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-ink-3)]"
+            className="nodrag nowheel h-full w-full resize-none bg-transparent px-4 py-3.5 text-[13px] leading-[1.65] text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-ink-3)]"
           />
         ) : fresh ? (
           <Empty icon={AlignLeft} tries={(
@@ -495,7 +495,7 @@ export function NoteNodeView({ id, data, selected, width, height }: NodeProps<No
           )} />
         ) : (
           /* its words as they read: the card is held and moved anywhere on them; a double click, Enter or typing writes in it */
-          <div className={`h-full w-full overflow-hidden break-words px-4 py-3.5 text-[14px] leading-[1.65] ${data.text ? 'text-[var(--cv-ink)]' : 'text-[var(--cv-ink-3)]'}`}>
+          <div className={`h-full w-full overflow-hidden break-words px-4 py-3.5 text-[13px] leading-[1.65] ${data.text ? 'text-[var(--cv-ink)]' : 'text-[var(--cv-ink-3)]'}`}>
             {data.text ? <Words text={data.text} /> : hint}
           </div>
         )}
@@ -528,13 +528,13 @@ export function FrameNodeView({ id, data, selected }: NodeProps<FrameNode>) {
         handleClassName={RESIZE_HANDLE} onResizeStart={board.willChange} />
       {selected && !board.readOnly && board.single === id ? (
         <NodeToolbar nodeId={id} isVisible position={Position.Top} offset={36} style={{ zIndex: 4 }}>
-          <div className="nodrag nopan flex items-center gap-0.5 rounded-[12px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
+          <div className="nodrag nopan flex items-center gap-0.5 rounded-[16px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
             <span className="relative">
               <button type="button" aria-label={t('canvas.color')} onClick={() => setColors((v) => !v)} className={`${bar} !px-1.5`}>
                 <span className="h-4 w-4 rounded-full border border-white/20" style={{ background: paint.dot }} />
               </button>
               {colors ? (
-                <span className="absolute left-0 top-10 flex gap-1 rounded-[10px] bg-[var(--cv-float)] p-1.5 shadow-[var(--cv-float-shadow)]">
+                <span className="absolute left-0 top-10 flex gap-1 rounded-[8px] bg-[var(--cv-float)] p-1.5 shadow-[var(--cv-float-shadow)]">
                   {(Object.keys(FRAME_COLOR) as GroupColor[]).map((c) => (
                     <button key={c} type="button" aria-label={c} onClick={() => { board.willChange(); board.setData(id, { color: c }); setColors(false); }}
                       className={`h-5 w-5 rounded-full border ${c === data.color ? 'border-white' : 'border-white/20'}`} style={{ background: FRAME_COLOR[c].dot }} />
@@ -577,12 +577,12 @@ export function FrameNodeView({ id, data, selected }: NodeProps<FrameNode>) {
               if (event.key === 'Escape') cancelRename.current = true;
               if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
             }}
-            className="nodrag h-6 w-[min(200px,100%)] rounded bg-[var(--cv-float)] px-1 text-[var(--cv-ink)] outline outline-[var(--cv-ring)]"
+            className="nodrag h-6 w-[min(200px,100%)] rounded-[6px] bg-[var(--cv-float)] px-1 text-[var(--cv-ink)] outline outline-[var(--cv-ring)]"
           />
         ) : board.readOnly ? (
           <span className="truncate">{data.label || t('canvas.group')}</span>
         ) : (
-          <span data-canvas-title="" role="button" tabIndex={0} title={t('canvas.video.renameHint')} className="truncate rounded-sm focus-visible:outline"
+          <span data-canvas-title="" role="button" tabIndex={0} title={t('canvas.video.renameHint')} className="truncate rounded-[6px] focus-visible:outline"
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === 'F2') { event.preventDefault(); event.stopPropagation(); rename(); }
             }}>{data.label || t('canvas.group')}</span>
@@ -651,19 +651,19 @@ export function MakeNodeView({ id, data, selected }: NodeProps<MakeNode>) {
               )}
           {versions.length > 1 && !far && !board.readOnly ? (
             <button type="button" onClick={(event) => { event.stopPropagation(); setVersionsOpen((v) => !v); }}
-              className="nodrag absolute right-2.5 top-2.5 flex h-7 items-center gap-1 rounded-lg bg-black/45 px-2 text-[12px] text-white/90 backdrop-blur-md transition hover:bg-black/65">
+              className="nodrag absolute right-2.5 top-2.5 flex h-7 items-center gap-1 rounded-[8px] bg-black/45 px-2 text-[12px] text-white/90 backdrop-blur-md transition hover:bg-black/65">
               <Layers size={13} />{t('canvas.versions').replace('{n}', String(versions.length))}
             </button>
           ) : null}
           {versionsOpen ? (
-            <div className="nodrag nowheel absolute right-2.5 top-11 z-10 grid max-h-[70%] grid-cols-3 gap-1.5 overflow-y-auto rounded-xl bg-black/60 p-1.5 backdrop-blur-md">
+            <div className="nodrag nowheel absolute right-2.5 top-11 z-10 grid max-h-[70%] grid-cols-3 gap-1.5 overflow-y-auto rounded-[16px] bg-black/60 p-1.5 backdrop-blur-md">
               {versions.map((path, i) => {
                 const version = board.fileOf(path);
                 const thumb = version ? (version.kind === 'image' ? board.sources.file(version) : board.sources.poster?.(version)) : undefined;
                 return (
                   <button key={path} type="button" title={t('canvas.make.version').replace('{n}', String(i + 1)).replace('{total}', String(versions.length))}
                     onClick={() => { board.willChange(); board.setData(id, { path }); setVersionsOpen(false); }}
-                    className={`relative h-12 w-16 overflow-hidden rounded-md ring-2 transition ${path === data.path ? 'ring-white/90' : 'ring-transparent hover:ring-white/40'}`}>
+                    className={`relative h-12 w-16 overflow-hidden rounded-[6px] ring-2 transition ${path === data.path ? 'ring-white/90' : 'ring-transparent hover:ring-white/40'}`}>
                     {thumb ? <img src={thumb} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center text-white/60"><Icon size={14} /></span>}
                     <span className="absolute bottom-0.5 left-1 text-[10px] text-white drop-shadow">{i + 1}</span>
                   </button>
@@ -672,7 +672,7 @@ export function MakeNodeView({ id, data, selected }: NodeProps<MakeNode>) {
             </div>
           ) : null}
           {uploading ? <UploadPanel upload={uploading} /> : run ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[12.5px] text-white/90 backdrop-blur-[2px]">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[13px] text-white/90 backdrop-blur-[2px]">
               <Loader2 size={20} className="animate-spin" />
               <span>{t('canvas.make.making')} <Elapsed since={run.started} /></span>
               <button type="button" onClick={(event) => { event.stopPropagation(); board.stop(id); }}
@@ -705,10 +705,10 @@ export function CutNodeView({ id, data, selected }: NodeProps<CutNode>) {
                 const file = board.fileOf(shot.path!);
                 const thumb = file ? (file.kind === 'image' ? board.sources.file(file) : board.sources.poster?.(file)) : undefined;
                 return (
-                  <div key={shot.edge} className="relative aspect-video overflow-hidden rounded-lg bg-[var(--cv-card-2)]">
+                  <div key={shot.edge} className="relative aspect-video overflow-hidden rounded-[8px] bg-[var(--cv-card-2)]">
                     {thumb ? <img src={thumb} alt="" draggable={false} className="h-full w-full object-cover" />
                       : <span className="flex h-full w-full items-center justify-center text-[var(--cv-ghost)]">{file?.kind === 'audio' ? <Music size={16} /> : <Video size={16} />}</span>}
-                    <span className="absolute left-1 top-1 flex h-4 min-w-4 items-center justify-center rounded bg-black/55 px-1 text-[10px] font-medium text-white backdrop-blur-sm">{i + 1}</span>
+                    <span className="absolute left-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-[6px] bg-black/55 px-1 text-[10px] font-medium text-white backdrop-blur-sm">{i + 1}</span>
                   </div>
                 );
               })}
@@ -777,19 +777,19 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
           )}
           {versions.length > 1 && !far && !board.readOnly ? (
             <button type="button" onClick={(event) => { event.stopPropagation(); setVersionsOpen((v) => !v); }}
-              className="nodrag absolute right-2.5 top-2.5 flex h-7 items-center gap-1 rounded-lg bg-black/45 px-2 text-[12px] text-white/90 backdrop-blur-md transition hover:bg-black/65">
+              className="nodrag absolute right-2.5 top-2.5 flex h-7 items-center gap-1 rounded-[8px] bg-black/45 px-2 text-[12px] text-white/90 backdrop-blur-md transition hover:bg-black/65">
               <Layers size={13} />{t('canvas.versions').replace('{n}', String(versions.length))}
             </button>
           ) : null}
           {versionsOpen ? (
-            <div className="nodrag nowheel absolute right-2.5 top-11 z-10 grid max-h-[70%] grid-cols-3 gap-1.5 overflow-y-auto rounded-xl bg-black/60 p-1.5 backdrop-blur-md">
+            <div className="nodrag nowheel absolute right-2.5 top-11 z-10 grid max-h-[70%] grid-cols-3 gap-1.5 overflow-y-auto rounded-[16px] bg-black/60 p-1.5 backdrop-blur-md">
               {versions.map((path, i) => {
                 const version = board.fileOf(path);
                 const thumb = version ? (version.kind === 'image' ? board.sources.file(version) : board.sources.poster?.(version)) : undefined;
                 return (
                   <button key={path} type="button" title={t('canvas.make.version').replace('{n}', String(i + 1)).replace('{total}', String(versions.length))}
                     onClick={() => { board.willChange(); board.setData(id, { path }); setVersionsOpen(false); }}
-                    className={`relative h-12 w-16 overflow-hidden rounded-md ring-2 transition ${path === data.path ? 'ring-white/90' : 'ring-transparent hover:ring-white/40'}`}>
+                    className={`relative h-12 w-16 overflow-hidden rounded-[6px] ring-2 transition ${path === data.path ? 'ring-white/90' : 'ring-transparent hover:ring-white/40'}`}>
                     {thumb ? <img src={thumb} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center text-white/60"><Icon size={14} /></span>}
                     <span className="absolute bottom-0.5 left-1 text-[10px] text-white drop-shadow">{i + 1}</span>
                   </button>
@@ -798,7 +798,7 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
             </div>
           ) : null}
           {run ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[12.5px] text-white/90 backdrop-blur-[2px]">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[13px] text-white/90 backdrop-blur-[2px]">
               <Loader2 size={20} className="animate-spin" />
               <span>{t(`canvas.tool.running.${data.tool}`)} <Elapsed since={run.started} />{typeof run.percent === 'number' && run.percent > 0 ? ` · ${Math.round(run.percent)}%` : ''}</span>
               <button type="button" onClick={(event) => { event.stopPropagation(); board.stop(id); }}
@@ -807,7 +807,7 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
               </button>
             </div>
           ) : board.error(id) ? (
-            <div className="pointer-events-none absolute inset-x-2 bottom-2 rounded-lg bg-red-500/85 px-2.5 py-1.5 text-[12px] leading-snug text-white">{board.error(id)}</div>
+            <div className="pointer-events-none absolute inset-x-2 bottom-2 rounded-[8px] bg-red-500/85 px-2.5 py-1.5 text-[12px] leading-snug text-white">{board.error(id)}</div>
           ) : null}
         </div>
       </Frame>

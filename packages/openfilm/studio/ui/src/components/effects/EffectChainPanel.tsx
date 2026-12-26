@@ -551,16 +551,16 @@ export function EffectChainPanel({
         {variant === 'effects' && !disabled ? (
           <button type="button" data-fx-add-row="" aria-haspopup="dialog" aria-expanded={catalogOpen}
             onClick={(event) => openCatalogFromRow(event.currentTarget)}
-            className="flex h-7 shrink-0 items-center justify-center gap-1 rounded-[6px] border border-dashed border-[var(--border)] text-[10.5px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]">
+            className="flex h-7 shrink-0 items-center justify-center gap-1 rounded-[6px] border border-dashed border-[var(--border)] text-[11px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)]">
             <Plus size={11} aria-hidden />
             <span className="truncate">{t('effects.add.label')}</span>
           </button>
         ) : null}
         {variant === 'effects' && !chain.effects.length ? (
-          <p className="text-[10.5px] text-[var(--text-muted)]">{t('effects.panel.empty')}</p>
+          <p className="text-[11px] text-[var(--text-muted)]">{t('effects.panel.empty')}</p>
         ) : null}
         {variant !== 'effects' && !fixedCards.length ? (
-          <p className="text-[10.5px] text-[var(--text-muted)]">{t('effects.panel.noFixed')}</p>
+          <p className="text-[11px] text-[var(--text-muted)]">{t('effects.panel.noFixed')}</p>
         ) : null}
       </div>
     </Section>
@@ -609,7 +609,7 @@ function ChainSlot({
       aria-hidden
       /* 8 px tall, but the −4 px margins give it no extra height: the chain keeps the gap it had, and the line in the
          middle of that gap is a comfortable target */
-      className="relative -my-1 h-2 shrink-0 rounded"
+      className="relative -my-1 h-2 shrink-0 rounded-[6px]"
       style={over === 'ok' ? { background: 'var(--accent)', opacity: 0.5 }
         : over === 'invalid' ? { background: 'var(--err)', opacity: 0.45 } : undefined}
       onDragOver={(event: React.DragEvent<HTMLDivElement>) => {
@@ -642,13 +642,13 @@ function ChainSlot({
       }}
     >
       {over === 'ok' ? (
-        <span className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-[var(--bg-panel)] px-1 text-[9px] text-[var(--accent)] shadow-sm">
+        <span className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-[6px] bg-[var(--bg-panel)] px-1 text-[10px] text-[var(--accent)] shadow-sm">
           {t('effects.catalog.drop.chain')}
         </span>
       ) : over === 'invalid' ? (
         /* R5: a line that would refuse says why, as the timeline's forbidden chip does — the red alone is not an answer */
         <span data-fx-drop-note=""
-          className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded bg-[var(--bg-panel)] px-1 text-[9px] text-[var(--err)] shadow-sm">
+          className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-[6px] bg-[var(--bg-panel)] px-1 text-[10px] text-[var(--err)] shadow-sm">
           {t('effects.catalog.drop.invalid')}
         </span>
       ) : null}

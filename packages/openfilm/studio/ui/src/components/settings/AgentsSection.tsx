@@ -333,15 +333,15 @@ export function AgentsSection() {
       >
         {agent.status === 'waiting' || open || said || asking || switchHow || agent.chosen || meter || outdated || notice?.id === agent.id || (chosen && agent.status === 'ready' && host.mcp) ? (
           <div className="flex flex-col gap-1.5 pl-[34px]">
-            {notice?.id === agent.id ? <p role="status" className="text-[13.5px] leading-relaxed text-[var(--text-muted)]">{notice.text}</p> : null}
+            {notice?.id === agent.id ? <p role="status" className="text-[13px] leading-relaxed text-[var(--text-muted)]">{notice.text}</p> : null}
             {said ? <p role="alert" className={settingsError}>{said}</p> : null}
             {outdated ? (
               <div className="flex flex-col gap-1.5">
-                <p role="status" className="text-[13.5px] leading-relaxed text-[var(--text-muted)]">
+                <p role="status" className="text-[13px] leading-relaxed text-[var(--text-muted)]">
                   {t(outdated.update ? 'settings.agents.outdated' : outdated.app ? 'settings.agents.outdatedApp' : 'settings.agents.outdatedOther')
                     .replace('{name}', agent.name).replace('{version}', outdated.version).replace('{tested}', outdated.tested)}
                 </p>
-                {outdated.update ? <code className="block break-all rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2 font-mono text-[12.5px] text-[var(--text)]">{outdated.update}</code> : null}
+                {outdated.update ? <code className="block break-all rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2 font-mono text-[13px] text-[var(--text)]">{outdated.update}</code> : null}
               </div>
             ) : null}
             {meter ? (
@@ -353,7 +353,7 @@ export function AgentsSection() {
             ) : null}
             {chosen && agent.status === 'ready' && host.mcp ? <AgentMcp agent={agent} /> : null}
             {agent.chosen ? (
-              <p className="break-all text-[13.5px] leading-relaxed text-[var(--text-muted)]">
+              <p className="break-all text-[13px] leading-relaxed text-[var(--text-muted)]">
                 {t('settings.agents.chosenAt').replace('{path}', agent.chosen)}{' '}
                 {host.useAutomatic ? (
                   <button type="button" onClick={() => act(agent.id, () => host.useAutomatic!(agent.id))} className="underline underline-offset-2 hover:text-[var(--text)]">{t('settings.agents.automatic')}</button>
@@ -362,8 +362,8 @@ export function AgentsSection() {
             ) : null}
             {asking ? (
               <SettingsInset>
-                <p className="text-[14px] leading-relaxed text-[var(--text)]">{t('settings.agents.installConfirm').replace('{name}', agent.name)}</p>
-                <code className="block break-all rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2 font-mono text-[12.5px] text-[var(--text)]">{asking}</code>
+                <p className="text-[13px] leading-relaxed text-[var(--text)]">{t('settings.agents.installConfirm').replace('{name}', agent.name)}</p>
+                <code className="block break-all rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2 font-mono text-[13px] text-[var(--text)]">{asking}</code>
                 <div className="flex justify-end gap-1.5">
                   <SettingsButton variant="quiet" onClick={() => setConfirming(null)}>{t('settings.agents.cancel')}</SettingsButton>
                   <SettingsButton variant="primary" onClick={() => { setConfirming(null); act(agent.id, () => host.install!(agent.id)); }}>{t('settings.agents.installRun')}</SettingsButton>
@@ -372,7 +372,7 @@ export function AgentsSection() {
             ) : null}
             {switchHow ? (
               <SettingsInset>
-                <p className="text-[14px] leading-relaxed text-[var(--text)]">
+                <p className="text-[13px] leading-relaxed text-[var(--text)]">
                   {switchHow === 'here'
                     ? t(agent.id === 'openfilm' ? 'settings.agents.openfilmSwitch' : 'settings.agents.switchConfirm').replaceAll('{name}', agent.name)
                     : t('settings.agents.switchElsewhere').replaceAll('{name}', agent.name).replace('{where}', where)}
@@ -389,7 +389,7 @@ export function AgentsSection() {
               </SettingsInset>
             ) : null}
             {agent.status === 'waiting' ? (
-              <p className="text-[14.5px] leading-relaxed text-[var(--text-muted)]">
+              <p className="text-[15px] leading-relaxed text-[var(--text-muted)]">
                 {t(WAITING_HINTS[agent.id] ?? 'settings.agents.waitingHint')}{' '}
                 <button type="button" disabled={busy === agent.id} onClick={() => act(agent.id, () => host.connect(agent.id))} className="underline underline-offset-2 hover:text-[var(--text)]">{t('settings.agents.startAgain')}</button>
               </p>
@@ -470,7 +470,7 @@ function AgentMcp({ agent }: { agent: HostAgent }) {
   const name = agent.id === 'byok' ? t('settings.agents.byokName') : agent.name;
   const key = (k: string) => t(`settings.agents.mcp${k}`);
   if (!listing.filtered) {
-    return <p className="text-[13.5px] leading-relaxed text-[var(--text-muted)]">{key('Unfiltered').replace('{agent}', name).replace('{n}', String(listing.items.length))}</p>;
+    return <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">{key('Unfiltered').replace('{agent}', name).replace('{n}', String(listing.items.length))}</p>;
   }
   const on = listing.items.filter((i) => i.allowed).length;
   const allow = (item: string, allowed: boolean) => {
@@ -479,7 +479,7 @@ function AgentMcp({ agent }: { agent: HostAgent }) {
   };
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[13.5px] leading-relaxed text-[var(--text-muted)]">
+      <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
         {key('Summary').replace('{n}', String(listing.items.length)).replace('{on}', String(on))}{' '}
         <button type="button" onClick={() => setOpen((o) => !o)} className="underline underline-offset-2 hover:text-[var(--text)]">
           {open ? t('settings.agents.mcpDone') : t('settings.agents.mcpManage')}
@@ -491,8 +491,8 @@ function AgentMcp({ agent }: { agent: HostAgent }) {
           {listing.items.map((item) => (
             <div key={item.name} className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[14px] text-[var(--text)]">{item.name}</div>
-                {item.detail ? <div className="line-clamp-2 text-[12.5px] leading-snug text-[var(--text-faint)]">{item.detail}</div> : null}
+                <div className="truncate text-[13px] text-[var(--text)]">{item.name}</div>
+                {item.detail ? <div className="line-clamp-2 text-[13px] leading-snug text-[var(--text-faint)]">{item.detail}</div> : null}
               </div>
               <SettingsSwitch checked={item.allowed} label={key('Allow').replace('{name}', item.name)} onChange={(v) => allow(item.name, v)} />
             </div>
@@ -534,8 +534,8 @@ function OwnModels({ agent, onDone }: { agent: HostAgent; onDone: () => void }) 
         : (
           <div key={m.id} className="flex min-h-12 items-center gap-2 rounded-[8px] border border-[var(--border)] px-3 py-2">
             <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-[14px] text-[var(--text)]" title={m.name}>{m.name}</span>
-              <span className="truncate text-[12.5px] text-[var(--text-muted)]">
+              <span className="truncate text-[13px] text-[var(--text)]" title={m.name}>{m.name}</span>
+              <span className="truncate text-[13px] text-[var(--text-muted)]">
                 <span className="font-mono">{m.model}</span>{` · ${hostOf(m.baseUrl)} · •••• ${m.last4}`}
                 {m.levels.length > 1 ? ` · ${m.levels.map(level).join(' / ')}` : ''}
               </span>
@@ -628,7 +628,7 @@ function OwnModelForm({ model, models, onDone }: { model?: HostOwnModel; models:
         <span className="flex h-8 items-center">{label(t('settings.agents.efforts'))}</span>
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <EffortPicker value={effort} onChange={setEffort} />
-          <p className="text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.agents.effortHint')}</p>
+          <p className="text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.agents.effortHint')}</p>
         </div>
       </div>
       <div className="flex items-start gap-2">
@@ -636,7 +636,7 @@ function OwnModelForm({ model, models, onDone }: { model?: HostOwnModel; models:
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <SettingsField value={contextText} onChange={(e) => setContextText(e.target.value)} inputMode="numeric" placeholder="128000"
             aria-label={t('settings.agents.context')} aria-invalid={!context} className="font-mono placeholder:font-sans" spellCheck={false} />
-          <p className={context ? 'text-[12.5px] leading-relaxed text-[var(--text-faint)]' : 'text-[12.5px] leading-relaxed text-[var(--err)]'}>
+          <p className={context ? 'text-[13px] leading-relaxed text-[var(--text-faint)]' : 'text-[13px] leading-relaxed text-[var(--err)]'}>
             {t(context ? 'settings.agents.contextHint' : 'settings.agents.contextBad')}
           </p>
         </div>
@@ -670,7 +670,7 @@ function EffortPicker({ value, onChange }: { value: HostByokEffort; onChange: (v
           const on = value.levels.includes(level);
           return (
             <button key={level} type="button" aria-pressed={on} onClick={() => toggle(level)}
-              className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12.5px] transition ${
+              className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[13px] transition ${
                 on ? 'border-[var(--text-muted)] bg-[var(--bg-field)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
               }`}>
               {on ? <Check size={12} aria-hidden /> : null}

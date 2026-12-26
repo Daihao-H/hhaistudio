@@ -10,8 +10,8 @@ import { studioHost } from '@/lib/host';
 import { clearResourceDrag, dragPicture, setResourceDragData, type ResourceDragItem } from '@/lib/resource-drag';
 import { useT } from '@/i18n';
 
-const LABEL = 'block text-[11.5px] font-medium text-[var(--text-muted)]';
-const FIELD = 'w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--primary)]';
+const LABEL = 'block text-[12px] font-medium text-[var(--text-muted)]';
+const FIELD = 'w-full rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-[13px] text-[var(--text)] outline-none focus:border-[var(--primary)]';
 const RATIOS = ['1:1', '4:3', '3:4', '16:9', '9:16'];
 const QUALITIES = ['low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -193,14 +193,14 @@ export function MossImagePanel({ folder, projectId, onAdd, onOpenSettings, onClo
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <div className="text-[12.5px] font-semibold text-[var(--text)]">{t('mossImage.title')}</div>
+          <div className="text-[13px] font-semibold text-[var(--text)]">{t('mossImage.title')}</div>
           <div className="mt-0.5 truncate text-[11px] text-[var(--text-faint)]" title={line}>{line}</div>
         </div>
         {status?.configured && !status.running && !status.loading ? (
-          <button type="button" onClick={startEngine} className="shrink-0 rounded-md border border-[var(--border)] px-2 py-1 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.start')}</button>
+          <button type="button" onClick={startEngine} className="shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.start')}</button>
         ) : null}
         {onOpenSettings ? (
-          <button type="button" onClick={onOpenSettings} className="shrink-0 rounded-md px-2 py-1 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.settings')}</button>
+          <button type="button" onClick={onOpenSettings} className="shrink-0 rounded-[6px] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.settings')}</button>
         ) : null}
       </div>
 
@@ -214,13 +214,13 @@ export function MossImagePanel({ folder, projectId, onAdd, onOpenSettings, onClo
         <div className="flex items-center justify-between">
           <div className={LABEL}>{t('mossImage.ref')}</div>
           <button type="button" onClick={() => refInput.current?.click()}
-            className="text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.refPick')}</button>
+            className="text-[12px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.refPick')}</button>
         </div>
         <input ref={refInput} type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
           onChange={(e) => { pickRef(e.target.files?.[0]); e.currentTarget.value = ''; }} />
         {ref ? (
           <div className="mt-1 flex items-start gap-2">
-            <img src={ref.url} alt="" className="h-12 w-12 shrink-0 rounded-md border border-[var(--border)] object-cover" />
+            <img src={ref.url} alt="" className="h-12 w-12 shrink-0 rounded-[6px] border border-[var(--border)] object-cover" />
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] tabular-nums text-[var(--text-faint)]">{t('mossImage.strength')} {strength.toFixed(2)}</span>
@@ -229,7 +229,7 @@ export function MossImagePanel({ folder, projectId, onAdd, onOpenSettings, onClo
               </div>
               <input type="range" min={0.05} max={0.95} step={0.05} value={strength} aria-label={t('mossImage.strength')}
                 onChange={(e) => setStrength(Number(e.target.value))} className="mt-1 w-full accent-[var(--primary)]" />
-              <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--text-faint)]">{t('mossImage.strengthHint')}</p>
+              <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-faint)]">{t('mossImage.strengthHint')}</p>
             </div>
           </div>
         ) : null}
@@ -240,7 +240,7 @@ export function MossImagePanel({ folder, projectId, onAdd, onOpenSettings, onClo
         <div className="mt-1 flex flex-wrap gap-1">
           {RATIOS.map((one) => (
             <button key={one} type="button" onClick={() => setRatio(one)}
-              className={`rounded-md border px-2 py-1 text-[11.5px] tabular-nums ${one === ratio ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]' : 'border-[var(--border)] text-[var(--text-muted)]'}`}>{one}</button>
+              className={`rounded-[6px] border px-2 py-1 text-[12px] tabular-nums ${one === ratio ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]' : 'border-[var(--border)] text-[var(--text-muted)]'}`}>{one}</button>
           ))}
         </div>
       </div>
@@ -270,20 +270,20 @@ export function MossImagePanel({ folder, projectId, onAdd, onOpenSettings, onClo
           {why}{onOpenSettings ? ` ${t('mossImage.where')}` : ''}
         </p>
       ) : null}
-      {error ? <p className="mt-2 whitespace-pre-line break-words text-[11.5px] leading-relaxed text-[var(--err)]">{t('mossImage.failed').replace('{reason}', error)}</p> : null}
+      {error ? <p className="mt-2 whitespace-pre-line break-words text-[12px] leading-relaxed text-[var(--err)]">{t('mossImage.failed').replace('{reason}', error)}</p> : null}
 
       <div className="mt-3 flex items-center gap-2">
         <button type="button" onClick={() => void run()} disabled={busy || !ready || !prompt.trim() || !folder}
-          className="rounded-md border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45">
+          className="rounded-[6px] border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 py-1.5 text-[13px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45">
           {t('mossImage.generate')}
         </button>
         {busy ? (
           <>
-            <span className="text-[11.5px] tabular-nums text-[var(--text-muted)]">
+            <span className="text-[12px] tabular-nums text-[var(--text-muted)]">
               {startedAt === null ? '' : `${Math.max(0, Math.floor((now - startedAt) / 1000))} s`}
               {pct === null ? '' : ` · ${Math.round(pct)}%`}
             </span>
-            <button type="button" onClick={cancel} className="ml-auto text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.cancel')}</button>
+            <button type="button" onClick={cancel} className="ml-auto text-[12px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.cancel')}</button>
           </>
         ) : null}
       </div>
@@ -310,13 +310,13 @@ export function MossImagePanel({ folder, projectId, onAdd, onOpenSettings, onClo
               <div key={src} draggable
                 onDragStart={(e) => { setResourceDragData(e.dataTransfer, dragItem(src)); dragPicture(e); e.dataTransfer.effectAllowed = 'copyMove'; }}
                 onDragEnd={() => clearResourceDrag()}
-                className="cursor-grab overflow-hidden rounded-md border border-[var(--border)] active:cursor-grabbing">
+                className="cursor-grab overflow-hidden rounded-[6px] border border-[var(--border)] active:cursor-grabbing">
                 {projectId ? <img src={pictureUrl(src)} alt="" className="block h-auto w-full" draggable={false} /> : null}
                 <div className="flex items-center gap-2 px-2 py-1.5">
                   <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--text-faint)]" title={src}>{src.split('/').pop()}</span>
                   {onAdd ? (
                     <button type="button" onClick={() => onAdd(src)}
-                      className="shrink-0 rounded-md border border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.add')}</button>
+                      className="shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.add')}</button>
                   ) : null}
                 </div>
               </div>
@@ -327,7 +327,7 @@ export function MossImagePanel({ folder, projectId, onAdd, onOpenSettings, onClo
 
       {onClose ? (
         <div className="mt-2 flex justify-end">
-          <button type="button" onClick={onClose} className="rounded-md px-2 py-1 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.close')}</button>
+          <button type="button" onClick={onClose} className="rounded-[6px] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('mossImage.close')}</button>
         </div>
       ) : null}
     </div>

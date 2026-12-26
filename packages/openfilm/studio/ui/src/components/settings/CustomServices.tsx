@@ -85,7 +85,7 @@ function ServiceForm({ hook, service, onDone }: { hook: ProvidersHook; service: 
     if (await hook.saveService(service?.id ?? null, sent)) onDone();
   };
   const label = (text: string, field: React.ReactNode) => (
-    <label className="flex flex-col gap-1.5 text-[13.5px] text-[var(--text-muted)]">{text}{field}</label>
+    <label className="flex flex-col gap-1.5 text-[13px] text-[var(--text-muted)]">{text}{field}</label>
   );
   return (
     /* under its row, it lines up with the row's words; a new one stands on its own */
@@ -99,11 +99,11 @@ function ServiceForm({ hook, service, onDone }: { hook: ProvidersHook; service: 
             className="font-mono placeholder:font-sans" />
         ))}
         {service?.last4 && !key && !dropKey ? (
-          <button type="button" className={`${settingsLink} self-start text-[13.5px]`} onClick={() => setDropKey(true)}>{t('settings.providers.own.removeKey')}</button>
+          <button type="button" className={`${settingsLink} self-start text-[13px]`} onClick={() => setDropKey(true)}>{t('settings.providers.own.removeKey')}</button>
         ) : null}
         {label(t('settings.providers.own.what'), (
           <textarea value={fields.note} onChange={set('note')} rows={4} maxLength={2000} placeholder={t('settings.providers.own.whatPlaceholder')}
-            className="w-full min-w-0 resize-y rounded-[8px] border border-[var(--border)] bg-transparent px-3 py-2 text-[14px] leading-[1.5] text-[var(--text)] outline-none transition placeholder:text-[var(--text-faint)] hover:border-[var(--border-strong)] focus:border-[var(--text-muted)]" />
+            className="w-full min-w-0 resize-y rounded-[8px] border border-[var(--border)] bg-transparent px-3 py-2 text-[13px] leading-[1.5] text-[var(--text)] outline-none transition placeholder:text-[var(--text-faint)] hover:border-[var(--border-strong)] focus:border-[var(--text-muted)]" />
         ))}
         {hook.problem && hook.problemFor === (service?.id ?? 'custom') ? <p className={settingsError} role="alert">{hook.problem}</p> : null}
         <div className="flex justify-end gap-2">

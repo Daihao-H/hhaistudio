@@ -381,7 +381,7 @@ export function SfxFolderRail(props: SfxFolderRailProps) {
         <input autoFocus value={draft} onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); cancelCreate(); } }}
           placeholder={t('audioWork.sfxLib.newFolderName')} aria-label={t('audioWork.sfxLib.newFolderName')}
-          className="h-6 min-w-0 flex-1 rounded bg-[var(--bg-field)] px-1.5 text-[11.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
+          className="h-6 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
       </form>
     );
   };
@@ -447,7 +447,7 @@ export function SfxFolderRail(props: SfxFolderRailProps) {
             }
             dropOn(e, root, one.path);
           }}
-          className={`group/row relative flex items-center rounded-md ${dropAt === key ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}
+          className={`group/row relative flex items-center rounded-[6px] ${dropAt === key ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}
         >
           <button type="button" onClick={() => toggleFolder(root, one.path)} aria-expanded={on} aria-label={one.name}
             className={`grid h-6 w-4 shrink-0 place-items-center ${kids.length ? 'text-[var(--text-faint)] hover:text-[var(--text)]' : 'invisible'}`}>
@@ -459,7 +459,7 @@ export function SfxFolderRail(props: SfxFolderRailProps) {
                 onBlur={cancelRename}
                 onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); cancelRename(); } }}
                 aria-label={t('audioWork.sfxLib.renameFolder')}
-                className="h-6 w-full min-w-0 rounded bg-[var(--bg-field)] px-1.5 text-[11.5px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]" />
+                className="h-6 w-full min-w-0 rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[12px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]" />
             </form>
           ) : (
             <button type="button" onClick={() => onPick(one.path, root)} aria-pressed={selected} title={one.path}
@@ -469,7 +469,7 @@ export function SfxFolderRail(props: SfxFolderRailProps) {
           )}
           {!editing ? (
             <button type="button" onClick={() => startCreate(root, one.path)} aria-label={t('audioWork.sfxLib.newFolder')} title={t('audioWork.sfxLib.newFolder')}
-              className="absolute right-0 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded text-[var(--text-faint)] opacity-0 hover:bg-[var(--bg-pressed)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover/row:opacity-100">
+              className="absolute right-0 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded-[6px] text-[var(--text-faint)] opacity-0 hover:bg-[var(--bg-pressed)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover/row:opacity-100">
               <FolderPlus size={11} />
             </button>
           ) : null}
@@ -533,7 +533,7 @@ export function SfxFolderRail(props: SfxFolderRailProps) {
                   }
                   dropOn(e, root.path, '');
                 }}
-                className={`group/root relative flex items-center rounded-md ${dropAt === key ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}
+                className={`group/root relative flex items-center rounded-[6px] ${dropAt === key ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}
               >
                 <button type="button" onClick={() => toggleRoot(root.path)} aria-expanded={rootOpen} aria-label={baseName(root.path)} title={root.path}
                   className="grid h-6 w-4 shrink-0 place-items-center text-[var(--text-faint)] hover:text-[var(--text)]">
@@ -542,10 +542,10 @@ export function SfxFolderRail(props: SfxFolderRailProps) {
                 <button type="button" onClick={() => toggleRoot(root.path)} title={root.path}
                   className="min-w-0 flex-1 truncate py-1.5 pr-10 text-left text-[12px] font-medium text-[var(--text)] hover:text-[var(--accent)]">
                   {baseName(root.path)}
-                  {root.eagle ? <span className="ml-1 rounded bg-[var(--bg-pressed)] px-1 py-px text-[9px] font-semibold tracking-wide text-[var(--text-faint)]">EAGLE</span> : null}
+                  {root.eagle ? <span className="ml-1 rounded-[6px] bg-[var(--bg-pressed)] px-1 py-px text-[10px] font-semibold tracking-wide text-[var(--text-faint)]">EAGLE</span> : null}
                 </button>
                 <button type="button" onClick={() => startCreate(root.path, '')} aria-label={t('audioWork.sfxLib.newFolder')} title={t('audioWork.sfxLib.newFolder')}
-                  className="absolute right-5 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded text-[var(--text-faint)] opacity-0 hover:bg-[var(--bg-pressed)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover/root:opacity-100">
+                  className="absolute right-5 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded-[6px] text-[var(--text-faint)] opacity-0 hover:bg-[var(--bg-pressed)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover/root:opacity-100">
                   <FolderPlus size={11} />
                 </button>
                 <button type="button" onClick={() => removeRegisteredRoot(root.path)} aria-label={t('audioWork.sfxLib.removeFolder')} title={t('audioWork.sfxLib.removeFolder')}
@@ -589,25 +589,25 @@ export function SfxFolderRail(props: SfxFolderRailProps) {
       {menu ? (
         <div data-sfx-folder-menu role="menu"
           style={{ left: Math.min(menu.x, window.innerWidth - 168), top: Math.min(menu.y, window.innerHeight - (menu.rel ? 116 : 52)) }}
-          className="fixed z-50 min-w-[148px] rounded-md border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
+          className="fixed z-50 min-w-[148px] rounded-[6px] border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
           <button type="button" role="menuitem"
             onClick={() => {
               const { root, rel } = menu;
               setMenu(null);
               onImportFiles(root, rel);
             }}
-            className="w-full truncate rounded px-2 py-1 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+            className="w-full truncate rounded-[6px] px-2 py-1 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
             {t('audioWork.sfxLib.importFolderHere')}
           </button>
           {menu.rel ? (
             <button type="button" role="menuitem" onClick={() => beginRename(menu.root, menu.rel)}
-              className="w-full truncate rounded px-2 py-1 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+              className="w-full truncate rounded-[6px] px-2 py-1 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
               {t('audioWork.sfxLib.renameFolder')}
             </button>
           ) : null}
           {menu.rel ? (
             <button type="button" role="menuitem" onClick={() => askDeleteFolder(menu.root, menu.rel)}
-              className="w-full truncate rounded px-2 py-1 text-left text-[12px] text-[var(--err)] hover:bg-[var(--bg-hover)]">
+              className="w-full truncate rounded-[6px] px-2 py-1 text-left text-[12px] text-[var(--err)] hover:bg-[var(--bg-hover)]">
               {t('audioWork.sfxLib.deleteFolder')}
             </button>
           ) : null}
@@ -646,7 +646,7 @@ export function SfxFolderRail(props: SfxFolderRailProps) {
                     onChange={(e) => setFolderConfirm((now) => (now ? { ...now, typed: e.target.value } : now))}
                     placeholder={folderConfirm.name}
                     aria-label={t('audioWork.sfxLib.deleteFolderPermanentNote').replace('{n}', String(folderConfirm.files))}
-                    className="h-8 w-full rounded-md bg-[var(--bg-field)] px-2.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--err)]"
+                    className="h-8 w-full rounded-[6px] bg-[var(--bg-field)] px-2.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--err)]"
                   />
                 </div>
               ) : null}
@@ -692,7 +692,7 @@ function RailLine({ on, label, onClick, children }: {
   on: boolean; label: string; onClick: () => void; children: React.ReactNode;
 }) {
   return (
-    <span className={`group/root flex items-center rounded-md ${on ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>
+    <span className={`group/root flex items-center rounded-[6px] ${on ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>
       <button type="button" onClick={onClick} aria-pressed={on} title={label}
         className={`min-w-0 flex-1 truncate px-2.5 py-1.5 text-left text-[12px] ${on ? 'font-semibold' : 'font-medium hover:text-[var(--accent)]'}`}>
         {children}

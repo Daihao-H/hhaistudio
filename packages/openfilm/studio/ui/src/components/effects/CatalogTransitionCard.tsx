@@ -63,7 +63,7 @@ export function CatalogTransitionCard({
       className={`flex cursor-grab items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] p-1.5 text-left transition hover:bg-[var(--bg-hover)] ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
       style={{ ['--fx-cat' as string]: TINT }}
     >
-      <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-white"
+      <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-white"
         style={{ background: TINT }}>
         <Blend size={13} />
       </span>
@@ -76,12 +76,12 @@ export function CatalogTransitionCard({
               onPointerDown={(event) => event.stopPropagation()}
               onKeyDown={(event) => event.stopPropagation()}
               onClick={(event) => { event.stopPropagation(); onToggleFavorite(); }}
-              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded ${favorite ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
+              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px] ${favorite ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
               <Star size={9} fill={favorite ? 'currentColor' : 'none'} />
             </button>
           ) : null}
         </span>
-        <span className="mt-0.5 block truncate text-[9.5px] text-[var(--text-faint)]">
+        <span className="mt-0.5 block truncate text-[10px] text-[var(--text-faint)]">
           {used || t('effects.catalog.transition.group')}
         </span>
       </span>
@@ -93,7 +93,7 @@ export function CatalogTransitionCard({
           onPointerDown={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
           onClick={(event) => { event.stopPropagation(); onToggleBin(); }}
-          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] leading-none ${inBin ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
+          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px] text-[10px] leading-none ${inBin ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
           {inBin ? '−' : '+'}
         </button>
       ) : null}

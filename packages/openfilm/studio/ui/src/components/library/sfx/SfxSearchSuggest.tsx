@@ -190,7 +190,7 @@ export function SfxSearchSuggest(props: SfxSearchSuggestProps) {
         if (!next || !e.currentTarget.contains(next)) close();
       }}
     >
-      <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-[var(--bg-field)] px-2.5 text-[var(--text-faint)] focus-within:ring-1 focus-within:ring-[var(--accent)]">
+      <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[6px] bg-[var(--bg-field)] px-2.5 text-[var(--text-faint)] focus-within:ring-1 focus-within:ring-[var(--accent)]">
         <Search size={14} />
         <input
           value={value}
@@ -205,7 +205,7 @@ export function SfxSearchSuggest(props: SfxSearchSuggestProps) {
           aria-expanded={open}
           role="combobox"
           aria-autocomplete="list"
-          className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
+          className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
         />
         {value ? (
           <button
@@ -225,11 +225,11 @@ export function SfxSearchSuggest(props: SfxSearchSuggestProps) {
       {open && options.length ? (
         <div
           role="listbox"
-          className="absolute left-0 right-0 top-9 z-30 max-h-64 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] py-1 shadow-lg"
+          className="absolute left-0 right-0 top-9 z-30 max-h-64 overflow-y-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] py-1 shadow-lg"
         >
           {historyOptions.length ? (
             <>
-              <div className="px-2.5 pb-0.5 pt-1 text-[10.5px] text-[var(--text-faint)]">
+              <div className="px-2.5 pb-0.5 pt-1 text-[11px] text-[var(--text-faint)]">
                 {t('audioWork.sfxLib.search.history')}
               </div>
               {historyOptions.map((option, index) => (
@@ -256,7 +256,7 @@ export function SfxSearchSuggest(props: SfxSearchSuggestProps) {
           ) : null}
           {tagOptions.length ? (
             <>
-              <div className="px-2.5 pb-0.5 pt-1 text-[10.5px] text-[var(--text-faint)]">
+              <div className="px-2.5 pb-0.5 pt-1 text-[11px] text-[var(--text-faint)]">
                 {t('audioWork.sfxLib.search.suggest')}
               </div>
               {tagOptions.map((option, index) => {
@@ -287,7 +287,7 @@ export function SfxSearchSuggest(props: SfxSearchSuggestProps) {
       ) : null}
 
       {errorText ? (
-        <p role="alert" className="mt-1 flex items-start gap-1 text-[11.5px] text-[var(--danger,#e5484d)]">
+        <p role="alert" className="mt-1 flex items-start gap-1 text-[12px] text-[var(--danger,#e5484d)]">
           <AlertCircle size={12} className="mt-0.5 shrink-0" />
           <span>{errorText}</span>
         </p>

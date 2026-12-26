@@ -70,7 +70,7 @@ export function ReversePromptButton({ imageRef, imageChoices, projectId, text = 
 
   const btn = variant === 'canvas'
     ? 'nodrag flex h-7 items-center gap-1 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12px] text-[var(--cv-ink-2)] transition hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)] disabled:pointer-events-none disabled:opacity-40'
-    : 'inline-flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-50';
+    : 'inline-flex h-[22px] items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-50';
   const errText = variant === 'canvas' ? 'text-[12px] leading-snug text-red-400' : 'text-[11px] leading-snug text-[var(--err)]';
 
   return (
@@ -78,7 +78,7 @@ export function ReversePromptButton({ imageRef, imageChoices, projectId, text = 
       {choices.length > 1 ? (
         <select
           data-reverse-ref-select=""
-          className="nodrag h-7 max-w-[120px] rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] px-1 text-[11.5px] text-[var(--text)]"
+          className="nodrag h-7 max-w-[120px] rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] px-1 text-[12px] text-[var(--text)]"
           value={activeRef ?? ''}
           title={t('canvas.actions.reversePickRef')}
           aria-label={t('canvas.actions.reversePickRef')}

@@ -92,13 +92,13 @@ export function TemplateSection({ host }: { host: TemplateHost }) {
         <span className="flex shrink-0 gap-1">
           {host.pickMany ? (
             <button type="button" data-template-many="" onClick={host.pickMany}
-              className="h-6 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-pressed)]">
+              className="h-6 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-pressed)]">
               {t('template.pickMany')}
             </button>
           ) : null}
           {waiting && host.fill ? (
             <button type="button" data-template-fill="" onClick={host.fill}
-              className="h-6 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-pressed)]">
+              className="h-6 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-pressed)]">
               {t('template.fill')}
             </button>
           ) : null}
@@ -121,9 +121,9 @@ export function TemplateSection({ host }: { host: TemplateHost }) {
                 onDrop={(e) => { e.preventDefault(); setOver(null); const file = readResourceDragData(e.dataTransfer); if (file) host.put(slot.clip, file); }}
                 className={`relative aspect-square overflow-hidden rounded-[6px] bg-[var(--bg-field)] bg-cover bg-center text-left ${over === slot.clip ? 'ring-2 ring-[var(--accent)]' : slot.empty ? 'border border-dashed border-[var(--border-strong)] hover:border-[var(--text-faint)]' : 'hover:ring-1 hover:ring-[var(--text-faint)]'}`}
                 style={thumb ? { backgroundImage: `url(${JSON.stringify(thumb)})` } : undefined}>
-                {slot.empty ? <span className="absolute inset-0 grid place-items-center text-[18px] font-semibold text-[var(--text-muted)]">{i + 1}</span>
-                  : <span className="absolute left-1 top-1 rounded-[3px] bg-black/60 px-1 text-[10px] font-semibold leading-[14px] text-white">{i + 1}</span>}
-                <span className="absolute bottom-1 right-1 rounded-[3px] bg-black/60 px-1 text-[10px] tabular-nums leading-[14px] text-white">{secs(durMs)}</span>
+                {slot.empty ? <span className="absolute inset-0 grid place-items-center text-[17px] font-semibold text-[var(--text-muted)]">{i + 1}</span>
+                  : <span className="absolute left-1 top-1 rounded-[6px] bg-black/60 px-1 text-[10px] font-semibold leading-[14px] text-white">{i + 1}</span>}
+                <span className="absolute bottom-1 right-1 rounded-[6px] bg-black/60 px-1 text-[10px] tabular-nums leading-[14px] text-white">{secs(durMs)}</span>
                 {picked === slot.clip ? <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[6px] ring-2 ring-inset ring-[var(--accent)]" /> : null}
               </button>
             );
@@ -148,7 +148,7 @@ export function TemplateSection({ host }: { host: TemplateHost }) {
         <div className="flex flex-col gap-1">
           <span className="text-[11px] text-[var(--text-muted)]">{t('template.switches')}</span>
           {host.switches.map((sw) => (
-            <label key={sw.key} data-template-switch={sw.key} className="flex h-7 cursor-pointer items-center justify-between gap-2 text-[11.5px] text-[var(--text)]">
+            <label key={sw.key} data-template-switch={sw.key} className="flex h-7 cursor-pointer items-center justify-between gap-2 text-[12px] text-[var(--text)]">
               <span className="truncate">{sw.name}</span>
               <input type="checkbox" checked={sw.on} onChange={(e) => host.setSwitch?.(sw.key, e.target.checked)} className="h-3.5 w-3.5 accent-[var(--accent)]" />
             </label>
@@ -164,7 +164,7 @@ export function TemplateSection({ host }: { host: TemplateHost }) {
                 onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 4, top: r.top - 4, items: host.pictureEntries?.(pic.key) ?? [] }); }}
                 className="relative aspect-square overflow-hidden rounded-[6px] bg-[var(--bg-field)] bg-cover bg-center ring-1 ring-[var(--border)] hover:ring-[var(--text-faint)]"
                 style={pic.thumb ? { backgroundImage: `url(${JSON.stringify(pic.thumb)})` } : undefined}>
-                <span className="absolute inset-x-1 bottom-1 truncate rounded-[3px] bg-black/60 px-1 text-[10px] leading-[14px] text-white">{pic.name}</span>
+                <span className="absolute inset-x-1 bottom-1 truncate rounded-[6px] bg-black/60 px-1 text-[10px] leading-[14px] text-white">{pic.name}</span>
               </button>
             ))}
           </div>
@@ -176,7 +176,7 @@ export function TemplateSection({ host }: { host: TemplateHost }) {
           {host.sounds.map((snd) => (
             <button key={snd.key} type="button" data-template-sound={snd.key}
               onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.bottom + 4, top: r.top - 4, items: host.soundEntries?.(snd.key) ?? [] }); }}
-              className="flex h-7 items-center gap-2 rounded-[5px] bg-[var(--bg-field)] px-2 text-left text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-pressed)]">
+              className="flex h-7 items-center gap-2 rounded-[6px] bg-[var(--bg-field)] px-2 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-pressed)]">
               <Music size={12} className="shrink-0 text-[var(--text-muted)]" />
               <span className="truncate">{snd.name}</span>
             </button>
@@ -199,7 +199,7 @@ export function TemplateSection({ host }: { host: TemplateHost }) {
       ) : null}
       {host.pickAll ? (
         <button type="button" data-template-all="" onClick={host.pickAll}
-          className="h-7 rounded-[5px] bg-[var(--bg-field)] text-[11.5px] font-medium text-[var(--text)] hover:bg-[var(--bg-pressed)]">
+          className="h-7 rounded-[6px] bg-[var(--bg-field)] text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-pressed)]">
           {t('template.pickAll')}
         </button>
       ) : null}
@@ -312,7 +312,7 @@ function PlaceFrameFields({ clip, host, onReplace }: { clip: string; host: Templ
     <div data-template-frame={clip} className="flex flex-col gap-1.5 rounded-[6px] bg-[var(--bg-field)]/40 p-2">
       <div className="flex items-center gap-1.5">
         <button type="button" data-template-replace="" onClick={(e) => onReplace(e.currentTarget.getBoundingClientRect())}
-          className="h-[26px] shrink-0 rounded-[5px] bg-[var(--bg-field)] px-2.5 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-pressed)]">{t('template.replace')}</button>
+          className="h-[26px] shrink-0 rounded-[6px] bg-[var(--bg-field)] px-2.5 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-pressed)]">{t('template.replace')}</button>
         <Segmented label={t('template.frame')} value={frame.fit} small
           options={[{ value: 'cover', label: t('template.cover') }, { value: 'contain', label: t('template.contain') }]}
           onChange={(v) => set({ fit: v as PlaceFrame['fit'] })} />

@@ -84,7 +84,7 @@ export function CompareVideo({ before, after, beforeLabel, afterLabel }: Compare
       tabIndex={0}
       aria-label={t('ai.compare.label')}
       onKeyDown={onKeyDown}
-      className="relative h-full w-full touch-none select-none overflow-hidden rounded-lg bg-black"
+      className="relative h-full w-full touch-none select-none overflow-hidden rounded-[8px] bg-black"
       data-ai-compare-video={Math.round(percent)}
     >
       {/* the clip in front: the whole of it, with the keys under it */}
@@ -118,10 +118,10 @@ export function CompareVideo({ before, after, beforeLabel, afterLabel }: Compare
         className="pointer-events-none absolute top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[var(--border)] bg-[var(--bg-raised)]"
         style={{ left: `${percent}%` }}
       />
-      <span className="pointer-events-none absolute bottom-1 left-1 rounded bg-[var(--bg-raised)] px-1 text-[10.5px] text-[var(--text-muted)]">
+      <span className="pointer-events-none absolute bottom-1 left-1 rounded-[6px] bg-[var(--bg-raised)] px-1 text-[11px] text-[var(--text-muted)]">
         {beforeLabel ?? t('ai.compare.before')}
       </span>
-      <span className="pointer-events-none absolute bottom-1 right-1 rounded bg-[var(--bg-raised)] px-1 text-[10.5px] text-[var(--text-muted)]">
+      <span className="pointer-events-none absolute bottom-1 right-1 rounded-[6px] bg-[var(--bg-raised)] px-1 text-[11px] text-[var(--text-muted)]">
         {afterLabel ?? t('ai.compare.after')}
       </span>
     </div>

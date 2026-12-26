@@ -127,13 +127,13 @@ export function RedrawEditor({ src, onClose, onMake }: {
     try { await onMake(way, blob, prompt.trim()); } finally { setBusy(false); }
   };
   const drawn = strokes.some((s) => !s.erase);
-  const tool = (on: boolean) => `flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[12.5px] transition ${on ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)]' : 'text-[var(--cv-ink-2)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]'}`;
+  const tool = (on: boolean) => `flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] transition ${on ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)]' : 'text-[var(--cv-ink-2)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]'}`;
   return (
     <CanvasModal label={t('canvas.redraw.title')} onClose={onClose}>
       <div className="flex items-center gap-2 px-5 pr-16 pt-4">
-        <span className="mr-2 text-[14px] font-medium">{t('canvas.redraw.title')}</span>
+        <span className="mr-2 text-[13px] font-medium">{t('canvas.redraw.title')}</span>
         {/* two ways to say what changes: where (brushed, redrawn), or how (drawn on it) */}
-        <div className="flex items-center gap-0.5 rounded-[10px] bg-[var(--cv-chip)] p-0.5">
+        <div className="flex items-center gap-0.5 rounded-[8px] bg-[var(--cv-chip)] p-0.5">
           <button type="button" className={tool(way === 'mask')} onClick={() => { setWay('mask'); setStrokes([]); setUndone([]); setErase(false); }}><Brush size={14} />{t('canvas.redraw.mask')}</button>
           <button type="button" className={tool(way === 'markup')} onClick={() => { setWay('markup'); setStrokes([]); setUndone([]); setErase(false); }}><PenLine size={14} />{t('canvas.redraw.markup')}</button>
         </div>
@@ -157,10 +157,10 @@ export function RedrawEditor({ src, onClose, onMake }: {
       <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-4">
         <div className="relative inline-block">
           <img src={src} alt="" draggable={false} onLoad={(event) => setNatural({ w: event.currentTarget.naturalWidth, h: event.currentTarget.naturalHeight })}
-            className="block max-h-[min(560px,calc(100vh-260px))] max-w-full select-none rounded-[10px]" />
+            className="block max-h-[min(560px,calc(100vh-260px))] max-w-full select-none rounded-[8px]" />
           {natural ? (
             <canvas ref={canvas} width={natural.w} height={natural.h} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-              className={`absolute inset-0 h-full w-full cursor-crosshair touch-none rounded-[10px] ${way === 'mask' ? 'opacity-[0.45]' : ''}`} />
+              className={`absolute inset-0 h-full w-full cursor-crosshair touch-none rounded-[8px] ${way === 'mask' ? 'opacity-[0.45]' : ''}`} />
           ) : null}
         </div>
       </div>
@@ -168,7 +168,7 @@ export function RedrawEditor({ src, onClose, onMake }: {
         <textarea value={prompt} rows={2} onChange={(event) => setPrompt(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); void make(); } }}
           placeholder={t(way === 'mask' ? 'canvas.redraw.maskHint' : 'canvas.redraw.markupHint')}
-          className="min-w-0 flex-1 resize-none bg-transparent text-[13.5px] leading-relaxed text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-ink-3)]" />
+          className="min-w-0 flex-1 resize-none bg-transparent text-[13px] leading-relaxed text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-ink-3)]" />
         <button type="button" disabled={!drawn || !prompt.trim() || busy} onClick={() => { void make(); }}
           className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[var(--generate-border)] bg-[var(--generate-bg)] px-4 text-[13px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:opacity-35">
           <Sparkles size={13} />{t('canvas.redraw.make')}

@@ -99,7 +99,7 @@ export function VoicesPane({ group, query, favorites, onServices, onAll, speak, 
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClosePreview(); }
   };
 
-  const chip = (on: boolean) => `whitespace-nowrap text-[11.5px] ${on ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`;
+  const chip = (on: boolean) => `whitespace-nowrap text-[12px] ${on ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`;
   return (
     /* focused by a click in it, so Enter and Esc reach it */
     <div className="flex min-h-0 flex-1 flex-col outline-none" tabIndex={-1} onKeyDown={onKey}>
@@ -108,7 +108,7 @@ export function VoicesPane({ group, query, favorites, onServices, onAll, speak, 
           value={language}
           onChange={(e) => setLanguage(e.target.value)}
           aria-label={t('assetDrawer.language')}
-          className="h-7 min-w-0 max-w-[150px] rounded-md bg-[var(--bg-field)] px-2 text-[12px] text-[var(--text)] outline-none hover:bg-[var(--bg-hover)]"
+          className="h-7 min-w-0 max-w-[150px] rounded-[6px] bg-[var(--bg-field)] px-2 text-[12px] text-[var(--text)] outline-none hover:bg-[var(--bg-hover)]"
         >
           <option value="">{t('assetDrawer.anyLanguage')}</option>
           {languages.map((l) => <option key={l} value={l}>{languageName(l)}</option>)}
@@ -118,7 +118,7 @@ export function VoicesPane({ group, query, favorites, onServices, onAll, speak, 
           <button type="button" className={chip(gender === 'f')} aria-pressed={gender === 'f'} onClick={() => setGender('f')}>{t('assetDrawer.female')}</button>
           <button type="button" className={chip(gender === 'm')} aria-pressed={gender === 'm'} onClick={() => setGender('m')}>{t('assetDrawer.male')}</button>
         </span>
-        <span className="ml-auto whitespace-nowrap text-[10.5px] text-[var(--text-faint)]">{t('assetDrawer.voiceCount').replace('{n}', String(voices.length))}</span>
+        <span className="ml-auto whitespace-nowrap text-[11px] text-[var(--text-faint)]">{t('assetDrawer.voiceCount').replace('{n}', String(voices.length))}</span>
       </div>
       {/* a click on nothing lets the picked voice go */}
       <div
@@ -183,7 +183,7 @@ function VoiceRow({ voice, service, access, showService, picked, sounding, here,
     <div
       data-library-voice=""
       aria-busy={loading}
-      className={`group relative grid cursor-default select-none grid-cols-[40px_minmax(0,1fr)] items-center gap-2.5 rounded-lg px-2 py-2 ${picked ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
+      className={`group relative grid cursor-default select-none grid-cols-[40px_minmax(0,1fr)] items-center gap-2.5 rounded-[8px] px-2 py-2 ${picked ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
       onClick={(e) => { if (e.detail < 2) onPlay(); }}
       aria-label={voice.name}
     >
@@ -192,10 +192,10 @@ function VoiceRow({ voice, service, access, showService, picked, sounding, here,
       <span className={`min-w-0 ${kept ? 'pr-7' : ''}`}>
         <span className="flex min-w-0 items-baseline gap-1.5">
           {/* the name keeps its room; the facts after it give theirs up first */}
-          <span className={`shrink-[0.2] truncate text-[12.5px] font-medium ${picked ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>{voice.name}</span>
+          <span className={`shrink-[0.2] truncate text-[13px] font-medium ${picked ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>{voice.name}</span>
           <span className="min-w-0 shrink-[5] truncate text-[11px] text-[var(--text-faint)]">{facts}</span>
         </span>
-        <span className="mt-0.5 block truncate text-[11.5px] text-[var(--text-muted)]">{voice.description ?? voice.tags.join(', ')}</span>
+        <span className="mt-0.5 block truncate text-[12px] text-[var(--text-muted)]">{voice.description ?? voice.tags.join(', ')}</span>
       </span>
       {/* what it offers, over the row's end under the pointer, the words fading out under the row's own color; else a
           star kept */}

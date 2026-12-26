@@ -284,7 +284,7 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
       style={embedded ? undefined : { background: 'var(--bg-panel)', borderColor: 'var(--border)', color: 'var(--text)' }}>
       <div className="flex h-9 items-center gap-2 border-b px-2.5" style={{ borderColor: 'var(--border)' }}>
         <Activity size={14} className="text-[var(--text-muted)]" aria-hidden />
-        <span className="text-[12.5px] font-medium">{t('scopes.title')}</span>
+        <span className="text-[13px] font-medium">{t('scopes.title')}</span>
         <span className="min-w-0 flex-1 truncate text-right text-[11px] text-[var(--text-faint)]">{source?.name ?? t('scopes.noSource')}</span>
         {onView ? (
           <div role="group" aria-label={t('scopes.compare.label')} className="flex items-center gap-0.5">
@@ -298,11 +298,11 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
           </div>
         ) : null}
         {embedded && onPopout ? <button type="button" aria-label={t('scopes.popout')} title={t('scopes.popout')} onClick={onPopout}
-          className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+          className="grid h-6 w-6 place-items-center rounded-[6px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <PictureInPicture2 size={13} />
         </button> : null}
         {embedded ? null : <button type="button" aria-label={t('scopes.close')} onClick={onClose}
-          className="grid h-6 w-6 place-items-center rounded text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+          className="grid h-6 w-6 place-items-center rounded-[6px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
           <X size={13} />
         </button>}
       </div>
@@ -334,7 +334,7 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
       </div>
 
       <div className="relative px-2">
-        <canvas ref={canvas} style={{ width: W, height: H, maxWidth: '100%' }} className="block rounded" />
+        <canvas ref={canvas} style={{ width: W, height: H, maxWidth: '100%' }} className="block rounded-[6px]" />
         {!source ? (
           <span className="absolute inset-0 grid place-items-center px-6 text-center text-[12px] text-[var(--text-faint)]">{t('scopes.empty')}</span>
         ) : status ? (
@@ -345,14 +345,14 @@ export function ScopesPanel({ open, projectId, source, playing, onClose, embedde
             </span>
             {error ? (
               <button type="button" onClick={() => setRetry((n) => n + 1)}
-                className="rounded border px-2 py-0.5 text-[11px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                className="rounded-[6px] border px-2 py-0.5 text-[11px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                 style={{ borderColor: 'var(--border)' }}>{t('scopes.retry')}</button>
             ) : null}
           </span>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-2.5 py-1.5 text-[10.5px] text-[var(--text-faint)]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-2.5 py-1.5 text-[11px] text-[var(--text-faint)]">
         {report ? (
           <>
             <span>{t('scopes.sampled').replace('{n}', String(report.sampled)).replace('{columns}', String(report.columns)).replace('{step}', String(report.step))}</span>

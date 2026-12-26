@@ -132,13 +132,13 @@ export function ExamplesGallery({ heading, initial, onClose, onStart, onReferenc
         <div className="flex min-h-8 items-center gap-1">
           {/* an example opened has its way back here, where the switch was */}
           {opened ? (
-            <button type="button" onClick={() => setOpened(null)} className="mr-auto flex h-8 items-center gap-1.5 rounded-lg pl-1 pr-2.5 text-[13.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            <button type="button" onClick={() => setOpened(null)} className="mr-auto flex h-8 items-center gap-1.5 rounded-[8px] pl-1 pr-2.5 text-[13px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
               <ArrowLeft size={16} strokeWidth={1.75} />{t('gallery.back')}
             </button>
           ) : heading}
           {onClose ? (
             <button type="button" onClick={onClose} aria-label={t('project.close')}
-              className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+              className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
               <X size={16} strokeWidth={1.75} />
             </button>
           ) : null}
@@ -153,7 +153,7 @@ export function ExamplesGallery({ heading, initial, onClose, onStart, onReferenc
 function Body({ note, children }: { note?: string; children: React.ReactNode }) {
   return (
     <div className="px-6 pb-10">
-      {note ? <p className="mb-5 text-[12.5px] text-[var(--text-muted)]">{note}</p> : null}
+      {note ? <p className="mb-5 text-[13px] text-[var(--text-muted)]">{note}</p> : null}
       {children}
     </div>
   );
@@ -190,7 +190,7 @@ function Hero({ example, onOpen, onStart, onReference }: { example: Example; onO
   return (
     <div role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}
       onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
-      className="relative block aspect-[2.2/1] w-full cursor-pointer overflow-hidden rounded-[14px] bg-black outline-none ring-1 ring-[var(--border)] transition hover:ring-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--text-muted)]">
+      className="relative block aspect-[2.2/1] w-full cursor-pointer overflow-hidden rounded-[16px] bg-black outline-none ring-1 ring-[var(--border)] transition hover:ring-[var(--border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--text-muted)]">
       <Picture example={example} playing={hover} />
       <div className="absolute inset-0 bg-[linear-gradient(to_top,rgba(0,0,0,0.8)_0%,rgba(0,0,0,0.3)_45%,rgba(0,0,0,0)_75%)]" />
       <div className="absolute inset-x-0 bottom-0 flex items-end gap-6 p-6">
@@ -213,7 +213,7 @@ function HeroAction({ label, hint, onClick, primary = false }: { label: string; 
   return (
     <Tooltip label={hint} side="bottom" wrap>
       <button type="button" onClick={(e) => { e.stopPropagation(); onClick(); }}
-        className={`rounded-[10px] px-4 py-2.5 text-[13px] font-medium transition ${primary ? 'bg-white text-black hover:bg-white/90' : 'border border-white/25 bg-white/10 text-white hover:bg-white/20'}`}>
+        className={`rounded-[8px] px-4 py-2.5 text-[13px] font-medium transition ${primary ? 'bg-white text-black hover:bg-white/90' : 'border border-white/25 bg-white/10 text-white hover:bg-white/20'}`}>
         {label}
       </button>
     </Tooltip>
@@ -224,13 +224,13 @@ function ExampleCard({ example, label, onOpen }: { example: Example; label: stri
   const [hover, setHover] = React.useState(false);
   return (
     <button type="button" onClick={onOpen} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} className="group flex min-w-0 flex-col text-left outline-none">
-      <div className="relative aspect-video w-full overflow-hidden rounded-[10px] bg-[var(--bg-field)] ring-1 ring-[var(--border)] transition group-hover:ring-[var(--border-strong)] group-focus-visible:ring-2 group-focus-visible:ring-[var(--text-muted)]">
+      <div className="relative aspect-video w-full overflow-hidden rounded-[8px] bg-[var(--bg-field)] ring-1 ring-[var(--border)] transition group-hover:ring-[var(--border-strong)] group-focus-visible:ring-2 group-focus-visible:ring-[var(--text-muted)]">
         <Picture example={example} playing={hover} />
-        {example.duration ? <span className="absolute bottom-2 right-2 rounded bg-black/60 px-1.5 py-[1px] font-mono text-[10.5px] text-white">{clock(example.duration)}</span> : null}
+        {example.duration ? <span className="absolute bottom-2 right-2 rounded-[6px] bg-black/60 px-1.5 py-[1px] font-mono text-[11px] text-white">{clock(example.duration)}</span> : null}
       </div>
       <div className="mt-2.5 flex items-baseline gap-2">
-        <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-[var(--text)]">{example.title}</span>
-        {label ? <span className="shrink-0 text-[11.5px] text-[var(--text-faint)]">{label}</span> : null}
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text)]">{example.title}</span>
+        {label ? <span className="shrink-0 text-[12px] text-[var(--text-faint)]">{label}</span> : null}
       </div>
       {example.description ? <div className="mt-0.5 line-clamp-2 text-[12px] leading-[17px] text-[var(--text-muted)]">{example.description}</div> : null}
     </button>
@@ -283,26 +283,26 @@ function ExampleDetail({ example, onStart, onReference, onUseCanvas, onExplain, 
             <div className="mb-2 flex gap-1" role="tablist">
               {(['film', 'canvas'] as const).map((which) => (
                 <button key={which} type="button" role="tab" aria-selected={view === which} onClick={() => setView(which)}
-                  className={`flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] transition ${view === which ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                  className={`flex h-7 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] transition ${view === which ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
                   {which === 'film' ? <Clapperboard size={13} /> : <Workflow size={13} />}{t(`gallery.${which}`)}
                 </button>
               ))}
             </div>
           ) : null}
           {showCanvas ? (
-            <div className="relative aspect-video overflow-hidden rounded-[12px] bg-[var(--bg-panel)] ring-1 ring-[var(--border)]">
+            <div className="relative aspect-video overflow-hidden rounded-[16px] bg-[var(--bg-panel)] ring-1 ring-[var(--border)]">
               <React.Suspense fallback={null}><CanvasPreview doc={board} fileUrl={fileUrl} /></React.Suspense>
             </div>
           ) : (
-            <div className="relative aspect-video overflow-hidden rounded-[12px] bg-black ring-1 ring-[var(--border)]">
+            <div className="relative aspect-video overflow-hidden rounded-[16px] bg-black ring-1 ring-[var(--border)]">
               {example.video ? <video ref={video} src={example.video} poster={example.poster ?? undefined} controls playsInline className="absolute inset-0 h-full w-full object-contain" />
                 : <Picture example={example} playing={false} fit="contain" />}
             </div>
           )}
-          {showCanvas ? <p className="mt-1.5 text-[11.5px] text-[var(--text-faint)]">{t('gallery.canvasHint')}</p> : null}
+          {showCanvas ? <p className="mt-1.5 text-[12px] text-[var(--text-faint)]">{t('gallery.canvasHint')}</p> : null}
           {duration && !showCanvas ? (
             <div className="mt-3">
-              <div className="mb-1.5 flex items-center justify-between text-[11.5px] text-[var(--text-faint)]">
+              <div className="mb-1.5 flex items-center justify-between text-[12px] text-[var(--text-faint)]">
                 <span>{t('gallery.parts')}</span>
                 <span>{part ? `${clock(part.from)}–${clock(part.to)}` : t('gallery.whole')}</span>
               </div>
@@ -317,42 +317,42 @@ function ExampleDetail({ example, onStart, onReference, onUseCanvas, onExplain, 
                     onMouseDown={(e) => e.stopPropagation()}
                     onClick={() => pick(example.segments.length ? { from: g.from, to: g.to, segment: g.title } : null)}
                     style={{ left: `${(g.from / duration) * 100}%`, width: `${((g.to - g.from) / duration) * 100}%` }}
-                    className={`absolute inset-y-1 truncate rounded-[5px] border-l-2 border-[var(--bg-panel)] px-1.5 text-left text-[11px] transition ${part?.segment === g.title ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'}`}>
+                    className={`absolute inset-y-1 truncate rounded-[6px] border-l-2 border-[var(--bg-panel)] px-1.5 text-left text-[11px] transition ${part?.segment === g.title ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'}`}>
                     {g.title}
                   </button>
                 ))}
                 {part && !part.segment ? (
-                  <div className="pointer-events-none absolute inset-y-0 rounded-[4px] ring-2 ring-inset ring-[var(--text)]"
+                  <div className="pointer-events-none absolute inset-y-0 rounded-[6px] ring-2 ring-inset ring-[var(--text)]"
                     style={{ left: `${(part.from / duration) * 100}%`, width: `${((part.to - part.from) / duration) * 100}%`, background: 'color-mix(in srgb, var(--text) 18%, transparent)' }} />
                 ) : null}
               </div>
-              <p className="mt-1.5 text-[11.5px] text-[var(--text-faint)]">{t('gallery.partsHint')}</p>
+              <p className="mt-1.5 text-[12px] text-[var(--text-faint)]">{t('gallery.partsHint')}</p>
             </div>
           ) : null}
         </div>
         <div className="flex min-w-0 flex-col">
-          {example.category ? <div className="mb-1 text-[11.5px] font-medium text-[var(--text-muted)]">{categoryLabel(example.category)}</div> : null}
+          {example.category ? <div className="mb-1 text-[12px] font-medium text-[var(--text-muted)]">{categoryLabel(example.category)}</div> : null}
           <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.01em] text-[var(--text)]">{example.title}</h2>
-          {example.description ? <p className="mt-2 text-[13.5px] leading-[20px] text-[var(--text-muted)]">{example.description}</p> : null}
+          {example.description ? <p className="mt-2 text-[13px] leading-[20px] text-[var(--text-muted)]">{example.description}</p> : null}
           {example.duration ? <p className="mt-2 text-[12px] text-[var(--text-faint)]">{clock(example.duration)}</p> : null}
           <div className="mt-5 flex flex-col gap-2">
             <button type="button" onClick={copy.run}
-              className="flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-[var(--primary)] text-[13.5px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">
+              className="flex h-10 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--primary)] text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">
               <Play size={13} />{copy.label}
             </button>
             {refer ? (
               <button type="button" onClick={refer.run}
-                className="h-10 rounded-[10px] border border-[var(--border)] text-[13.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">{refer.label}</button>
+                className="h-10 rounded-[8px] border border-[var(--border)] text-[13px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">{refer.label}</button>
             ) : null}
             {board && onUseCanvas ? (
               <button type="button" onClick={() => onUseCanvas(example)}
-                className="flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--border)] text-[13.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
+                className="flex h-10 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border)] text-[13px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
                 <Workflow size={14} />{t('gallery.useCanvas')}
               </button>
             ) : null}
             {onExplain ? (
               <button type="button" disabled={board === undefined} onClick={() => onExplain(example, Boolean(board))}
-                className="flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--border)] text-[13.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50">
+                className="flex h-10 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border)] text-[13px] text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50">
                 <MessageCircleQuestion size={14} />{t('gallery.explain')}
               </button>
             ) : null}

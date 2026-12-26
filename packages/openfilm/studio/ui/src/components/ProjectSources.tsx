@@ -48,7 +48,7 @@ function SourceDialog({
       onMouseDown={(event) => { if (closeOnOutside && event.target === event.currentTarget) onClose(); }}
     >
       <div
-        className="flex max-h-[calc(100vh-48px)] w-full flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
+        className="flex max-h-[calc(100vh-48px)] w-full flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
         style={{ maxWidth: width, animation: 'openfilm-pop 0.16s ease-out both' }}
       >
         {children}
@@ -64,13 +64,13 @@ function DialogHead({ title, subtitle, onClose }: { title: string; subtitle?: st
     <div className="flex items-start gap-3 px-5 pb-3 pt-5">
       <div className="min-w-0 flex-1">
         <p className="text-[15px] font-semibold text-[var(--text)]">{title}</p>
-        {subtitle ? <p className="mt-0.5 truncate text-[12.5px] text-[var(--text-muted)]">{subtitle}</p> : null}
+        {subtitle ? <p className="mt-0.5 truncate text-[13px] text-[var(--text-muted)]">{subtitle}</p> : null}
       </div>
       <button
         type="button"
         onClick={onClose}
         aria-label={t('confirm.cancel')}
-        className="-mr-1.5 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+        className="-mr-1.5 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
       >
         <X size={15} />
       </button>
@@ -148,7 +148,7 @@ export function FolderBrowserDialog({
   const status = !here || atHome ? null : here.film ? t('projects.browse.hasFilm') : mode === 'locate' ? t('projects.browse.locateNoFilm') : t('projects.browse.noFilm');
   const place = (id: string) => t(`projects.browse.place.${id}`);
   const lastName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-  const side = (active: boolean) => `flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition ${
+  const side = (active: boolean) => `flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition ${
     active ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
   }`;
 
@@ -166,7 +166,7 @@ export function FolderBrowserDialog({
             onChange={(event) => setTyped(event.target.value)}
             spellCheck={false}
             autoComplete="off"
-            className="h-8 w-full rounded-lg bg-[var(--bg-field)] px-3 font-mono text-[12px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--border-strong)]"
+            className="h-8 w-full rounded-[8px] bg-[var(--bg-field)] px-3 font-mono text-[12px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--border-strong)]"
           />
         </label>
         <CardButton type="submit" weight="secondary">{t('projects.browse.go')}</CardButton>
@@ -174,7 +174,7 @@ export function FolderBrowserDialog({
       {/* a steady height, however many folders there are (not flex-1: in a column of auto height it would collapse) */}
       <div className="flex min-h-0 shrink border-y border-[var(--border)]" style={{ height: 'min(380px, 56vh)' }}>
         <nav className="w-[168px] shrink-0 overflow-y-auto border-r border-[var(--border)] p-2" aria-label={t('projects.browse.places')}>
-          <p className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">{t('projects.browse.places')}</p>
+          <p className="px-2.5 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">{t('projects.browse.places')}</p>
           {listing?.places.map((p) => (
             <button key={p.path} type="button" onClick={() => void go(p.path)} className={side(listing.path === p.path)} title={p.path}>
               <Folder size={14} className="shrink-0" />
@@ -183,7 +183,7 @@ export function FolderBrowserDialog({
           ))}
           {listing?.recent.length ? (
             <>
-              <p className="px-2.5 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">{t('projects.browse.recent')}</p>
+              <p className="px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">{t('projects.browse.recent')}</p>
               {listing.recent.map((path) => (
                 <button key={path} type="button" onClick={() => void go(path)} className={side(listing.path === path)} title={path}>
                   <Clock3 size={14} className="shrink-0" />
@@ -201,18 +201,18 @@ export function FolderBrowserDialog({
               disabled={!listing?.parent}
               aria-label={t('projects.browse.up')}
               title={t('projects.browse.up')}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-35"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-35"
             >
               <ArrowUp size={14} />
             </button>
-            <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-[12.5px]">
+            <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-[13px]">
               {crumbs.map((crumb, i) => (
                 <React.Fragment key={crumb.path}>
                   {i > 0 ? <ChevronRight size={12} className="shrink-0 text-[var(--text-faint)]" /> : null}
                   <button
                     type="button"
                     onClick={() => void go(crumb.path)}
-                    className={`truncate rounded px-1 py-0.5 transition hover:bg-[var(--bg-hover)] ${i === crumbs.length - 1 ? 'font-semibold text-[var(--text)]' : 'text-[var(--text-muted)]'}`}
+                    className={`truncate rounded-[6px] px-1 py-0.5 transition hover:bg-[var(--bg-hover)] ${i === crumbs.length - 1 ? 'font-semibold text-[var(--text)]' : 'text-[var(--text-muted)]'}`}
                   >
                     {crumb.name}
                   </button>
@@ -224,15 +224,15 @@ export function FolderBrowserDialog({
             {!listing ? (
               <div className="flex h-full items-center justify-center text-[var(--text-muted)]"><Loader2 size={16} className="animate-spin" /></div>
             ) : listing.folders.length === 0 ? (
-              <div className="flex h-full items-center justify-center text-[12.5px] text-[var(--text-faint)]">{t('projects.browse.empty')}</div>
+              <div className="flex h-full items-center justify-center text-[13px] text-[var(--text-faint)]">{t('projects.browse.empty')}</div>
             ) : (
               listing.folders.map((folder) => (
-                <div key={folder.path} className="group flex items-center gap-2 rounded-lg pr-1.5 transition hover:bg-[var(--bg-hover)]">
+                <div key={folder.path} className="group flex items-center gap-2 rounded-[8px] pr-1.5 transition hover:bg-[var(--bg-hover)]">
                   <button type="button" onClick={() => void go(folder.path)} className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-1.5 text-left">
                     {folder.film ? <Clapperboard size={15} className="shrink-0 text-[var(--accent)]" /> : <Folder size={15} className="shrink-0 text-[var(--text-faint)]" />}
                     <span className="truncate text-[13px] text-[var(--text)]">{folder.name}</span>
                     {folder.film ? (
-                      <span className="shrink-0 rounded-full border border-[var(--border)] px-1.5 text-[10.5px] font-medium text-[var(--text-muted)]">{t('projects.browse.film')}</span>
+                      <span className="shrink-0 rounded-full border border-[var(--border)] px-1.5 text-[11px] font-medium text-[var(--text-muted)]">{t('projects.browse.film')}</span>
                     ) : null}
                   </button>
                   {folder.film ? (
@@ -245,7 +245,7 @@ export function FolderBrowserDialog({
                 </div>
               ))
             )}
-            {listing?.more ? <p className="px-2.5 py-2 text-[11.5px] text-[var(--text-faint)]">{t('projects.browse.more')}</p> : null}
+            {listing?.more ? <p className="px-2.5 py-2 text-[12px] text-[var(--text-faint)]">{t('projects.browse.more')}</p> : null}
           </div>
         </div>
       </div>
@@ -281,7 +281,7 @@ function FetchProgress({ job }: { job: FetchJob | null }) {
   const left = phase === 'download' ? secondsLeft(bytes, total, speed) : null;
   return (
     <div aria-live="polite">
-      <div className="flex items-baseline gap-3 text-[12.5px] text-[var(--text)]">
+      <div className="flex items-baseline gap-3 text-[13px] text-[var(--text)]">
         <span className="min-w-0 flex-1 truncate">{t(fetchPhaseKey(phase))}</span>
         {percent != null && phase !== 'copy' ? <span className="shrink-0 tabular-nums text-[var(--text-muted)]">{percent}%</span> : null}
       </div>
@@ -292,7 +292,7 @@ function FetchProgress({ job }: { job: FetchJob | null }) {
           <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-300 ease-out" style={{ width: `${percent}%` }} />
         )}
       </div>
-      <div className="mt-2 flex min-h-[16px] items-baseline gap-3 text-[11.5px] tabular-nums text-[var(--text-muted)]">
+      <div className="mt-2 flex min-h-[16px] items-baseline gap-3 text-[12px] tabular-nums text-[var(--text-muted)]">
         <span className="min-w-0 flex-1 truncate">
           {phase === 'lookup' ? '' : total ? `${formatBytes(bytes)} / ${formatBytes(total)}` : formatBytes(bytes)}
         </span>
@@ -397,7 +397,7 @@ export function GitHubDialog({
   const close = () => { stop(); onClose(); };
 
   const ready = looksLikeRepoUrl(url) && !running;
-  const failed = error ? <p role="alert" className="text-[12.5px] leading-snug text-[var(--err)]">{error}</p> : null;
+  const failed = error ? <p role="alert" className="text-[13px] leading-snug text-[var(--err)]">{error}</p> : null;
   return (
     <SourceDialog label={title ?? t('projects.fetch.title')} width={520} onClose={close} closeOnOutside={!running}>
       <DialogHead title={title ?? t('projects.fetch.title')} onClose={close} />
@@ -433,7 +433,7 @@ export function GitHubDialog({
                 placeholder={t('projects.fetch.placeholder')}
                 spellCheck={false}
                 autoComplete="off"
-                className="h-8 w-full rounded-lg bg-[var(--bg-field)] pl-8 pr-3 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--border-strong)] disabled:opacity-60"
+                className="h-8 w-full rounded-[8px] bg-[var(--bg-field)] pl-8 pr-3 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--border-strong)] disabled:opacity-60"
               />
             </div>
             <CardButton key="get" type="submit" weight="primary" disabled={!ready}>
@@ -443,7 +443,7 @@ export function GitHubDialog({
           </div>
           <p className="mt-2 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('projects.fetch.hint')}</p>
           {running ? (
-            <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--bg-field)] px-3.5 py-3">
+            <div className="mt-4 rounded-[16px] border border-[var(--border)] bg-[var(--bg-field)] px-3.5 py-3">
               <FetchProgress job={job} />
               <div className="mt-3 flex justify-end">
                 <CardButton key="cancel" weight="secondary" onClick={cancel}>{t('projects.fetch.cancel')}</CardButton>
@@ -484,7 +484,7 @@ export function ExamplesSection({
         onClick={onToggle}
         aria-expanded={!collapsed}
         title={collapsed ? t('projects.examples.show') : t('projects.examples.hide')}
-        className="-ml-1.5 flex items-center gap-1 rounded-md px-1.5 py-1 text-[13px] font-semibold text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
+        className="-ml-1.5 flex items-center gap-1 rounded-[6px] px-1.5 py-1 text-[13px] font-semibold text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
       >
         {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
         {t('projects.examples.title')}
@@ -532,14 +532,14 @@ function ExampleListRow({ example, onOpen }: { example: Example; onOpen: () => v
         aria-label={`${t('projects.examples.open')} · ${example.title}`}
         className="flex w-full min-w-0 items-center gap-3 py-4 text-left sm:gap-4"
       >
-        <span className="relative block aspect-video w-28 shrink-0 overflow-hidden rounded-md bg-[var(--bg-field)] ring-1 ring-[var(--border)] transition group-hover:brightness-[1.04] sm:w-36">
+        <span className="relative block aspect-video w-28 shrink-0 overflow-hidden rounded-[6px] bg-[var(--bg-field)] ring-1 ring-[var(--border)] transition group-hover:brightness-[1.04] sm:w-36">
           <ExamplePoster example={example} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] font-semibold text-[var(--text)]">{example.title}</span>
-          {example.description ? <span className="mt-1 line-clamp-2 block text-[12.5px] leading-relaxed text-[var(--text-muted)]">{example.description}</span> : null}
+          <span className="block truncate text-[13px] font-semibold text-[var(--text)]">{example.title}</span>
+          {example.description ? <span className="mt-1 line-clamp-2 block text-[13px] leading-relaxed text-[var(--text-muted)]">{example.description}</span> : null}
           {example.duration ? (
-            <span className="mt-2 flex items-center gap-1 text-[11.5px] tabular-nums text-[var(--text-faint)]">
+            <span className="mt-2 flex items-center gap-1 text-[12px] tabular-nums text-[var(--text-faint)]">
               <Clock3 size={11} />
               {formatSeconds(example.duration)}
             </span>
@@ -562,11 +562,11 @@ function ExampleCard({ example, onOpen }: { example: Example; onOpen: () => void
         type="button"
         onClick={onOpen}
         aria-label={`${t('projects.examples.open')} · ${example.title}`}
-        className="relative block aspect-video w-full overflow-hidden rounded-lg bg-[var(--bg-field)] ring-1 ring-[var(--border)] transition hover:brightness-[1.04]"
+        className="relative block aspect-video w-full overflow-hidden rounded-[8px] bg-[var(--bg-field)] ring-1 ring-[var(--border)] transition hover:brightness-[1.04]"
       >
         <ExamplePoster example={example} />
         {example.duration ? (
-          <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-white/85 backdrop-blur-sm">
+          <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded-[6px] bg-black/40 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white/85 backdrop-blur-sm">
             <Clock3 size={10} />
             {formatSeconds(example.duration)}
           </span>
@@ -580,7 +580,7 @@ function ExampleCard({ example, onOpen }: { example: Example; onOpen: () => void
       </button>
       <div className="mt-2 min-w-0">
         <h3 className="truncate text-[13px] font-semibold text-[var(--text)]">{example.title}</h3>
-        {example.description ? <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[var(--text-faint)]">{example.description}</p> : null}
+        {example.description ? <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--text-faint)]">{example.description}</p> : null}
       </div>
     </article>
   );

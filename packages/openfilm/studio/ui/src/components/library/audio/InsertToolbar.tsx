@@ -41,7 +41,7 @@ function Cluster({ label, items, onPick }: { label: string; items: InsertPreset[
   const t = useT();
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
-      <span className="shrink-0 text-[10.5px] text-[var(--text-faint)]">{t(label)}</span>
+      <span className="shrink-0 text-[11px] text-[var(--text-faint)]">{t(label)}</span>
       <div className={GROUP}>
         {items.map((one) => {
           const Icon = ICONS[one.icon];
@@ -50,7 +50,7 @@ function Cluster({ label, items, onPick }: { label: string; items: InsertPreset[
               data-voice-insert={one.id} aria-label={t(one.label)} title={t(one.label)}
               /* 窄抽屉里只有图标（24×24 仍是热区底线）；面板一宽就把词写出来——“愉悦/严肃/短停顿 0.3 秒”
                  这类词比图标好认，也不用先记图标含义 */
-              className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center gap-1 rounded-md px-0 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] @[420px]:px-1.5">
+              className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center gap-1 rounded-[6px] px-0 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] @[420px]:px-1.5">
               <Icon size={12} className="shrink-0" />
               <span className="hidden text-[11px] leading-none @[420px]:inline">{t(one.label)}</span>
             </button>
@@ -82,7 +82,7 @@ export function InsertToolbar({ target, value, onChange, className = '' }: {
     });
   };
   return (
-    <div className={`flex flex-col gap-1 rounded-lg bg-[var(--bg-field)] px-2 py-1.5 ${className}`}
+    <div className={`flex flex-col gap-1 rounded-[8px] bg-[var(--bg-field)] px-2 py-1.5 ${className}`}
       role="toolbar" aria-label={t('audioWork.insert.label')}>
       <Cluster label="audioWork.insert.group.tone" items={TONE_PRESETS} onPick={pick} />
       <Cluster label="audioWork.insert.group.pause" items={PAUSE_PRESETS} onPick={pick} />

@@ -14,8 +14,8 @@ import {
 import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
 import { rememberAudioOrigin, seedAudioOriginOf } from '@/lib/audio-node/audio-origin';
 
-const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
-const LABEL = 'mb-1 block text-[11.5px] font-medium text-[var(--text-faint)]';
+const FIELD = 'w-full rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
+const LABEL = 'mb-1 block text-[12px] font-medium text-[var(--text-faint)]';
 
 type Result = {
   id: string;
@@ -234,11 +234,11 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
     <div className={`@container flex h-full min-h-0 min-w-0 flex-col ${stacked ? 'max-w-none' : ''}`}>
       <Toast toast={toast.current} />
       <header className="flex shrink-0 items-start gap-2 border-b border-[var(--border)] px-3 py-2.5">
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[var(--bg-field)] text-[var(--accent)]"><Sparkles size={16} /></span>
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] bg-[var(--bg-field)] text-[var(--accent)]"><Sparkles size={16} /></span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-[13px] font-semibold text-[var(--text)]">{t('seedAudio.title')}</span>
-            <span className="rounded bg-[var(--accent)]/15 px-1.5 py-px text-[9px] font-bold tracking-wide text-[var(--accent)]">NEW</span>
+            <span className="rounded-[6px] bg-[var(--accent)]/15 px-1.5 py-px text-[10px] font-bold tracking-wide text-[var(--accent)]">NEW</span>
           </div>
           <div className="text-[11px] leading-snug text-[var(--text-faint)]">{t('seedAudio.subtitle')}</div>
         </div>
@@ -247,7 +247,7 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
       <div className="flex shrink-0 gap-0.5 px-3 pt-2" role="tablist" aria-label={t('seedAudio.title')}>
         {SEED_AUDIO_MODES.map((one) => (
           <button key={one} type="button" role="tab" aria-selected={mode === one} onClick={() => { setMode(one); setError(null); }}
-            className={`h-7 flex-1 rounded-md px-2 text-[12px] font-medium transition ${mode === one ? 'bg-[var(--bg-field)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+            className={`h-7 flex-1 rounded-[6px] px-2 text-[12px] font-medium transition ${mode === one ? 'bg-[var(--bg-field)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
             {t(`seedAudio.mode.${one}`)}
           </button>
         ))}
@@ -258,12 +258,12 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
         : 'grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] overflow-hidden @[720px]:grid-cols-[minmax(0,1fr)_320px] @[720px]:grid-rows-1'}>
         <section className={stacked ? 'shrink-0 px-3 pb-4 pt-3' : 'min-h-0 overflow-y-auto px-3 pb-4 pt-3'}>
           {!connected ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] text-[var(--text-muted)]">
+            <div className="flex flex-wrap items-center gap-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] text-[var(--text-muted)]">
               <span className="min-w-0 flex-1">{t('seedAudio.connectHint').replace('{env}', provider?.env ?? 'ARK_API_KEY')}</span>
-              <button type="button" onClick={() => onOpenSettings?.('doubao-ark')} className="rounded-md border border-[var(--border-strong)] px-2 py-1 font-medium text-[var(--accent)] hover:border-[var(--accent)]">{t('seedAudio.connect')}</button>
+              <button type="button" onClick={() => onOpenSettings?.('doubao-ark')} className="rounded-[6px] border border-[var(--border-strong)] px-2 py-1 font-medium text-[var(--accent)] hover:border-[var(--accent)]">{t('seedAudio.connect')}</button>
             </div>
           ) : null}
-          {!root ? <p className="mt-2 text-[11.5px] text-[var(--err)]">{t('seedAudio.needProject')}</p> : null}
+          {!root ? <p className="mt-2 text-[12px] text-[var(--err)]">{t('seedAudio.needProject')}</p> : null}
 
           {mode !== 'translate' ? (
             <label className="mt-3 block">
@@ -276,10 +276,10 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
           ) : null}
 
           {mode !== 'text' ? (
-            <div className="mt-3 rounded-lg border border-[var(--border)] p-2.5">
+            <div className="mt-3 rounded-[8px] border border-[var(--border)] p-2.5">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className={LABEL}>{t('seedAudio.source')}</span>
-                {selectedSource ? <span className="rounded bg-[var(--accent)]/15 px-1.5 py-px text-[10px] font-medium text-[var(--accent)]">{t('seedAudio.fromTimeline')}</span> : null}
+                {selectedSource ? <span className="rounded-[6px] bg-[var(--accent)]/15 px-1.5 py-px text-[10px] font-medium text-[var(--accent)]">{t('seedAudio.fromTimeline')}</span> : null}
               </div>
               {timelineSources.length ? (
                 <label className="block">
@@ -304,7 +304,7 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
               </label>
               {videoUrlField()}
               {selectedSource ? (
-                <div className="mt-2 flex items-center gap-2 rounded-md bg-[var(--bg-field)] px-2 py-1.5 text-[11px] text-[var(--text-muted)]">
+                <div className="mt-2 flex items-center gap-2 rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5 text-[11px] text-[var(--text-muted)]">
                   <Film size={13} className="shrink-0 text-[var(--accent)]" />
                   <div className="min-w-0">
                     <div className="truncate font-medium text-[var(--text)]">{selectedSource.name}</div>
@@ -320,21 +320,21 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
               <span className={LABEL}>{t('seedAudio.refAudio')}</span>
               <span className="mb-1.5 block text-[11px] text-[var(--text-faint)]">{t('seedAudio.refAudioHint')}</span>
               {audios.length ? (
-                <div className="flex max-h-28 flex-col gap-1 overflow-y-auto rounded-md border border-[var(--border)] p-1.5">
+                <div className="flex max-h-28 flex-col gap-1 overflow-y-auto rounded-[6px] border border-[var(--border)] p-1.5">
                   {audios.map((f) => {
                     const picked = form.refAudio.includes(f.path);
                     const index = form.refAudio.indexOf(f.path);
                     return (
                       <button key={f.path} type="button" aria-pressed={picked} onClick={() => change('refAudio', picked ? form.refAudio.filter((one) => one !== f.path) : [...form.refAudio, f.path])}
-                        className={`flex items-center gap-2 rounded px-1.5 py-1 text-left text-[11.5px] ${picked ? 'bg-[var(--bg-field)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-field)]'}`}>
-                        <span className={`grid h-3.5 w-3.5 place-items-center rounded border ${picked ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border-strong)]'}`}>{picked ? <Check size={11} /> : null}</span>
-                        <span className="w-12 shrink-0 font-mono text-[10.5px] text-[var(--accent)]">{picked ? refAudioLabel(index) : ''}</span>
+                        className={`flex items-center gap-2 rounded-[6px] px-1.5 py-1 text-left text-[12px] ${picked ? 'bg-[var(--bg-field)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-field)]'}`}>
+                        <span className={`grid h-3.5 w-3.5 place-items-center rounded-[6px] border ${picked ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border-strong)]'}`}>{picked ? <Check size={11} /> : null}</span>
+                        <span className="w-12 shrink-0 font-mono text-[11px] text-[var(--accent)]">{picked ? refAudioLabel(index) : ''}</span>
                         <span className="min-w-0 flex-1 truncate">{f.path.split('/').pop() ?? f.path}</span>
                       </button>
                     );
                   })}
                 </div>
-              ) : <p className="rounded-md bg-[var(--bg-field)] px-2 py-1.5 text-[11px] text-[var(--text-faint)]">{t('seedAudio.noAudios')}</p>}
+              ) : <p className="rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5 text-[11px] text-[var(--text-faint)]">{t('seedAudio.noAudios')}</p>}
             </div>
           ) : null}
 
@@ -346,7 +346,7 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
                   {SEED_AUDIO_LANGUAGES.map((lang) => <option key={lang.code} value={lang.code}>{lang.label} · {lang.code}</option>)}
                 </select>
               </label>
-              <label className="flex items-start gap-2 text-[11.5px] text-[var(--text-muted)]">
+              <label className="flex items-start gap-2 text-[12px] text-[var(--text-muted)]">
                 <input type="checkbox" checked={form.subtitles} onChange={(e) => change('subtitles', e.target.checked)} className="mt-0.5 accent-[var(--accent)]" />
                 <span>{t('seedAudio.subtitles')}<span className="mt-0.5 block text-[11px] text-[var(--text-faint)]">{t('seedAudio.subtitlesHint')}</span></span>
               </label>
@@ -372,13 +372,13 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
               </>
             ) : null}
           </div>
-          <label className="mt-2 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+          <label className="mt-2 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
             <input type="checkbox" checked={form.watermark} onChange={(e) => change('watermark', e.target.checked)} className="accent-[var(--accent)]" />
             {t('seedAudio.watermark')}
           </label>
 
           {automaticInsert ? (
-            <label className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--border)] px-2.5 py-2 text-[11.5px] text-[var(--text-muted)]">
+            <label className="mt-3 flex items-start gap-2 rounded-[8px] border border-[var(--border)] px-2.5 py-2 text-[12px] text-[var(--text-muted)]">
               <input type="checkbox" checked={autoBackfill} onChange={(e) => setAutoBackfill(e.target.checked)} className="mt-0.5 accent-[var(--accent)]" />
               <span>{t('seedAudio.autoBackfill')}<span className="mt-0.5 block text-[11px] leading-snug text-[var(--text-faint)]">{t('seedAudio.autoBackfillHint')}</span></span>
             </label>
@@ -386,13 +386,13 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
 
           <div className="mt-3 flex items-center gap-2">
             <button type="button" disabled={!valid} onClick={() => void generate()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-[12px] font-semibold text-[var(--bg-panel)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
+              className="inline-flex h-8 items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-[12px] font-semibold text-[var(--bg-panel)] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
               {running ? <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" /> : <Sparkles size={14} />}
               {running ? t('seedAudio.working') : t('seedAudio.generate')}
             </button>
-            {running ? <button type="button" onClick={() => abort.current?.abort()} className="text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('seedAudio.cancel')}</button> : null}
+            {running ? <button type="button" onClick={() => abort.current?.abort()} className="text-[12px] text-[var(--text-muted)] hover:text-[var(--text)]">{t('seedAudio.cancel')}</button> : null}
           </div>
-          {error ? <p role="alert" className="mt-2 rounded-md border border-[var(--err)]/40 px-2 py-1.5 text-[11.5px] text-[var(--err)]">{error}</p> : null}
+          {error ? <p role="alert" className="mt-2 rounded-[6px] border border-[var(--err)]/40 px-2 py-1.5 text-[12px] text-[var(--err)]">{error}</p> : null}
         </section>
 
         <aside className={stacked
@@ -400,13 +400,13 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
           : 'min-h-0 overflow-y-auto border-t border-[var(--border)] bg-[var(--bg-panel)] px-3 pb-4 pt-3 @[720px]:border-l @[720px]:border-t-0'}>
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[12px] font-semibold text-[var(--text)]">{t('seedAudio.result')}</h3>
-            {history.length ? <span className="text-[10.5px] text-[var(--text-faint)]">{t('seedAudio.history')} · {history.length}</span> : null}
+            {history.length ? <span className="text-[11px] text-[var(--text-faint)]">{t('seedAudio.history')} · {history.length}</span> : null}
           </div>
           {history.length > 1 ? (
             <div className="mt-2 flex gap-1 overflow-x-auto pb-1">
               {history.map((item) => (
                 <button key={item.id} type="button" onClick={() => setResult(item)}
-                  className={`shrink-0 rounded-md border px-2 py-1 text-[10.5px] ${result?.id === item.id ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                  className={`shrink-0 rounded-[6px] border px-2 py-1 text-[11px] ${result?.id === item.id ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
                   {t(`seedAudio.mode.${item.mode}`)} · {new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </button>
               ))}
@@ -414,42 +414,42 @@ export function SeedAudioPanel({ folder, projectId, onAdd, onMade, onOpenSetting
           ) : null}
 
           {!result ? (
-            <div className="mt-8 flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border)] px-4 py-8 text-center">
+            <div className="mt-8 flex flex-col items-center justify-center rounded-[8px] border border-dashed border-[var(--border)] px-4 py-8 text-center">
               <Sparkles size={20} className="text-[var(--text-faint)]" />
-              <p className="mt-2 text-[11.5px] leading-snug text-[var(--text-faint)]">{t('seedAudio.resultEmpty')}</p>
+              <p className="mt-2 text-[12px] leading-snug text-[var(--text-faint)]">{t('seedAudio.resultEmpty')}</p>
             </div>
           ) : (
             <div className="mt-3 space-y-3">
-              <div className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-faint)]"><Clock3 size={11} />{new Date(result.createdAt).toLocaleString()}</div>
+              <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-faint)]"><Clock3 size={11} />{new Date(result.createdAt).toLocaleString()}</div>
               {result.audios.length ? result.audios.map((one) => (
-                <div key={one.path} className="rounded-lg bg-[var(--bg-field)] p-2">
+                <div key={one.path} className="rounded-[8px] bg-[var(--bg-field)] p-2">
                   <audio controls preload="none" src={fileUrl(one.path)} className="h-8 w-full" />
                   <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-[10.5px] text-[var(--text-faint)]">{one.path.split('/').pop()}</span>
+                    <span className="min-w-0 truncate text-[11px] text-[var(--text-faint)]">{one.path.split('/').pop()}</span>
                     {present[one.path] === false ? (
                       <button type="button" disabled title={t('ai.addTimeline.gone')} data-ai-add-timeline=""
-                        className="shrink-0 rounded-md border border-[var(--border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--accent)] disabled:cursor-default disabled:opacity-60">
+                        className="shrink-0 rounded-[6px] border border-[var(--border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--accent)] disabled:cursor-default disabled:opacity-60">
                         {t('ai.addTimeline.button')}
                       </button>
                     ) : (
                       <button type="button" disabled={result.backfilledPaths.includes(one.path) || inserting.has(one.path)} onClick={() => void manualInsert(one)}
                         title={t('ai.addTimeline.button')} data-ai-add-timeline=""
-                        className="shrink-0 rounded-md border border-[var(--border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)] disabled:cursor-default disabled:opacity-60">
+                        className="shrink-0 rounded-[6px] border border-[var(--border-strong)] px-2 py-1 text-[11px] font-medium text-[var(--accent)] hover:border-[var(--accent)] disabled:cursor-default disabled:opacity-60">
                         {result.backfilledPaths.includes(one.path) ? t('seedAudio.backfilled') : t('seedAudio.insert')}
                       </button>
                     )}
                   </div>
                   {result.source ? <p className="mt-1 truncate text-[10px] text-[var(--text-faint)]">{t('seedAudio.sourceClip')}: {result.source.name}</p> : null}
                 </div>
-              )) : <p className="text-[11.5px] text-[var(--text-faint)]">{t('seedAudio.noAudio')}</p>}
-              {result.video ? <p className="truncate text-[10.5px] text-[var(--text-faint)]">{t('seedAudio.videoMade')}: {result.video}</p> : null}
+              )) : <p className="text-[12px] text-[var(--text-faint)]">{t('seedAudio.noAudio')}</p>}
+              {result.video ? <p className="truncate text-[11px] text-[var(--text-faint)]">{t('seedAudio.videoMade')}: {result.video}</p> : null}
               {result.mode === 'translate' && (result.translated.length || result.original.length) ? (
-                <div className="rounded-lg border border-[var(--border)] p-2">
-                  <div className="mb-1.5 text-[11.5px] font-medium text-[var(--text-faint)]">{t('seedAudio.subtitlePreview')}</div>
+                <div className="rounded-[8px] border border-[var(--border)] p-2">
+                  <div className="mb-1.5 text-[12px] font-medium text-[var(--text-faint)]">{t('seedAudio.subtitlePreview')}</div>
                   {[...result.translated, ...result.original].map((one, i) => (
                     <div key={`${one.path}-${i}`} className="mb-2 last:mb-0">
-                      <div className="mb-0.5 text-[10.5px] text-[var(--accent)]">{i < result.translated.length ? t('seedAudio.translated') : t('seedAudio.original')} · {one.path.split('/').pop()}</div>
-                      <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--bg-field)] p-1.5 text-[10.5px] leading-relaxed text-[var(--text-muted)]">{subtitles[one.path] || t('seedAudio.noSubtitleText')}</pre>
+                      <div className="mb-0.5 text-[11px] text-[var(--accent)]">{i < result.translated.length ? t('seedAudio.translated') : t('seedAudio.original')} · {one.path.split('/').pop()}</div>
+                      <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-[6px] bg-[var(--bg-field)] p-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">{subtitles[one.path] || t('seedAudio.noSubtitleText')}</pre>
                     </div>
                   ))}
                 </div>

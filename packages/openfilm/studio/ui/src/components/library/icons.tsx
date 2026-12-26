@@ -162,7 +162,7 @@ export function Empty({ icon, text, action, onAction }: { icon: 'star' | 'music'
   return (
     <div className="flex flex-col items-center gap-3 px-4 pt-16 text-center text-[var(--text-faint)]">
       <EmptyIcon kind={icon} />
-      <p className="text-[12.5px] leading-relaxed">
+      <p className="text-[13px] leading-relaxed">
         {text}
         {action ? <> <button type="button" onClick={onAction} className="font-medium text-[var(--accent)] hover:underline">{action}</button></> : null}
       </p>

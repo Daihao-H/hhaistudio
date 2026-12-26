@@ -25,7 +25,7 @@ export function defaultVoice(voices: readonly LibraryVoice[], language: string):
 /* one sample heard at a time, wherever it is started */
 let playing: HTMLAudioElement | null = null;
 
-const CARD = 'cv-pop rounded-[12px] bg-[var(--cv-float)] shadow-[var(--cv-float-shadow)]';
+const CARD = 'cv-pop rounded-[16px] bg-[var(--cv-float)] shadow-[var(--cv-float-shadow)]';
 
 export function VoicePicker({ voices, picked, onPick }: { voices: readonly LibraryVoice[]; picked: string | undefined; onPick: (id: string) => void }) {
   const t = useT();
@@ -87,13 +87,13 @@ export function VoicePicker({ voices, picked, onPick }: { voices: readonly Libra
                   <span className="truncate text-[13px] text-[var(--cv-ink)]">{v.name}</span>
                   {v.gender ? <span className="shrink-0 text-[11px] text-[var(--cv-label)]">{t(`canvas.voice.gender.${v.gender}`)}</span> : null}
                 </span>
-                {v.description ? <span className="block truncate text-[11.5px] leading-snug text-[var(--cv-label)]">{v.description}</span> : null}
+                {v.description ? <span className="block truncate text-[12px] leading-snug text-[var(--cv-label)]">{v.description}</span> : null}
               </button>
               {on ? <Check size={14} className="shrink-0 text-[var(--cv-label)]" /> : null}
             </div>
           );
         })}
-        {!shown.length ? <div className="px-2 py-2 text-[12.5px] text-[var(--cv-label)]">{t('canvas.voice.none')}</div> : null}
+        {!shown.length ? <div className="px-2 py-2 text-[13px] text-[var(--cv-label)]">{t('canvas.voice.none')}</div> : null}
       </div>
     </div>
   );
@@ -105,7 +105,7 @@ export function VoiceId({ value, onPick }: { value: string | undefined; onPick: 
   const [draft, setDraft] = React.useState(value ?? '');
   return (
     <form className={`w-[280px] p-3 ${CARD}`} onSubmit={(event) => { event.preventDefault(); if (draft.trim()) onPick(draft.trim()); }}>
-      <div className="mb-1.5 text-[11.5px] text-[var(--cv-ink-3)]">{t('canvas.voice.idHint')}</div>
+      <div className="mb-1.5 text-[12px] text-[var(--cv-ink-3)]">{t('canvas.voice.idHint')}</div>
       <input autoFocus value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t('canvas.voice.idPlaceholder')}
         className="h-8 w-full rounded-[8px] bg-[var(--cv-chip)] px-2.5 text-[13px] text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-label)]" />
     </form>

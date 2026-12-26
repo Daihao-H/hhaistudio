@@ -376,7 +376,7 @@ function LaneMark({ track }: { track: TimelineTrack }) {
   return (
     /* a label, dimmer than the switches beside it, so the two read apart */
     <span
-      className="flex items-center justify-center text-[10.5px] font-medium leading-none tabular-nums"
+      className="flex items-center justify-center text-[11px] font-medium leading-none tabular-nums"
       style={{ width: 21, height: 14, color: 'var(--text-faint)', opacity: track.hidden ? 0.5 : 1 }}
     >
       {track.badge}
@@ -548,7 +548,7 @@ function LandingMark({ landing, pxPerMs }: { landing: DropLanding; pxPerMs: numb
     <div
       data-drop-slot=""
       data-drop-start={Math.round(landing.startMs)}
-      className="absolute overflow-hidden rounded-[4px]"
+      className="absolute overflow-hidden rounded-[6px]"
       style={{
         background: landing.color,
         left: Math.round(landing.startMs * pxPerMs),
@@ -1125,7 +1125,7 @@ function SelectFrame({ speed = false }: { speed?: boolean }) {
     <span
       aria-hidden
       data-block-frame={speed ? 'speed' : ''}
-      className="pointer-events-none absolute rounded-[3px]"
+      className="pointer-events-none absolute rounded-[6px]"
       style={{
         top: -SELECT_Y,
         bottom: -SELECT_Y,
@@ -1145,7 +1145,7 @@ function ChatNumbers({ numbers }: { numbers: readonly number[] }) {
   return (
     <span aria-hidden data-chat-numbers={numbers.join(',')} className="pointer-events-none absolute -top-[5px] left-[3px] z-[3] flex gap-[2px]">
       {numbers.map((n) => (
-        <span key={n} className="flex h-[14px] min-w-[14px] items-center justify-center rounded-full px-[3px] text-[9.5px] font-semibold leading-none tabular-nums text-[var(--on-accent)] shadow-[0_1px_3px_rgba(0,0,0,.35)]"
+        <span key={n} className="flex h-[14px] min-w-[14px] items-center justify-center rounded-full px-[3px] text-[10px] font-semibold leading-none tabular-nums text-[var(--on-accent)] shadow-[0_1px_3px_rgba(0,0,0,.35)]"
           style={{ background: 'var(--accent)' }}>{n}</span>
       ))}
     </span>
@@ -5076,7 +5076,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                 onDrop={(e) => { if (!transitionDropOn(e, block)) effectDropOn(e, block); }}
               >
                 <div
-                  className="absolute inset-0 overflow-hidden rounded-[4px]"
+                  className="absolute inset-0 overflow-hidden rounded-[6px]"
                   style={{
                     background: color,
                     boxShadow: floating
@@ -5091,14 +5091,14 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                 {/* saying why an effect will not land here, while it is held over the clip */}
                 {effectOver?.blockId === block.id && !effectOver.ok ? (
                   <span data-fx-drop-note=""
-                    className="pointer-events-none absolute right-1 top-1 z-10 max-w-[calc(100%-8px)] truncate rounded-[3px] border border-[var(--border)] bg-[var(--bg-raised)] px-1 py-0.5 text-[9px] leading-none text-[var(--text)] shadow-sm">
+                    className="pointer-events-none absolute right-1 top-1 z-10 max-w-[calc(100%-8px)] truncate rounded-[6px] border border-[var(--border)] bg-[var(--bg-raised)] px-1 py-0.5 text-[10px] leading-none text-[var(--text)] shadow-sm">
                     {t('effects.catalog.drop.invalid')}
                   </span>
                 ) : null}
                 {/* a transition card held over the cut this clip makes with its neighbour (M2-6) */}
                 {transitionOver?.blockId === block.id ? (
                   <span data-transition-drop-note=""
-                    className="pointer-events-none absolute right-1 top-1 z-10 max-w-[calc(100%-8px)] truncate rounded-[3px] border border-[var(--accent)] bg-[var(--bg-raised)] px-1 py-0.5 text-[9px] leading-none text-[var(--accent)] shadow-sm">
+                    className="pointer-events-none absolute right-1 top-1 z-10 max-w-[calc(100%-8px)] truncate rounded-[6px] border border-[var(--accent)] bg-[var(--bg-raised)] px-1 py-0.5 text-[10px] leading-none text-[var(--accent)] shadow-sm">
                     {t('effects.catalog.drop.cut')}
                   </span>
                 ) : null}
@@ -5113,7 +5113,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                   style={textRow || sticker || laid ? { height: '100%' } : {
                     height: INFO_H,
                     border: STRIP_EDGE,
-                    borderRadius: '4px 4px 0 0',
+                    borderRadius: '6px 6px 0 0',
                   }}
                   onContextMenu={textRow || sticker || laid ? undefined : (e) => openBlockMenu(e, block)}
                 >
@@ -5134,7 +5134,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         aria-haspopup="menu"
                         aria-expanded={stripMenu?.block.id === block.id}
                         title={t('timeline.strip.open')}
-                        className={`pointer-events-auto flex shrink-0 items-center rounded-[2px] text-white/85 hover:bg-white/25 ${stripMenu?.block.id === block.id ? 'bg-white/25' : ''}`}
+                        className={`pointer-events-auto flex shrink-0 items-center rounded-[6px] text-white/85 hover:bg-white/25 ${stripMenu?.block.id === block.id ? 'bg-white/25' : ''}`}
                         onPointerDown={(e) => e.stopPropagation()}
                         onDoubleClick={(e) => e.stopPropagation()}
                         onClick={(e) => openStripMenu(e, block)}
@@ -5156,7 +5156,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         aria-label={t(sourcePage ? 'timeline.sourceClip' : 'timeline.overlayClip')}
                         aria-expanded={sourceOpened}
                         title={t(sourcePage ? 'timeline.sourceArrowHint' : 'timeline.overlayHint')}
-                        className={`pointer-events-auto flex shrink-0 items-center rounded-[2px] px-[1px] text-white/90 hover:bg-white/20 ${sourceOpened ? 'bg-white/20' : ''}`}
+                        className={`pointer-events-auto flex shrink-0 items-center rounded-[6px] px-[1px] text-white/90 hover:bg-white/20 ${sourceOpened ? 'bg-white/20' : ''}`}
                         onPointerDown={(e) => e.stopPropagation()}
                         onDoubleClick={(e) => e.stopPropagation()}
                         onClick={(e) => { e.stopPropagation(); setSelected([block.id]); toggleSource(sourceKey); }}>
@@ -5167,7 +5167,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     {sticker && width > 14 ? (() => {
                       const shot = stickerShot(strip, poster);
                       return (
-                        <span aria-hidden data-clip-sticker="" className="block shrink-0 rounded-[3px] bg-black/45 bg-contain bg-center bg-no-repeat"
+                        <span aria-hidden data-clip-sticker="" className="block shrink-0 rounded-[6px] bg-black/45 bg-contain bg-center bg-no-repeat"
                           style={{ width: Math.min(rowH(track) - 10, width - 8), height: rowH(track) - 10, ...(shot ? { backgroundImage: `url(${JSON.stringify(shot)})` } : {}) }} />
                       );
                     })() : null}
@@ -5198,24 +5198,24 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                   <div data-source-shadow="" data-source-shadow-of={sourceKey}
                     data-source-shadow-kind={sourcePage ? 'source' : 'overlay'} role="group"
                     aria-label={t(sourcePage ? 'timeline.sourceLayers' : 'timeline.overlayLayers')}
-                    className="absolute z-[4] overflow-hidden rounded-[3px] border border-white/15 bg-black/35 px-1 py-0.5 backdrop-blur-[1px]"
+                    className="absolute z-[4] overflow-hidden rounded-[6px] border border-white/15 bg-black/35 px-1 py-0.5 backdrop-blur-[1px]"
                     style={{ top: INFO_H + 1, left: 8, right: 3, bottom: 3 }}
                     onPointerDown={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}>
-                    <div data-source-shadow-row="" className="flex items-center gap-1 truncate text-[9px] font-medium leading-[12px] text-white/60">
+                    <div data-source-shadow-row="" className="flex items-center gap-1 truncate text-[10px] font-medium leading-[12px] text-white/60">
                       <ArrowUpRight size={9} aria-hidden />
                       <span className="truncate">{t(sourcePage ? 'timeline.sourceLayers' : 'timeline.overlayLayers')}</span>
                     </div>
                     {sourcePage ? sourceLines.length ? sourceLines.slice(0, 6).map((row) => (
                       <div key={row.loc} data-source-shadow-row="" data-source-layer={row.label}
-                        className="truncate text-[9px] leading-[12px] text-white/85"
+                        className="truncate text-[10px] leading-[12px] text-white/85"
                         style={{ paddingLeft: 6 + Math.min(2, row.depth) * 6 }}>
                         {row.label}
                       </div>
                     )) : (
                       <div data-source-shadow-row="" data-source-layer="band" aria-hidden
-                        className="h-[6px] rounded-[2px] border border-white/10"
+                        className="h-[6px] rounded-[6px] border border-white/10"
                         style={{ background: 'var(--clip-page)' }} />
                     ) : (
                       <>
@@ -5223,7 +5223,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                           <button key={row.id} type="button" data-source-shadow-row="" data-source-overlay-row=""
                             data-overlay-block-id={row.id} aria-pressed={ringed.includes(row.id)}
                             title={blockTitleOf(row)}
-                            className={`flex w-full items-center gap-1 truncate text-left text-[9px] leading-[12px] ${ringed.includes(row.id) ? 'text-[var(--accent)]' : 'text-white/85'}`}
+                            className={`flex w-full items-center gap-1 truncate text-left text-[10px] leading-[12px] ${ringed.includes(row.id) ? 'text-[var(--accent)]' : 'text-white/85'}`}
                             onClick={(e) => { e.stopPropagation(); setSelected([row.id]); }}>
                             <ArrowUpRight size={9} aria-hidden />
                             <span className="truncate">{blockTitleOf(row)}</span>
@@ -5231,7 +5231,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         ))}
                         {onAddOverlay ? (
                           <button type="button" data-source-shadow-row="" data-add-overlay=""
-                            className="flex w-full items-center gap-1 truncate text-left text-[9px] leading-[12px] text-white/70 hover:text-white"
+                            className="flex w-full items-center gap-1 truncate text-left text-[10px] leading-[12px] text-white/70 hover:text-white"
                             onClick={(e) => { e.stopPropagation(); void onAddOverlay(block); }}>
                             <Plus size={9} aria-hidden />
                             <span className="truncate">{t('timeline.addOverlay')}</span>
@@ -5247,7 +5247,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                       const sampled = sampleTimeRemap(shownRemap, keyframe.outTime, timeRemapSourceLength(block));
                       const percent = keyframe.outTime / timeRemapDuration(shownRemap) * 100;
                       return <span key={keyframe.id} data-time-remap-speed-label=""
-                        className="absolute top-0.5 whitespace-nowrap rounded-[2px] bg-black/45 px-1 text-[9px] leading-none tabular-nums text-white/90"
+                        className="absolute top-0.5 whitespace-nowrap rounded-[6px] bg-black/45 px-1 text-[10px] leading-none tabular-nums text-white/90"
                         style={{ left: `${percent}%`, transform: index === 0 ? 'none' : index === all.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)' }}>
                         {speedText(roundSpeed(sampled.speedPercent / 100))}
                       </span>;
@@ -5410,13 +5410,13 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         onDown={(e) => { e.stopPropagation(); pickForTrim(e, block); drag.start(e, block, speeding ? 'speed-end' : 'trim-end', undefined); }}
                       />
                     )}
-                    <span data-live-trim-label className="pointer-events-none absolute -top-6 z-20 hidden rounded-[4px] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--text)] shadow-[0_1px_6px_rgba(0,0,0,.3)]" />
+                    <span data-live-trim-label className="pointer-events-none absolute -top-6 z-20 hidden rounded-[6px] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--text)] shadow-[0_1px_6px_rgba(0,0,0,.3)]" />
                   </>
                 ) : null}
                 {/* the fade itself, drawn on the clip: a wedge darkening from its edge inward, as long as its fade, so a
                     fade is visible without hovering it or playing the film (nothing is drawn for a clip that has none) */}
                 {fade[0] > 0 || fade[1] > 0 ? (
-                  <span aria-hidden data-fade-shade="" className="pointer-events-none absolute inset-0 z-[4] overflow-hidden rounded-[4px]">
+                  <span aria-hidden data-fade-shade="" className="pointer-events-none absolute inset-0 z-[4] overflow-hidden rounded-[6px]">
                     {fade[0] > 0 ? (
                       <span className="absolute inset-y-0 left-0" data-fade-shade-edge="in"
                         style={{ width: Math.max(1, Math.round(fade[0] * pxPerMs)), background: 'linear-gradient(to right, rgba(0,0,0,.62), rgba(0,0,0,0))' }} />
@@ -5444,7 +5444,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                       <span aria-hidden className={`pointer-events-none box-border rounded-full border-2 border-solid bg-black shadow-[0_0_2px_rgba(0,0,0,.5)] transition-transform ${fadeTip === edge ? 'scale-[1.25]' : 'group-hover/fade:scale-[1.25]'}`}
                         style={{ width: FADE_DOT, height: FADE_DOT, borderColor: '#fff' }} />
                       {fadeTip === edge ? (
-                        <span className={`pointer-events-none absolute left-1/2 ${fadeTipUp ? 'bottom-[14px]' : 'top-[14px]'} -translate-x-1/2 whitespace-nowrap rounded-[4px] px-1.5 py-[1px] text-[10.5px] font-medium leading-[15px] text-[var(--on-accent)] tabular-nums shadow-[0_1px_4px_rgba(0,0,0,.35)]`}
+                        <span className={`pointer-events-none absolute left-1/2 ${fadeTipUp ? 'bottom-[14px]' : 'top-[14px]'} -translate-x-1/2 whitespace-nowrap rounded-[6px] px-1.5 py-[1px] text-[11px] font-medium leading-[15px] text-[var(--on-accent)] tabular-nums shadow-[0_1px_4px_rgba(0,0,0,.35)]`}
                           style={{ background: 'var(--accent)' }}>
                           {t('transitions.fadeTip').replace('{what}', what).replace('{s}', (ms / 1000).toFixed(2))}
                         </span>
@@ -5460,19 +5460,19 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     onPointerDown={(e) => startGainDot(e, block)} />
                 ) : null}
                 {gainTip?.id === block.id ? (
-                  <span className="pointer-events-none absolute bottom-[14px] left-1/2 z-[8] -translate-x-1/2 whitespace-nowrap rounded-[3px] px-1.5 py-[1px] text-[10px] font-medium tabular-nums text-[var(--on-accent)] shadow-[0_1px_4px_rgba(0,0,0,.35)]"
+                  <span className="pointer-events-none absolute bottom-[14px] left-1/2 z-[8] -translate-x-1/2 whitespace-nowrap rounded-[6px] px-1.5 py-[1px] text-[10px] font-medium tabular-nums text-[var(--on-accent)] shadow-[0_1px_4px_rgba(0,0,0,.35)]"
                     style={{ background: 'var(--accent)' }}>
                     {gainTip.text}
                   </span>
                 ) : null}
                 {/* New captions open: the clips its captions are made of framed, a tick on those it may take or leave */}
                 {captionPick && block.clipId && captionPick.lit.has(block.clipId) ? (
-                  <span aria-hidden data-caption-lit="" className="pointer-events-none absolute inset-0 z-[6] rounded-[4px] shadow-[inset_0_0_0_2px_var(--accent)]" />
+                  <span aria-hidden data-caption-lit="" className="pointer-events-none absolute inset-0 z-[6] rounded-[6px] shadow-[inset_0_0_0_2px_var(--accent)]" />
                 ) : null}
                 {captionPick && block.clipId && captionPick.choosable.has(block.clipId) && width > 22 ? (
                   <button type="button" role="checkbox" aria-checked={captionPick.picked.has(block.clipId)} data-caption-tick=""
                     aria-label={t('timeline.captionTick')} title={t('timeline.captionTick')}
-                    className={`absolute right-1 top-[3px] z-[7] grid h-[14px] w-[14px] place-items-center rounded-[3px] ${captionPick.picked.has(block.clipId) ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'bg-black/45 shadow-[inset_0_0_0_1.5px_rgba(255,255,255,.85)] hover:bg-black/60'}`}
+                    className={`absolute right-1 top-[3px] z-[7] grid h-[14px] w-[14px] place-items-center rounded-[6px] ${captionPick.picked.has(block.clipId) ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'bg-black/45 shadow-[inset_0_0_0_1.5px_rgba(255,255,255,.85)] hover:bg-black/60'}`}
                     onPointerDown={(e) => { e.stopPropagation(); }}
                     onClick={(e) => { e.stopPropagation(); captionPick.toggle(block.clipId!); }}>
                     {captionPick.picked.has(block.clipId) ? <Check size={10} strokeWidth={3} /> : null}
@@ -5519,7 +5519,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
           return (
             <div key={`tr:${tr.key}`} role="button" tabIndex={-1} data-transition={tr.kind} data-transition-picked={on ? '1' : '0'}
               title={t('transitions.mark').replace('{kind}', tr.label ?? t(`transitions.${tr.kind}`)).replace('{s}', len)}
-              className="absolute z-[13] flex items-center justify-center overflow-hidden rounded-[4px] text-[10px] font-medium leading-none"
+              className="absolute z-[13] flex items-center justify-center overflow-hidden rounded-[6px] text-[10px] font-medium leading-none"
               style={{
                 left: x, width: w, top, height: 16,
                 background: on ? 'var(--accent)' : 'rgba(255,255,255,0.88)',
@@ -6573,7 +6573,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
           <span
             data-tool-scope=""
             title={t(toolScopeKey(mode))}
-            className="max-w-[190px] truncate rounded-[4px] px-1.5 py-0.5 text-[10.5px] leading-4"
+            className="max-w-[190px] truncate rounded-[6px] px-1.5 py-0.5 text-[11px] leading-4"
             style={{ color: 'var(--accent)', background: 'var(--accent-soft)' }}
           >
             {t(toolScopeKey(mode))}
@@ -6654,7 +6654,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
         <div className="flex min-w-0 flex-1 items-center justify-center">
           {crumb && !(dropBusy || drag.saving || dropError || drag.error || notice) ? (
             <button type="button" data-compound-back="" onClick={crumb.onBack} title={crumb.outer}
-              className="flex max-w-[min(360px,100%)] items-center gap-1 truncate rounded-[4px] px-1.5 py-0.5 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
+              className="flex max-w-[min(360px,100%)] items-center gap-1 truncate rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
               <ChevronLeft size={14} className="shrink-0" aria-hidden />
               <span className="truncate text-[var(--text-muted)]">{crumb.outer}</span>
               <span className="text-[var(--text-faint)]">/</span>
@@ -6670,7 +6670,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                 setDropError(null);
                 drag.dismissError();
               }}
-              className="max-w-[min(280px,100%)] truncate rounded-[4px] bg-[color-mix(in_srgb,var(--err)_14%,transparent)] px-1.5 py-0.5 text-[11px] text-[var(--err)]"
+              className="max-w-[min(280px,100%)] truncate rounded-[6px] bg-[color-mix(in_srgb,var(--err)_14%,transparent)] px-1.5 py-0.5 text-[11px] text-[var(--err)]"
               title={dropError ?? drag.error ?? undefined}
             >
               {dropError ?? drag.error}
@@ -6680,7 +6680,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
               type="button"
               data-timeline-notice=""
               onClick={() => setNotice(null)}
-              className="flex max-w-[min(320px,100%)] items-center gap-1 truncate rounded-[4px] bg-[color-mix(in_srgb,var(--warn)_14%,transparent)] px-1.5 py-0.5 text-[11px] text-[var(--text)]"
+              className="flex max-w-[min(320px,100%)] items-center gap-1 truncate rounded-[6px] bg-[color-mix(in_srgb,var(--warn)_14%,transparent)] px-1.5 py-0.5 text-[11px] text-[var(--text)]"
               title={notice}
             >
               <TriangleAlert size={12} className="shrink-0 text-[var(--warn)]" aria-hidden />
@@ -6799,7 +6799,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
           <Popover open={toolbarMoreOpen} onOpenChange={setToolbarMoreOpen} placement="top" align="end" clampToViewport layer={10070}
             trigger={<ToolButton onClick={() => {}} testId="timeline-more" active={toolbarMoreOpen} label={t('timeline.moreTools')}><MoreHorizontal size={16} /></ToolButton>}>
             <div data-timeline-more-menu="" role="group" aria-label={t('timeline.moreTools')}
-              className="flex w-[240px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] p-1.5 text-[11.5px] text-[var(--text)] shadow-[var(--shadow-lg)]">
+              className="flex w-[240px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)] p-1.5 text-[12px] text-[var(--text)] shadow-[var(--shadow-lg)]">
               <label className="flex items-center gap-2 px-1.5 py-1">
                 <span className="w-12 shrink-0 text-[var(--text-muted)]">{t('timeline.zoom')}</span>
                 <input type="range" min={0} max={1} step={0.001} value={zoomToSlider(viewZoom, spanMs)}
@@ -6809,11 +6809,11 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
               </label>
               {recorder ? <div className="flex items-center gap-1 px-1 py-1"><RecordButton now={recorder.now} onSave={recorder.onSave} onProblem={setNotice} /></div> : null}
               {onOpenMixer ? <button type="button" data-timeline-more-action="mixer" onClick={() => { setToolbarMoreOpen(false); onOpenMixer(); }}
-                className="flex h-7 items-center gap-2 rounded px-1.5 text-left hover:bg-[var(--bg-hover)]"><SlidersHorizontal size={13} />{t('mix.open')}</button> : null}
+                className="flex h-7 items-center gap-2 rounded-[6px] px-1.5 text-left hover:bg-[var(--bg-hover)]"><SlidersHorizontal size={13} />{t('mix.open')}</button> : null}
               {/* V3.7 E4: 「AI 音效」不在「更多」菜单里重复——工具条上那一个（窄窗也留着）就是唯一的一处。 */}
               {onAutomaticCrossfades ? <button type="button" data-timeline-more-action="automatic-crossfades" disabled={!hasLanes}
                 onClick={() => { void onAutomaticCrossfades().then((err) => { if (err) setDropError(err); }); }}
-                className="flex h-7 items-center gap-2 rounded px-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40"><Blend size={13} />{t('timeline.automaticCrossfades')}</button> : null}
+                className="flex h-7 items-center gap-2 rounded-[6px] px-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-40"><Blend size={13} />{t('timeline.automaticCrossfades')}</button> : null}
               {onEditOps ? <>
                 <MoreToggle action="snap" label={t('timeline.snap')} active={snap} onClick={() => togglePref('snap')} />
                 <MoreToggle action="magnet" label={t('timeline.magnet')} active={prefs.magnet} onClick={() => togglePref('magnet')} />
@@ -6966,7 +6966,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
               <div className="flex h-full w-full items-center py-3 pl-1 pr-3">
                 <div
                   data-timeline-empty=""
-                  className="pointer-events-none flex h-[60px] w-full items-center gap-2 rounded-[4px] border border-dashed px-4"
+                  className="pointer-events-none flex h-[60px] w-full items-center gap-2 rounded-[6px] border border-dashed px-4"
                   style={{ background: 'var(--bg-field)', borderColor: TL.line }}
                 >
                   <Film size={15} className="shrink-0" style={{ color: TL.faint }} aria-hidden />
@@ -6994,7 +6994,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                       const top = ghost.laneIndex < 0 ? 0 : ghost.laneIndex >= tracks.length
                         ? tracksH
                         : rowHeights.slice(0, ghost.laneIndex).reduce((sum, h) => sum + h + GAP, 0);
-                      return <div key={i} className="absolute rounded-[4px] border border-dashed"
+                      return <div key={i} className="absolute rounded-[6px] border border-dashed"
                         style={{
                           left: ghost.startMs * pxPerMs,
                           width: Math.max(2, ghost.endMs * pxPerMs - ghost.startMs * pxPerMs),
@@ -7029,7 +7029,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     data-placement-replaces={assetHint.placement.replaces}
                     data-placement-crossfade={assetHint.placement.crossfade ? 'true' : 'false'}
                     data-placement-locked={assetHint.placement.locked ? 'true' : 'false'}
-                    className="pointer-events-none absolute z-[61] flex items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2 py-1 text-[11px]"
+                    className="pointer-events-none absolute z-[61] flex items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px]"
                     style={{
                       left: Math.max(0, assetHint.startMs * pxPerMs),
                       top: Math.max(0, (assetHint.newTrack ? laneBoundaryY(tracks, assetHint.laneIndex, padTop) : trackSlotTop(tracks, assetHint.laneIndex, padTop)) - 24),
@@ -7054,7 +7054,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                 ) : null}
                 {marquee ? (
                   <div
-                    className="pointer-events-none absolute z-20 rounded-[2px] border"
+                    className="pointer-events-none absolute z-20 rounded-[6px] border"
                     style={{
                       left: Math.min(marquee.fromMs, marquee.toMs) * pxPerMs,
                       width: Math.abs(marquee.toMs - marquee.fromMs) * pxPerMs,
@@ -7253,14 +7253,14 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                       e.dataTransfer.setData('text/plain', label);
                       e.dataTransfer.effectAllowed = 'copy';
                     }}
-                    className={`absolute top-0 inline-flex origin-left items-center gap-1 whitespace-nowrap rounded-[4px] px-1.5 py-[2px] text-[10.5px] font-medium leading-[15px] text-[var(--on-accent)] tabular-nums shadow-[0_1px_4px_rgba(0,0,0,.25)] ${rangeRef ? 'pointer-events-auto cursor-grab active:cursor-grabbing' : ''}`}
+                    className={`absolute top-0 inline-flex origin-left items-center gap-1 whitespace-nowrap rounded-[6px] px-1.5 py-[2px] text-[11px] font-medium leading-[15px] text-[var(--on-accent)] tabular-nums shadow-[0_1px_4px_rgba(0,0,0,.25)] ${rangeRef ? 'pointer-events-auto cursor-grab active:cursor-grabbing' : ''}`}
                     style={{ left: Math.max(4, fromX + 4), background: 'var(--accent)' }}
                   >
                     <span>{label}</span>
                     {range && !rangeDraft && onRangeChange ? (
                       <button type="button" draggable={false} aria-label={t('timeline.menuClearRange')}
                         title={`${t('timeline.menuClearRange')} · Esc`}
-                        className="pointer-events-auto flex h-[15px] w-[15px] cursor-pointer items-center justify-center rounded-sm hover:bg-black/15 focus-visible:outline focus-visible:outline-1"
+                        className="pointer-events-auto flex h-[15px] w-[15px] cursor-pointer items-center justify-center rounded-[6px] hover:bg-black/15 focus-visible:outline focus-visible:outline-1"
                         onPointerDown={(e) => e.stopPropagation()}
                         onDragStart={(e) => { e.preventDefault(); e.stopPropagation(); }}
                         onClick={(e) => { e.stopPropagation(); onRangeChange(null); }}>
@@ -7309,7 +7309,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
       {/* a running right-press brush: what the hand is about to do, at the hand */}
       {rightStroke ? (
         <div data-right-stroke={rightStroke.kind}
-          className="pointer-events-none fixed z-[95] -translate-y-1/2 whitespace-nowrap rounded-[4px] px-2 py-1 text-[11px] font-medium text-[var(--on-accent)] shadow-[0_2px_10px_rgba(0,0,0,.45)]"
+          className="pointer-events-none fixed z-[95] -translate-y-1/2 whitespace-nowrap rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--on-accent)] shadow-[0_2px_10px_rgba(0,0,0,.45)]"
           style={{ left: rightStroke.x + 16, top: rightStroke.y, background: rightStroke.kind === 'delete' ? '#b3261e' : 'var(--accent)' }}>
           {t(rightStroke.kind === 'delete' ? 'timeline.brush.delete' : 'timeline.brush.mute')}
         </div>
@@ -7367,7 +7367,7 @@ function GestureLabel({ tip, left, top }: { tip: GestureTip; left: number; top: 
   return (
     <div
       data-gesture-tip={tip.kind}
-      className="pointer-events-none absolute z-[70] whitespace-nowrap rounded-[4px] px-1.5 py-[2px] text-[10.5px] font-medium leading-[15px] text-[var(--on-accent)] tabular-nums shadow-[0_1px_4px_rgba(0,0,0,.35)]"
+      className="pointer-events-none absolute z-[70] whitespace-nowrap rounded-[6px] px-1.5 py-[2px] text-[11px] font-medium leading-[15px] text-[var(--on-accent)] tabular-nums shadow-[0_1px_4px_rgba(0,0,0,.35)]"
       /* centred on the edge, but never cut off at the film's start (a clip at 0 s made 100× has its edge there) */
       style={{ left, top: Math.max(0, top - 21), transform: `translateX(max(-50%, ${-left}px))`, background: 'var(--accent)' }}
     >
@@ -7431,7 +7431,7 @@ function TrackHeadButton({
           (e.currentTarget as HTMLButtonElement).blur();
           if (!disabled) onToggle();
         }}
-        className="flex h-full w-full items-center justify-center rounded-[4px] bg-transparent outline-none ring-0 transition-colors hover:bg-[var(--bg-hover)] focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0 disabled:hover:bg-transparent"
+        className="flex h-full w-full items-center justify-center rounded-[6px] bg-transparent outline-none ring-0 transition-colors hover:bg-[var(--bg-hover)] focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0 disabled:hover:bg-transparent"
         style={{
           /* a switch at rest is brighter than the row's mark; one turned on (locked, hidden, muted) is the accent */
           color: disabled ? 'var(--text-faint)' : active ? 'var(--accent)' : 'var(--text-muted)',
@@ -7475,7 +7475,7 @@ function OpsButton({
 function MoreToggle({ action, label, active, onClick }: { action: string; label: string; active: boolean; onClick: () => void }) {
   return (
     <button type="button" data-timeline-more-action={action} aria-pressed={active} onClick={onClick}
-      className={"flex h-7 items-center justify-between gap-2 rounded px-1.5 text-left " + (active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]')}>
+      className={"flex h-7 items-center justify-between gap-2 rounded-[6px] px-1.5 text-left " + (active ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]')}>
       <span className="truncate">{label}</span>
       {active ? <Check size={12} aria-hidden /> : null}
     </button>
@@ -7633,7 +7633,7 @@ function ModePicker({
               aria-disabled={item.disabled}
               title={item.disabled && item.reason ? item.reason : undefined}
               onClick={() => { if (!item.disabled) { onPick(item.id); setOpen(false); } }}
-              className="flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-[12px] transition hover:bg-[var(--bg-hover)]"
+              className="flex w-full items-center gap-2 rounded-[6px] px-2 py-1.5 text-[12px] transition hover:bg-[var(--bg-hover)]"
               style={{
                 color: item.disabled ? 'var(--text-faint)' : 'var(--text-muted)',
                 background: item.id === mode ? 'var(--border)' : undefined,
@@ -7851,7 +7851,7 @@ function RulerRefer({ hoverMs, draft, pxPerMs, widthPx }: { hoverMs: number | nu
     const flip = x > widthPx - 96;
     return (
       <span
-        className="absolute top-1/2 flex h-[15px] items-center gap-[3px] whitespace-nowrap rounded-[4px] px-[5px] text-[10px] font-medium leading-none tabular-nums text-[var(--on-accent)] shadow-[0_1px_3px_rgba(0,0,0,.35)]"
+        className="absolute top-1/2 flex h-[15px] items-center gap-[3px] whitespace-nowrap rounded-[6px] px-[5px] text-[10px] font-medium leading-none tabular-nums text-[var(--on-accent)] shadow-[0_1px_3px_rgba(0,0,0,.35)]"
         style={{ left: x, background: 'var(--accent)', transform: `translate(${flip ? 'calc(-100% - 5px)' : '5px'}, -50%)` }}
       >
         <MessageSquarePlus size={9} aria-hidden />

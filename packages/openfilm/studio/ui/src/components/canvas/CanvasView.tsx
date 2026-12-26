@@ -1450,7 +1450,7 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
       >
         {/* a picture losing its background: where it has got to, then the picture beside the one it came from (D-13) */}
         {cutting ? (
-          <div data-canvas-cutout className="absolute bottom-4 left-4 z-20 w-[280px] rounded-[12px] border border-[var(--border)] bg-[var(--bg-panel)] p-3 shadow-[0_8px_28px_rgba(0,0,0,0.35)]">
+          <div data-canvas-cutout className="absolute bottom-4 left-4 z-20 w-[280px] rounded-[16px] border border-[var(--border)] bg-[var(--bg-panel)] p-3 shadow-[0_8px_28px_rgba(0,0,0,0.35)]">
             <div className="mb-2 flex items-center justify-between text-[12px]">
               <span className="font-medium">{cutting.phase === 'done' ? '背景已去掉' : cutting.phase === 'failed' ? '没抠成' : '正在去背景'}</span>
               {cutting.phase === 'download' || cutting.phase === 'analyse' ? (
@@ -1614,7 +1614,7 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
         {picking ? (
           <div className="pointer-events-auto absolute left-1/2 top-3 z-30 flex h-10 -translate-x-1/2 items-center gap-3 rounded-full bg-[var(--cv-edge-lit)] pl-4 pr-1.5 text-[13px] font-medium text-white shadow-[0_8px_24px_rgba(0,0,0,0.3)]">
             <MousePointerClick size={15} />{t('canvas.pick.banner')}
-            <button type="button" onClick={() => setPicking(null)} className="flex h-7 items-center gap-1 rounded-full bg-white/20 px-3 text-[12.5px] hover:bg-white/30">{t('canvas.pick.done')}<kbd className="font-sans text-[11px] opacity-80">Esc</kbd></button>
+            <button type="button" onClick={() => setPicking(null)} className="flex h-7 items-center gap-1 rounded-full bg-white/20 px-3 text-[13px] hover:bg-white/30">{t('canvas.pick.done')}<kbd className="font-sans text-[11px] opacity-80">Esc</kbd></button>
           </div>
         ) : null}
         {picking ? null : <BottomToolbar
@@ -1674,8 +1674,8 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
                     if (kind === 'script') { if (studioHost?.ask) studioHost.ask({ text: t('canvas.start.scriptAsk'), refs: [] }); else addKind('note', { at: middle() }); return; }
                     addKind(kind, { at: middle() });
                   }}
-                  className="flex h-14 w-[184px] items-center gap-3 rounded-2xl border !border-[var(--cv-float-line)] bg-[var(--cv-float)] px-3 text-left text-[14px] font-medium text-[var(--cv-ink)] transition hover:bg-[color-mix(in_srgb,var(--cv-float)_93%,var(--cv-ink))]">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--cv-chip)]"><Icon size={16} /></span>
+                  className="flex h-14 w-[184px] items-center gap-3 rounded-[16px] border !border-[var(--cv-float-line)] bg-[var(--cv-float)] px-3 text-left text-[13px] font-medium text-[var(--cv-ink)] transition hover:bg-[color-mix(in_srgb,var(--cv-float)_93%,var(--cv-ink))]">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--cv-chip)]"><Icon size={16} /></span>
                   <span className="min-w-0 flex-1 truncate">{t(label)}</span>
                 </button>
               ))}

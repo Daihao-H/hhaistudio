@@ -77,8 +77,8 @@ const TIMESIG_CHOICES = ['3', '4', '6'];
 /* 正在跑（或刚跑完还没取走）的那件事，按「类别 + 项目」记着：切走界面再回来接着看；退出应用即失效 */
 const runKey = (verb: Verb, folder: string) => `openfilm.ai.${verb}.${folder}`;
 
-const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
-const LABEL = 'block text-[11.5px] font-medium text-[var(--text-faint)]';
+const FIELD = 'w-full rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
+const LABEL = 'block text-[12px] font-medium text-[var(--text-faint)]';
 
 /** Where a run is: 'running' says its step by how long it has taken; 'write' is the response read and Saved listed. */
 type Phase = 'running' | 'write' | 'done' | 'failed' | 'cancelled';
@@ -581,7 +581,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+14px)] pt-2.5">
       <div className="flex items-center gap-2">
-        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[var(--bg-field)] text-[var(--text)]">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-[var(--bg-field)] text-[var(--text)]">
           {verb === 'music' ? <Music size={15} strokeWidth={1.75} /> : <AudioWaveform size={15} strokeWidth={1.75} />}
         </span>
         <div className="min-w-0 flex-1">
@@ -597,12 +597,12 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
 
       {/* 准备模型（Q6 不自动弹）：只在 ACE 未就绪时摆一条静态提示 + 按钮；预热中按钮禁用、只说真实等待时间（X11） */}
       {ace && aceStatus && !aceStatus.ready ? (
-        <div data-wake-block="" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+        <div data-wake-block="" className="mt-2 flex flex-wrap items-center gap-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
           <span data-wake-state={waking !== null ? 'waking' : 'cold'} className="min-w-0 flex-1">
             {waking !== null ? `${t('aiAudio.wake.busy').replace('{n}', '7')} · ${Math.floor(Math.max(0, (wakeClock - waking) / 1000))} s` : t('aiAudio.wake.cold')}
           </span>
           <button type="button" data-wake-prepare="" onClick={() => void wakeNow()} disabled={waking !== null}
-            className="shrink-0 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-50">
+            className="shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-50">
             {t('aiAudio.wake.label')}
           </button>
         </div>
@@ -623,7 +623,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
       ) : null}
 
       {yue2 ? (
-        <p className="mt-3 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.yue2Fixed')}</p>
+        <p className="mt-3 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.yue2Fixed')}</p>
       ) : music ? (
         <>
           <div className="mt-3" data-duration-block="">
@@ -730,10 +730,10 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
 
       {/* 计划级参数（BPM / 调性 / 拍号）与「留乐谱」：只在 ACE 选中时显示（X7）——audio.cpp 与 yue2 都不认 */}
       {ace ? (
-        <div className="mt-3 rounded-lg border border-[var(--border)] px-2.5 py-2" data-plan-block="">
+        <div className="mt-3 rounded-[8px] border border-[var(--border)] px-2.5 py-2" data-plan-block="">
           <button type="button" data-plan-toggle="" onClick={() => setPlanOpen((was) => !was)}
             aria-expanded={planOpen}
-            className="flex w-full items-center justify-between text-[11.5px] font-medium text-[var(--text-muted)] transition hover:text-[var(--text)]">
+            className="flex w-full items-center justify-between text-[12px] font-medium text-[var(--text-muted)] transition hover:text-[var(--text)]">
             {t('aiAudio.plan.label')}
             <ChevronDown size={12} className={`shrink-0 transition ${planOpen ? 'rotate-180' : ''}`} />
           </button>
@@ -764,7 +764,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
               </div>
             </div>
           ) : null}
-          <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-muted)]" data-leave-score="">
+          <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12px] text-[var(--text-muted)]" data-leave-score="">
             <input type="checkbox" checked={leaveScore} onChange={(e) => setLeaveScore(e.target.checked)}
               className="size-3.5 accent-[var(--accent)]" />
             {t('aiAudio.plan.leaveScore')}
@@ -774,28 +774,28 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
       ) : null}
 
       {absent ? (
-        <div data-ai-audio-absent="" className="mt-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+        <div data-ai-audio-absent="" className="mt-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
           <div>{t('aiAudio.noModel')}</div>
           {onOpenSettings ? (
             <button type="button" data-ai-audio-open-settings="" onClick={onOpenSettings}
-              className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-md border border-[var(--border)] px-2 text-[11.5px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
+              className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--border)] px-2 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
               <Settings size={12} />{t('aiAudio.openSettings')}
             </button>
           ) : null}
         </div>
       ) : null}
-      {root ? null : <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--err)]">{t('aiAudio.noFolder')}</p>}
+      {root ? null : <p className="mt-2 text-[12px] leading-relaxed text-[var(--err)]">{t('aiAudio.noFolder')}</p>}
 
       <div className="mt-3 flex items-center gap-2">
         {busy ? (
           <button type="button" onClick={cancel}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
+            className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
             <Square size={11} fill="currentColor" />{t('aiAudio.cancel')}
           </button>
         ) : (
           <button type="button" onClick={generate}
             disabled={!root || absent || needsStyle || (verb === 'music' ? !style.trim() : !prompt.trim())}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
+            className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
             <Sparkles size={13} />{t('aiAudio.generate')}
           </button>
         )}
@@ -809,12 +809,12 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
             const done = one.state === 'done';
             return (
               <div key={`${one.taskId}-${i}`} data-music-result="" data-music-state={one.state}
-                className="rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed">
+                className="rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-[var(--text)]">
                     {t('aiAudio.result.name').replace('{n}', String(i + 1))} · seed {one.seed}
                   </span>
-                  <span className="text-[10.5px] text-[var(--text-faint)]">
+                  <span className="text-[11px] text-[var(--text-faint)]">
                     {one.state === 'pending' ? t('aiAudio.stagePrepare')
                       : one.state === 'running' ? `${Math.round(one.progress * 100)}%`
                         : one.state === 'done' ? t('aiAudio.done')
@@ -856,18 +856,18 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
       ) : null}
 
       {!music && run ? (
-        <div className="mt-2.5 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed">
+        <div className="mt-2.5 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed">
           {busy ? (
             <>
               <div className="text-[var(--text)]">{t(STAGE_TEXT[stage])}</div>
               {stage === 'load' ? <div className="mt-1 text-[var(--text-muted)]">{t('aiAudio.firstRun')}</div> : null}
               {stage === 'run' && verb === 'music' && elapsed > estimate ? <div className="mt-1 text-[var(--text-muted)]">{t('aiAudio.stillRunning')}</div> : null}
               {wait && wait.deadlineAt - clock <= 120_000 ? (
-                <div className="mt-1.5 rounded-md border border-[var(--border)] px-2 py-1.5">
+                <div className="mt-1.5 rounded-[6px] border border-[var(--border)] px-2 py-1.5">
                   <div className="text-[var(--text-muted)]">{t('aiAudio.slowLoad')}</div>
                   <div className="mt-1 flex items-center gap-2">
                     <button type="button" onClick={() => void waitMore()} disabled={wait.extended >= wait.extendMax}
-                      className="inline-flex h-6 items-center rounded border border-[var(--border)] px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
+                      className="inline-flex h-6 items-center rounded-[6px] border border-[var(--border)] px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
                       {t('aiAudio.waitMore')}
                     </button>
                     <span className="text-[11px] tabular-nums text-[var(--text-faint)]">

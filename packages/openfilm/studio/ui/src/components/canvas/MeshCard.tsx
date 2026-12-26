@@ -62,7 +62,7 @@ export async function revealMeshInFolder(projectId: string, path: string): Promi
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
-const ACTION = 'nodrag flex h-7 items-center gap-1 rounded-full bg-black/55 px-2.5 text-[11.5px] text-white/90 backdrop-blur-md transition hover:bg-black/75 disabled:opacity-50';
+const ACTION = 'nodrag flex h-7 items-center gap-1 rounded-full bg-black/55 px-2.5 text-[12px] text-white/90 backdrop-blur-md transition hover:bg-black/75 disabled:opacity-50';
 
 export function MeshCard({ id, asset }: { id: string; asset: MeshAsset }) {
   const t = useT();
@@ -123,7 +123,7 @@ export function MeshCard({ id, asset }: { id: string; asset: MeshAsset }) {
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 px-6 pb-10 text-center">
           {url && !libFailed && !loadFailed ? <Loader2 size={28} className="animate-spin text-[var(--cv-label)]" /> : <Box size={40} strokeWidth={1.3} className="text-[var(--cv-label)]" />}
-          <span className="max-w-full truncate text-[12.5px] text-[var(--cv-label)]" title={rel || name}>{name}</span>
+          <span className="max-w-full truncate text-[13px] text-[var(--cv-label)]" title={rel || name}>{name}</span>
         </div>
       )}
       <div className="nodrag absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-center gap-1.5">

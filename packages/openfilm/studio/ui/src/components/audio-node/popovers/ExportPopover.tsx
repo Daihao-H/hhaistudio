@@ -8,8 +8,8 @@ import {
   type ExportFormat, type ExportRate,
 } from '../../../lib/audio-node/audio-export.ts';
 
-const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]';
-const LABEL = 'mb-1 block text-[11.5px] font-medium text-[var(--text-faint)]';
+const FIELD = 'w-full rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]';
+const LABEL = 'mb-1 block text-[12px] font-medium text-[var(--text-faint)]';
 
 export { EXPORT_FORMATS, EXPORT_RATES, EXPORT_LOUDNESS, exportFileName, exportFileNames };
 export type { ExportFormat, ExportRate };
@@ -64,7 +64,7 @@ export function ExportPopover({
       <fieldset className="mt-2">
         <legend className={LABEL}>{t('audioNode.export.scopeLabel')}</legend>
         {(['all', 'selection'] as const).map((one) => (
-          <label key={one} className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+          <label key={one} className="mt-1 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
             <input type="radio" name="audio-export-scope" checked={scope === one} onChange={() => onChange({ scope: one })} className="accent-[var(--accent)]" />
             <span>{t(`audioNode.export.scope.${one}`)}</span>
           </label>
@@ -73,12 +73,12 @@ export function ExportPopover({
 
       <fieldset className="mt-2">
         <legend className={LABEL}>{t('audioNode.export.loudnessLabel')}</legend>
-        <label className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+        <label className="mt-1 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
           <input type="radio" name="audio-export-loudness" checked={loudness === null} onChange={() => onChange({ loudness: null })} className="accent-[var(--accent)]" />
           <span>{t('audioNode.export.loudness.none')}</span>
         </label>
         {EXPORT_LOUDNESS.map((one) => (
-          <label key={one} className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+          <label key={one} className="mt-1 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
             <input type="radio" name="audio-export-loudness" checked={loudness === one} onChange={() => onChange({ loudness: one })} className="accent-[var(--accent)]" />
             <span>{one} LUFS</span>
           </label>
@@ -86,19 +86,19 @@ export function ExportPopover({
       </fieldset>
 
       {count > 1 ? (
-        <p className="mt-2 text-[11.5px] text-[var(--text-muted)]">
+        <p className="mt-2 text-[12px] text-[var(--text-muted)]">
           {t('audioNode.export.batch').replace('{n}', String(count))}
         </p>
       ) : null}
 
       {notWired ? (
-        <p role="status" className="mt-2 rounded-md bg-[var(--warn)]/10 px-2 py-1.5 text-[11.5px] text-[var(--warn)]">
+        <p role="status" className="mt-2 rounded-[6px] bg-[var(--warn)]/10 px-2 py-1.5 text-[12px] text-[var(--warn)]">
           {notWired}
         </p>
       ) : null}
 
       <div className="mt-3 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="rounded-md px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
+        <button type="button" onClick={onCancel} className="rounded-[6px] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
           {t('audioNode.cancel')}
         </button>
         <button
@@ -107,7 +107,7 @@ export function ExportPopover({
           disabled={busy}
           aria-disabled={notWired ? true : undefined}
           title={notWired}
-          className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          className="rounded-[6px] bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         >
           {t('audioNode.export.start')}
         </button>

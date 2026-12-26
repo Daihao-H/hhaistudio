@@ -41,7 +41,7 @@ export function BrandLoadingScreen({
       <span className="text-[var(--text)]"><BrandLogo size={34} /></span>
 
       {labelKey ? (
-        <p className="mt-6 text-[14px] font-medium tracking-[-0.01em] text-[var(--text)]">
+        <p className="mt-6 text-[13px] font-medium tracking-[-0.01em] text-[var(--text)]">
           {t(labelKey)}
         </p>
       ) : null}

@@ -310,7 +310,7 @@ export function EffectCatalogPanel({
   );
 
   const tabClass = (active: boolean, unavailable: boolean) => [
-    'shrink-0 rounded-[4px] px-1.5 py-0.5 text-[10.5px] transition',
+    'shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] transition',
     active ? 'bg-[var(--bg-hover)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]',
     unavailable ? 'opacity-45' : '',
   ].join(' ');
@@ -343,7 +343,7 @@ export function EffectCatalogPanel({
           <span className="truncate text-[11px] font-semibold text-[var(--text)]">{t('effects.catalog.title')}</span>
           <span className="text-[10px] text-[var(--text-faint)]">{t(`effects.catalog.kind.${kind}`)}</span>
           <button type="button" aria-label={t('effects.catalog.close')} onClick={onClose}
-            className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <X size={12} />
           </button>
         </div>
@@ -363,7 +363,7 @@ export function EffectCatalogPanel({
           {ui.query ? (
             <button type="button" aria-label={t('effects.catalog.search.clear')}
               onClick={() => setUi((prev) => ({ ...prev, query: '' }))}
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
               <X size={10} />
             </button>
           ) : null}
@@ -374,7 +374,7 @@ export function EffectCatalogPanel({
             <button key={collection} type="button" data-fx-collection={collection}
               aria-pressed={ui.collection === collection}
               onClick={() => setUi((prev) => ({ ...prev, collection }))}
-              className={`rounded-[4px] px-1.5 py-0.5 text-[10px] transition ${ui.collection === collection ? 'bg-[var(--bg-hover)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+              className={`rounded-[6px] px-1.5 py-0.5 text-[10px] transition ${ui.collection === collection ? 'bg-[var(--bg-hover)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
               {t(`effects.catalog.collection.${collection}`)}
             </button>
           ))}
@@ -389,7 +389,7 @@ export function EffectCatalogPanel({
               <span key={bin.id} className="flex shrink-0 items-center">
                 <button type="button" data-fx-bin={bin.id} aria-pressed={active}
                   onClick={() => openBinCollection(bin.id)}
-                  className={`rounded-[4px] px-1.5 py-0.5 text-[10px] transition ${active ? 'bg-[var(--bg-hover)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                  className={`rounded-[6px] px-1.5 py-0.5 text-[10px] transition ${active ? 'bg-[var(--bg-hover)] font-semibold text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
                   {(bin.name || t('effects.catalog.bin.untitled').replace('{n}', String(index + 1)))} ({bin.refs.length})
                 </button>
                 <button type="button" data-fx-bin-delete={bin.id} aria-label={t('effects.catalog.bin.delete')}
@@ -398,7 +398,7 @@ export function EffectCatalogPanel({
                     setBins(deleteCatalogBin(bin.id));
                     if (active) setUi((prev) => ({ ...prev, collection: 'all' }));
                   }}
-                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                   <X size={9} />
                 </button>
               </span>
@@ -412,7 +412,7 @@ export function EffectCatalogPanel({
               const made = next[next.length - 1];
               if (made) setUi((prev) => ({ ...prev, collection: `bin:${made.id}` as CatalogCollection }));
             }}
-            className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             +
           </button>
         </div>
@@ -447,7 +447,7 @@ export function EffectCatalogPanel({
           </button>
         </div>
 
-        <label className="flex shrink-0 items-center gap-1 px-2 py-1 text-[10.5px] text-[var(--text-muted)]">
+        <label className="flex shrink-0 items-center gap-1 px-2 py-1 text-[11px] text-[var(--text-muted)]">
           <input type="checkbox" checked={ui.showAllCategories}
             onChange={() => setUi((prev) => ({ ...prev, showAllCategories: !prev.showAllCategories }))}
             className="h-3 w-3 accent-[var(--accent)]" />
@@ -457,10 +457,10 @@ export function EffectCatalogPanel({
         <div ref={gridRef} onKeyDown={walk} data-fx-catalog-grid="" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {emptyState ? (
             <div className="flex flex-col items-start gap-1.5 px-0.5 py-3">
-              <p className="text-[10.5px] leading-4 text-[var(--text-muted)]">{emptyState.text}</p>
+              <p className="text-[11px] leading-4 text-[var(--text-muted)]">{emptyState.text}</p>
               {emptyState.action ? (
                 <button type="button" data-fx-catalog-empty-action="" onClick={emptyState.action.run}
-                  className="rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                  className="rounded-[6px] border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
                   {emptyState.action.label}
                 </button>
               ) : null}

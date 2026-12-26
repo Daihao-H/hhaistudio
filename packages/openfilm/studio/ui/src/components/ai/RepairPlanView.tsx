@@ -35,7 +35,7 @@ export function RepairPlanView({
 }) {
   const t = useT();
   if (!plan) {
-    return error ? <p className="text-[11.5px] text-[var(--err)]" data-ai-repair-error="">{error}</p> : null;
+    return error ? <p className="text-[12px] text-[var(--err)]" data-ai-repair-error="">{error}</p> : null;
   }
   const detail = (step: RepairStep): string => {
     if (step.kind === 'install-node') return `${step.repo}（${step.name}）`;
@@ -48,17 +48,17 @@ export function RepairPlanView({
     <div className="flex flex-col gap-1.5" data-ai-repair="">
       <ul className="flex flex-col gap-1">
         {plan.steps.map((step, at) => (
-          <li key={`${at}-${step.kind}`} className="rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] p-2" data-ai-repair-step={step.kind}>
+          <li key={`${at}-${step.kind}`} className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] p-2" data-ai-repair-step={step.kind}>
             <div className="flex items-center gap-1.5">
               <CircleDashed size={12} className="shrink-0 text-[var(--text-faint)]" />
-              <span className="text-[11.5px] font-semibold text-[var(--text)]">{t(STEP_KEY[step.kind])}</span>
+              <span className="text-[12px] font-semibold text-[var(--text)]">{t(STEP_KEY[step.kind])}</span>
             </div>
             <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]" title={detail(step)}>{detail(step)}</p>
           </li>
         ))}
       </ul>
       {plan.warnings.length ? (
-        <ul className="flex flex-col gap-0.5 text-[11.5px] text-[var(--text-muted)]" data-ai-repair-warnings="">
+        <ul className="flex flex-col gap-0.5 text-[12px] text-[var(--text-muted)]" data-ai-repair-warnings="">
           {plan.warnings.map((one, at) => (
             <li key={`${at}-${one}`} className="flex items-start gap-1">
               <TriangleAlert size={12} className="mt-0.5 shrink-0 text-[var(--warn)]" />
@@ -73,7 +73,7 @@ export function RepairPlanView({
           onClick={onExecute}
           disabled={busy}
           data-ai-repair-execute=""
-          className="flex h-[26px] self-start items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-2 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          className="flex h-[26px] self-start items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] px-2 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
         >
           <Play size={12} />
           {busy ? t('ai.deps.doing') : t('ai.deps.execute')}
@@ -82,14 +82,14 @@ export function RepairPlanView({
       {job ? (
         <div className="flex flex-col gap-0.5" data-ai-repair-job={job.state}>
           {job.steps.map((one, at) => (
-            <div key={`${at}-${one.kind}`} className="flex items-start gap-1 text-[11.5px] text-[var(--text-muted)]">
+            <div key={`${at}-${one.kind}`} className="flex items-start gap-1 text-[12px] text-[var(--text-muted)]">
               <CheckCircle2 size={12} className={one.state === 'done' ? 'mt-0.5 shrink-0 text-[var(--ok)]' : 'mt-0.5 shrink-0 text-[var(--text-faint)]'} />
               <span className="min-w-0">{one.detail}</span>
             </div>
           ))}
         </div>
       ) : null}
-      {error ? <p className="text-[11.5px] text-[var(--err)]" data-ai-repair-error="">{error}</p> : null}
+      {error ? <p className="text-[12px] text-[var(--err)]" data-ai-repair-error="">{error}</p> : null}
     </div>
   );
 }

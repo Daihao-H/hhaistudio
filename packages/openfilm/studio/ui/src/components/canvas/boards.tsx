@@ -68,7 +68,7 @@ export function BoardSwitcher({ boards, current, onPick, onAdd, onRename, onCopy
             </button>
           </span>
         )}>
-        <div ref={panel} className="cv-pop relative w-[220px] rounded-[12px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
+        <div ref={panel} className="cv-pop relative w-[220px] rounded-[16px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
           <div className="flex h-8 items-center justify-between px-2">
             <span className="text-[12px] font-medium text-[var(--cv-ink-3)]">{t('canvas.boards.title')}</span>
             <Tooltip label={t('canvas.boards.add')}>
@@ -95,13 +95,13 @@ export function BoardSwitcher({ boards, current, onPick, onAdd, onRename, onCopy
                     if (row && box) setMoreTop(row.bottom - box.top + 2);
                     setMore(more === b.id ? null : b.id);
                   }}
-                  className={`h-5 w-5 items-center justify-center rounded text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)] ${more === b.id ? 'flex' : 'hidden group-hover/row:flex'}`}><MoreHorizontal size={14} /></button>
+                  className={`h-5 w-5 items-center justify-center rounded-[6px] text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)] ${more === b.id ? 'flex' : 'hidden group-hover/row:flex'}`}><MoreHorizontal size={14} /></button>
                 {b.id === current && more !== b.id ? <Check size={14} className="shrink-0 text-[var(--cv-ink-2)] group-hover/row:hidden" /> : null}
               </div>
             )))}
           </div>
           {more ? (
-            <div className="cv-pop absolute left-[148px] z-10 w-[168px] rounded-[12px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)] ring-1 ring-[var(--cv-float-line)]" style={{ top: moreTop }}>
+            <div className="cv-pop absolute left-[148px] z-10 w-[168px] rounded-[16px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)] ring-1 ring-[var(--cv-float-line)]" style={{ top: moreTop }}>
               {onOpenApart ? <button type="button" className={ROW} onClick={() => { setMore(null); onOpenApart(more); }}>{t('canvas.boards.openApart')}</button> : null}
               <button type="button" className={ROW} onClick={() => rename(more)}>{t('canvas.boards.rename')}</button>
               <button type="button" className={ROW} onClick={() => { setMore(null); setOpen(false); onCopy(more); }}>{t('canvas.boards.copy')}</button>

@@ -100,7 +100,7 @@ export function CaptionInspector({ projectId, width, onClose, timeMs, onSeek, on
     return { overrides: () => [{ at: ':root', style }, ...words], preview: () => {}, point: () => {} } as unknown as PropsHost;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vtt, sel, scope, ids]);
-  if (!sel || !vtt || !host) return <InspectorPanel title={t('captionTrack.title')} width={width} onClose={onClose}><p className="mt-3 text-[11.5px] text-[var(--text-muted)]">{t('captionTrack.pickHint')}</p></InspectorPanel>;
+  if (!sel || !vtt || !host) return <InspectorPanel title={t('captionTrack.title')} width={width} onClose={onClose}><p className="mt-3 text-[12px] text-[var(--text-muted)]">{t('captionTrack.pickHint')}</p></InspectorPanel>;
 
   /**
    * A look written for the scope: `set` the text's variables (a look from before given up for them), `own` WebVTT's
@@ -167,12 +167,12 @@ export function CaptionInspector({ projectId, width, onClose, timeMs, onSeek, on
   /* what captions have that a text has not: one look for all of them, or the picked ones' own */
   const scopeBar = (
     <div className="flex flex-col gap-1.5">
-      <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text)]">
+      <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--text)]">
         <input type="checkbox" data-caption-apply-all="" checked={all} onChange={(e) => setCaptionApplyAll(e.target.checked)} className="accent-[var(--accent)]" />
         {t('captionTrack.scopeAll')}
       </label>
       {ownCount ? (
-        <div data-caption-own="" className="flex items-center justify-between gap-2 rounded-[5px] bg-[var(--bg-field)] px-2 py-1 text-[10.5px] text-[var(--text-muted)]">
+        <div data-caption-own="" className="flex items-center justify-between gap-2 rounded-[6px] bg-[var(--bg-field)] px-2 py-1 text-[11px] text-[var(--text-muted)]">
           <span>{t(ownCount === 1 && ids.length === 1 ? 'captionTrack.ownOne' : 'captionTrack.ownSome').replace('{n}', String(ownCount))}</span>
           <button type="button" className="flex shrink-0 items-center gap-1 text-[var(--text)] hover:underline"
             onClick={() => { let next = vtt; for (const cid of ids) next = setCueRule(next, `::cue(#${cid})`, null); void write(next, 'captionTrack.stepLook'); }}>
@@ -185,7 +185,7 @@ export function CaptionInspector({ projectId, width, onClose, timeMs, onSeek, on
   const toggle = (on: boolean, label: string, icon: React.ReactNode, run: () => void) => (
     <Tooltip label={label}>
       <button type="button" aria-label={label} aria-pressed={on} onClick={run}
-        className={`grid h-[26px] w-[30px] place-items-center rounded-[5px] ${on ? 'bg-[var(--bg-picked)] text-[var(--accent)]' : 'bg-[var(--bg-field)] text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+        className={`grid h-[26px] w-[30px] place-items-center rounded-[6px] ${on ? 'bg-[var(--bg-picked)] text-[var(--accent)]' : 'bg-[var(--bg-field)] text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
         {icon}
       </button>
     </Tooltip>
@@ -247,9 +247,9 @@ export function CaptionInspector({ projectId, width, onClose, timeMs, onSeek, on
       <SliderField label={t('captionTrack.height')} value={Number.isFinite(line) ? line : 90} min={0} max={100} unit="%" onCommit={placeAt} />
       <div className="mt-1 border-t border-[var(--border)] pt-2.5">
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-[11.5px] font-semibold text-[var(--text)]">{t('captionTrack.presets')}</span>
+          <span className="text-[12px] font-semibold text-[var(--text)]">{t('captionTrack.presets')}</span>
           <button type="button" data-caption-save-look="" onClick={() => saveLook(captionLookSet(look))}
-            className="h-6 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] hover:bg-[var(--bg-hover)]">{t('captionTrack.saveLook')}</button>
+            className="h-6 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] hover:bg-[var(--bg-hover)]">{t('captionTrack.saveLook')}</button>
         </div>
         <CaptionPresets on={presetOn} saved={saved} onDrop={dropLook} onPick={(_, vars) => preset(vars)} />
       </div>
@@ -340,7 +340,7 @@ function Lines({ projectId, vtt, src, ids, timeMs, info, onSeek, onEdit, onRemov
         <label className={`${cutting ? 'hidden' : 'flex'} h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[6px] bg-[var(--bg-field)] px-2 text-[var(--text-faint)] focus-within:ring-1 focus-within:ring-[var(--accent)]`}>
           <Search size={13} className="shrink-0" />
           <input data-caption-search="" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('captionTrack.search')}
-            className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]" />
+            className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]" />
           {q ? <button type="button" aria-label={t('project.close')} onClick={() => setQ('')} className="shrink-0 hover:text-[var(--text)]"><X size={12} /></button> : null}
         </label>
         <Tooltip label={t('captionTrack.cutMode')}>
@@ -350,7 +350,7 @@ function Lines({ projectId, vtt, src, ids, timeMs, info, onSeek, onEdit, onRemov
         </Tooltip>
         <Translate projectId={projectId} src={src} onTranslated={onTranslated} className={iconBtn} />
       </div>
-      <p data-caption-facts="" title={src} className="truncate text-[10.5px] text-[var(--text-faint)]">{facts}</p>
+      <p data-caption-facts="" title={src} className="truncate text-[11px] text-[var(--text-faint)]">{facts}</p>
       {cutting ? <Transcript vtt={vtt} timeMs={timeMs} onSeek={onSeek} onCut={onCut} onDone={() => setCutting(false)} /> : (
       <div className="-mx-1 flex flex-col">
         {rows.map(({ c, n, text }) => (
@@ -360,7 +360,7 @@ function Lines({ projectId, vtt, src, ids, timeMs, info, onSeek, onEdit, onRemov
             onAdd={() => { setProblem(null); void onAdd(src, Math.round(c.end * 1000)).then((why) => setProblem(why)); }}
             onRemove={() => onRemove(new Set([c.id]))} />
         ))}
-        {!rows.length ? <p className="px-1 py-3 text-[11.5px] text-[var(--text-faint)]">{t('captionTrack.searchNone')}</p> : null}
+        {!rows.length ? <p className="px-1 py-3 text-[12px] text-[var(--text-faint)]">{t('captionTrack.searchNone')}</p> : null}
       </div>
       )}
       {problem ? <p role="alert" className="text-[11px] text-[var(--err)]">{problem}</p> : null}
@@ -384,12 +384,12 @@ function CueLine({ n, text, on, picked, onGo, onEdit, onAdd, onRemove }: {
       <button type="button" onClick={onGo} className={`mt-[4px] w-6 shrink-0 text-right text-[11px] tabular-nums ${lit ? 'text-[var(--accent)]' : 'text-[var(--text-faint)]'}`}>{n}</button>
       <textarea value={draft} rows={1} onChange={(e) => setDraft(e.target.value)} onFocus={onGo}
         onBlur={() => { if (draft.trim() && draft !== text) onEdit(draft.trim()); else setDraft(text); }}
-        className={`min-w-0 flex-1 resize-none rounded-[5px] bg-transparent px-1.5 py-0.5 text-[12px] leading-snug outline-none [field-sizing:content] focus:bg-[var(--bg-field)] focus:ring-1 focus:ring-[var(--accent)] ${lit ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`} />
+        className={`min-w-0 flex-1 resize-none rounded-[6px] bg-transparent px-1.5 py-0.5 text-[12px] leading-snug outline-none [field-sizing:content] focus:bg-[var(--bg-field)] focus:ring-1 focus:ring-[var(--accent)] ${lit ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`} />
       <span className="mt-px flex shrink-0 gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
         <button type="button" data-caption-add-after="" aria-label={t('captionTrack.addAfter')} title={t('captionTrack.addAfter')} onClick={onAdd}
-          className="grid h-6 w-6 place-items-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Plus size={13} /></button>
+          className="grid h-6 w-6 place-items-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Plus size={13} /></button>
         <button type="button" data-caption-remove="" aria-label={t('subtitleRow.delete')} title={t('subtitleRow.delete')} onClick={onRemove}
-          className="grid h-6 w-6 place-items-center rounded-[5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--err)]"><Trash2 size={13} /></button>
+          className="grid h-6 w-6 place-items-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--err)]"><Trash2 size={13} /></button>
       </span>
     </div>
   );
@@ -427,12 +427,12 @@ function Translate({ projectId, src, onTranslated, className }: {
         </button>
       </Tooltip>
     )}>
-      <div className="flex w-[220px] flex-col gap-1 rounded-lg bg-[var(--bg-raised)] p-2 shadow-[var(--shadow-lg)] ring-1 ring-[var(--border)]">
-        <p className="px-1 pb-1 text-[10.5px] leading-snug text-[var(--text-faint)]">{t('captionTrack.translateWhy')}</p>
+      <div className="flex w-[220px] flex-col gap-1 rounded-[8px] bg-[var(--bg-raised)] p-2 shadow-[var(--shadow-lg)] ring-1 ring-[var(--border)]">
+        <p className="px-1 pb-1 text-[11px] leading-snug text-[var(--text-faint)]">{t('captionTrack.translateWhy')}</p>
         <div className="flex max-h-[240px] flex-col overflow-y-auto">
           {FILM_SUBTITLE_LANGUAGES.map((l) => (
             <button key={l.code} type="button" disabled={!!state.busy} onClick={() => void run(l.code)}
-              className="flex h-7 items-center justify-between rounded-[5px] px-2 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+              className="flex h-7 items-center justify-between rounded-[6px] px-2 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
               <span>{nameOf(l.code)}</span>
               {state.busy === l.code ? <Loader2 size={12} className="animate-spin text-[var(--text-muted)]" /> : null}
             </button>

@@ -78,7 +78,7 @@ export function SpeedCurveField({ t, curve, sourceLength, speed, lengthMs, onCom
             role="img"
             aria-label={t('inspector.speedCurve')}
             data-curve-graph=""
-            className="h-[84px] w-full touch-none rounded-[5px] bg-[var(--bg-field)]"
+            className="h-[84px] w-full touch-none rounded-[6px] bg-[var(--bg-field)]"
             onPointerMove={update}
             onPointerUp={(event) => finish(event, true)}
             onPointerCancel={(event) => finish(event, false)}
@@ -112,15 +112,15 @@ export function SpeedCurveField({ t, curve, sourceLength, speed, lengthMs, onCom
                 type="button"
                 data-curve-preset={preset}
                 onClick={() => onCommit(makeSpeedCurve(preset, sourceLength, curve?.[0]?.speed ?? speed))}
-                className="rounded-[4px] border border-[var(--border)] px-1 py-1 text-[10px] text-[var(--text-muted)] transition hover:border-[var(--text-faint)] hover:text-[var(--text)]"
+                className="rounded-[6px] border border-[var(--border)] px-1 py-1 text-[10px] text-[var(--text-muted)] transition hover:border-[var(--text-faint)] hover:text-[var(--text)]"
               >
                 {t(`inspector.speedCurve${preset === 'constant' ? 'Linear' : preset === 'ease-in' ? 'EaseIn' : preset === 'ease-out' ? 'EaseOut' : 'SCurve'}`)}
               </button>
             ))}
           </div>
-          <p className="px-0.5 text-[10.5px] leading-snug text-[var(--text-faint)]">{t('inspector.speedCurveHint')}</p>
+          <p className="px-0.5 text-[11px] leading-snug text-[var(--text-faint)]">{t('inspector.speedCurveHint')}</p>
         </>
-      ) : <p className="px-0.5 text-[10.5px] leading-snug text-[var(--text-faint)]">{t('inspector.speedCurveTooShort')}</p>}
+      ) : <p className="px-0.5 text-[11px] leading-snug text-[var(--text-faint)]">{t('inspector.speedCurveTooShort')}</p>}
     </div>
   );
 }

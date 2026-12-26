@@ -158,7 +158,7 @@ export function AudioMeters({ levels, playing }: {
       aria-label={t('editorTools.meters')}
       role="group"
     >
-      <div className="flex h-[34px] shrink-0 items-center justify-center font-mono text-[9px] tabular-nums" style={{ color: peakText >= -0.05 ? '#e5484d' : 'var(--text-faint)' }}
+      <div className="flex h-[34px] shrink-0 items-center justify-center font-mono text-[10px] tabular-nums" style={{ color: peakText >= -0.05 ? '#e5484d' : 'var(--text-faint)' }}
         title={t('editorTools.metersPeak')}>
         {formatDb(peakText)}
       </div>
@@ -173,7 +173,7 @@ export function AudioMeters({ levels, playing }: {
             title={clipLabel}
             data-meter-clip={clipped[i] ? '1' : '0'}
             onClick={() => setClipped([false, false])}
-            className="absolute top-0 rounded-[1px]"
+            className="absolute top-0 rounded-[6px]"
             style={{
               left: BARS_X + i * (BAR_W + BAR_GAP),
               width: BAR_W,

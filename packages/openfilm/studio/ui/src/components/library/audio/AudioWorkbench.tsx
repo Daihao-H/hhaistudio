@@ -127,8 +127,8 @@ const SECONDS: Record<'music' | 'sfx', { min: number; max: number; start: number
   sfx: { min: 0.5, max: 22, start: 3 },
 };
 
-const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
-const LABEL = 'block text-[11.5px] font-medium text-[var(--text-faint)]';
+const FIELD = 'w-full rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
+const LABEL = 'block text-[12px] font-medium text-[var(--text-faint)]';
 
 /** Where the server keeps what it makes, as the library's paths name it. */
 const GENERATED = 'saved/generated/';
@@ -183,9 +183,9 @@ function BreezeVoicePicker({ voices, value, onChange }: { voices: BreezeVoice[];
         <ChevronDown size={12} className="shrink-0 text-[var(--text-faint)]" />
       </button>
       {open ? (
-        <div className="absolute left-0 right-0 top-full z-40 mt-1 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] shadow-lg">
+        <div className="absolute left-0 right-0 top-full z-40 mt-1 overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-lg">
           <div className="border-b border-[var(--border)] p-1.5">
-            <div className="flex items-center gap-1.5 rounded-md bg-[var(--bg-field)] px-2">
+            <div className="flex items-center gap-1.5 rounded-[6px] bg-[var(--bg-field)] px-2">
               <Search size={12} className="shrink-0 text-[var(--text-faint)]" />
               <input autoFocus value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }}
                 onKeyDown={(e) => {
@@ -202,12 +202,12 @@ function BreezeVoicePicker({ voices, value, onChange }: { voices: BreezeVoice[];
             {shown.length ? shown.map((one, i) => (
               <button key={one.id} type="button" role="option" aria-selected={one.id === value}
                 onMouseEnter={() => setActive(i)} onClick={() => choose(one)}
-                className={`flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition ${i === at ? 'bg-[var(--bg-hover)]' : 'hover:bg-[var(--bg-hover)]'}`}>
+                className={`flex w-full min-w-0 items-center gap-2 rounded-[6px] px-2 py-1.5 text-left text-[12px] transition ${i === at ? 'bg-[var(--bg-hover)]' : 'hover:bg-[var(--bg-hover)]'}`}>
                 <span className="min-w-0 flex-1 truncate text-[var(--text)]">{one.name}</span>
                 {one.lang === 'clone' ? null : <span className="shrink-0 text-[11px] uppercase text-[var(--text-faint)]">{one.lang}</span>}
               </button>
             )) : (
-              <p className="px-2 py-2 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('audioWork.breeze.voiceEmpty')}</p>
+              <p className="px-2 py-2 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('audioWork.breeze.voiceEmpty')}</p>
             )}
           </div>
         </div>
@@ -940,7 +940,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
             {tabs.map((one) => (
               <button key={one} type="button" role="tab" aria-selected={source === one}
                 onClick={() => { setSource(one); setProblem(null); }}
-                className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${source === one ? 'bg-[var(--bg-field)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                className={`h-6 rounded-[6px] px-2.5 text-[12px] font-medium transition ${source === one ? 'bg-[var(--bg-field)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
                 {t(`audioWork.source.${one}`)}
               </button>
             ))}
@@ -950,7 +950,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
           <>
             {modes.length > 1 ? (
               <div className="flex flex-wrap items-center gap-1.5">
-                <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-lg bg-[var(--bg-field)] p-0.5" role="tablist">
+                <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-[8px] bg-[var(--bg-field)] p-0.5" role="tablist">
                   {modes.map((one) => {
                     const off = aceModeOff(one.id);
                     return (
@@ -958,7 +958,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                         aria-selected={one.id === mode.id} aria-disabled={off || undefined}
                         disabled={off} title={off ? t('aiAudio.acemusicModesOff') : undefined}
                         onClick={() => { if (off) return; setModeId(one.id); setProblem(null); setFiles([]); }}
-                        className={`h-6 rounded-md px-2.5 text-[12px] font-medium transition ${off ? 'cursor-not-allowed text-[var(--text-faint)]' : one.id === mode.id ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                        className={`h-6 rounded-[6px] px-2.5 text-[12px] font-medium transition ${off ? 'cursor-not-allowed text-[var(--text-faint)]' : one.id === mode.id ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
                         {t(`audioWork.mode.${one.word}`)}
                       </button>
                     );
@@ -1070,20 +1070,20 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                       })}
                     </select>
                   ) : (
-                    <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.cover.noSource')}</p>
+                    <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.cover.noSource')}</p>
                   )}
                   {songPath && pickedInfo === null ? (
                     <p data-ace-source-missing="" className="mt-1 text-[11px] leading-relaxed text-[var(--err)]">{t('aiAudio.cover.sourceMissing')}</p>
                   ) : null}
                   {/* 源是无谱的歌：复刻它要先转谱（SheetSage2）。许可与代价必须说清，不许「点了再说」（X2） */}
                   {songPath && pickedInfo?.hasScore === false && mode.mode === 'clone' ? (
-                    <div data-sheetsage2-block="" className="mt-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                    <div data-sheetsage2-block="" className="mt-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
                       <div className="font-medium text-[var(--text)]">{t('aiAudio.cover.sheetsage2Title')}</div>
                       <p className="mt-1">{t('aiAudio.cover.sheetsage2Body')}</p>
                       {sheetsage2?.ready ? <p className="mt-1 text-[var(--ok)]">{t('aiAudio.cover.sheetsage2Ready')}</p> : null}
                       {onOpenSettings ? (
                         <button type="button" data-sheetsage2-setup="" onClick={onOpenSettings}
-                          className="mt-1.5 rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                          className="mt-1.5 rounded-[6px] border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
                           {t('aiAudio.cover.sheetsage2Setup')}
                         </button>
                       ) : null}
@@ -1098,7 +1098,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                   <label className={LABEL} htmlFor="audio-work-ace-caption">{t('aiAudio.cover.captionLabel')}</label>
                   <input id="audio-work-ace-caption" data-ace-caption="" value={coverCaption}
                     onChange={(e) => setCoverCaption(e.target.value)} className={`${FIELD} mt-1`} />
-                  <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-muted)]" data-ace-keep-lyrics="">
+                  <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12px] text-[var(--text-muted)]" data-ace-keep-lyrics="">
                     <input type="checkbox" checked={keepLyrics} onChange={(e) => setKeepLyrics(e.target.checked)}
                       className="size-3.5 accent-[var(--accent)]" />
                     {t('aiAudio.cover.keepLyrics')}
@@ -1123,13 +1123,13 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
 
               {/* the reference a clip's menu brought in: visible, and clearable without touching the prompt */}
               {given && !files.length && !aceSource ? (
-                <div className="mt-3 flex items-center gap-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2">
+                <div className="mt-3 flex items-center gap-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2">
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[12px] text-[var(--text)]">{given.name}</div>
                     <div className="mt-0.5 text-[11px] text-[var(--text-faint)]">{t('audioWork.reference.fromTimeline')}</div>
                   </div>
                   <button type="button" onClick={() => setGiven(null)}
-                    className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                    className="shrink-0 rounded-[6px] px-2 py-1 text-[12px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                     {t('audioWork.reference.clear')}
                   </button>
                 </div>
@@ -1154,13 +1154,13 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                 isBreeze ? (
                   <>
                     {/* Breeze 的侧车状态：未就绪时每 2 秒问一次（上面的 effect），失败原因原样显示，可重试 */}
-                    <div className="mt-3 rounded-lg bg-[var(--bg-field)] px-2.5 py-2">
+                    <div className="mt-3 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${breezeTone}`} />
-                        <span className="text-[11.5px] text-[var(--text)]">{breezeText || '…'}</span>
+                        <span className="text-[12px] text-[var(--text)]">{breezeText || '…'}</span>
                         {breeze?.configured && breeze?.error ? (
                           <button type="button" onClick={() => void startBreeze()} disabled={breezeStarting}
-                            className="rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
+                            className="rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
                             {t('audioWork.breeze.retry')}
                           </button>
                         ) : null}
@@ -1176,7 +1176,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                     </div>
                     <div className="mt-3">
                       <div className={LABEL}>{t('audioWork.breeze.voice')}</div>
-                      {breezeVoices === null ? <p className="mt-1 text-[11.5px] text-[var(--text-faint)]">…</p>
+                      {breezeVoices === null ? <p className="mt-1 text-[12px] text-[var(--text-faint)]">…</p>
                         : <BreezeVoicePicker voices={breezeChoices} value={breezeVoiceId} onChange={setBreezeVoiceId} />}
                       {breezeVoices !== null && breezeChoices.length === 0 ? <p className="mt-1 text-[11px] leading-relaxed text-[var(--err)]">{t('audioWork.breeze.voiceEmpty')}</p> : null}
                     </div>
@@ -1195,9 +1195,9 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                         {mine.map((voice) => <option key={voice.id} value={voice.id}>{voice.name}</option>)}
                       </select>
                     ) : voicesLoading ? (
-                      <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-faint)]">…</p>
+                      <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-faint)]">…</p>
                     ) : (
-                      <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--err)]">{t('audioWork.voices.none')}</p>
+                      <p className="mt-1 text-[12px] leading-relaxed text-[var(--err)]">{t('audioWork.voices.none')}</p>
                     )}
                     {!voiceId && mine.length ? <p className="mt-1 text-[11px] leading-relaxed text-[var(--err)]">{t('audioWork.voices.none')}</p> : null}
                   </div>
@@ -1208,7 +1208,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                   yue2 fixes a song's length in its engine, so the field goes away for it; ACE 的复刻/续写
                   长度由源歌与切点决定，秒数框也不出现。 */}
               {mode.verb === 'music' && songs ? (
-                <p className="mt-3 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.yue2Fixed')}</p>
+                <p className="mt-3 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.yue2Fixed')}</p>
               ) : (mode.verb === 'music' || mode.verb === 'sfx') && !aceSource ? (
                 <div className="mt-3 flex items-end gap-2">
                   <div className="shrink-0">
@@ -1231,7 +1231,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                     placeholder={songs ? t('aiAudio.stylePlaceholder') : t('aiAudio.styleHint')} className={`${FIELD} mt-1`} />
                   {songs ? <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('audioWork.style.note')}</p> : null}
                   {songs && mode.mode === undefined ? (
-                    <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+                    <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12px] text-[var(--text-muted)]">
                       <input type="checkbox" checked={instrumental} onChange={(e) => setInstrumental(e.target.checked)}
                         className="size-3.5 accent-[var(--accent)]" />
                       {t('audioWork.instrumental')}
@@ -1241,17 +1241,17 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
               ) : null}
 
               {mode.live ? null : (
-                <div className="mt-3 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+                <div className="mt-3 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
                   {t('audioWork.contract.pending')}
                 </div>
               )}
-              {problem ? <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--err)]">{problem}</p> : null}
+              {problem ? <p className="mt-2 text-[12px] leading-relaxed text-[var(--err)]">{problem}</p> : null}
               {busy && wait && wait.deadlineAt - Date.now() <= 120_000 ? (
-                <div className="mt-2 rounded-lg border border-[var(--border)] px-2.5 py-2 text-[11.5px] leading-relaxed">
+                <div className="mt-2 rounded-[8px] border border-[var(--border)] px-2.5 py-2 text-[12px] leading-relaxed">
                   <div className="text-[var(--text-muted)]">{t('aiAudio.slowLoad')}</div>
                   <div className="mt-1.5 flex items-center gap-2">
                     <button type="button" onClick={() => void waitMore()} disabled={wait.extended >= wait.extendMax}
-                      className="inline-flex h-6 items-center rounded border border-[var(--border)] px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
+                      className="inline-flex h-6 items-center rounded-[6px] border border-[var(--border)] px-2 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
                       {t('aiAudio.waitMore')}
                     </button>
                     <span className="text-[11px] tabular-nums text-[var(--text-faint)]">
@@ -1260,27 +1260,27 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                   </div>
                 </div>
               ) : null}
-              {songs && !style.trim() ? <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--err)]">{t('audioWork.style.missing')}</p> : null}
+              {songs && !style.trim() ? <p className="mt-2 text-[12px] leading-relaxed text-[var(--err)]">{t('audioWork.style.missing')}</p> : null}
 
               <div className="sticky bottom-0 z-10 -mx-3 mt-3 flex items-center gap-2 bg-[var(--bg-panel)] px-3 pb-1 pt-2">
                 {busy ? (
                   <button type="button" onClick={cancel}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
                     <Square size={11} fill="currentColor" />{t('audioWork.result.cancel')}
                   </button>
                 ) : (
                   <button type="button" onClick={() => void generate()} disabled={!mode.live || !ready || !filled || !root || aceModeOff(mode.id)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
                     <Sparkles size={13} />{mode.verb === 'tts' ? t('audioWork.speak') : t('audioWork.generate')}
                   </button>
                 )}
-                {root ? null : <span className="text-[11.5px] text-[var(--err)]">{t('audioWork.noFolder')}</span>}
+                {root ? null : <span className="text-[12px] text-[var(--err)]">{t('audioWork.noFolder')}</span>}
               </div>
 
               {domain === 'tts' ? (
                 <div className="mt-5 border-t border-[var(--border)] pt-2.5">
                   <div className="mb-1.5 text-[11px] font-medium text-[var(--text-faint)]">{t('audioWork.voices.title')}</div>
-                  {voicesLoading ? <p className="px-1 text-[11.5px] text-[var(--text-faint)]">…</p>
+                  {voicesLoading ? <p className="px-1 text-[12px] text-[var(--text-faint)]">…</p>
                     : <MyVoices voices={mine} onMake={onMakeVoice ?? (() => setModeId('clone'))} onRemove={removeVoice} />}
                 </div>
               ) : null}

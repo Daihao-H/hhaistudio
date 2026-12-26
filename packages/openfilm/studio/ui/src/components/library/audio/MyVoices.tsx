@@ -68,11 +68,11 @@ export function MyVoices({ voices, onSpeak, onRemove, onMake, hearing }: {
   const t = useT();
   if (!voices.length) {
     return (
-      <div className="rounded-lg border border-dashed border-[var(--border)] px-3 py-3 text-[12px] leading-relaxed text-[var(--text-muted)]">
+      <div className="rounded-[8px] border border-dashed border-[var(--border)] px-3 py-3 text-[12px] leading-relaxed text-[var(--text-muted)]">
         <div>{t('audioWork.voices.none')}</div>
         {onMake ? (
           <button type="button" onClick={onMake}
-            className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-md bg-[var(--bg-field)] px-2.5 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
+            className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-[6px] bg-[var(--bg-field)] px-2.5 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
             <Plus size={12} />{t('audioWork.voices.make')}
           </button>
         ) : null}
@@ -82,7 +82,7 @@ export function MyVoices({ voices, onSpeak, onRemove, onMake, hearing }: {
   return (
     <div className="flex flex-col gap-1">
       {voices.map((voice) => (
-        <div key={voice.id} className="flex items-center gap-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-1.5">
+        <div key={voice.id} className="flex items-center gap-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-1.5">
           {onSpeak ? (
             <button type="button" onClick={() => onSpeak(voice)} aria-label={t('audioWork.voices.hear')}
               className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--bg-pressed)] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
@@ -90,7 +90,7 @@ export function MyVoices({ voices, onSpeak, onRemove, onMake, hearing }: {
             </button>
           ) : null}
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[12.5px] font-medium text-[var(--text)]">{voice.name}</span>
+            <span className="block truncate text-[13px] font-medium text-[var(--text)]">{voice.name}</span>
             <span className="block truncate text-[11px] text-[var(--text-faint)]">
               {[voice.from, voice.fromSeconds !== null ? secondsText(voice.fromSeconds) : '', voice.made].filter(Boolean).join(' · ')}
             </span>
@@ -98,7 +98,7 @@ export function MyVoices({ voices, onSpeak, onRemove, onMake, hearing }: {
           {hearing === voice.id ? <span className="shrink-0 text-[11px] text-[var(--accent)]">{t('audioWork.voices.playing')}</span> : null}
           {onRemove ? (
             <button type="button" onClick={() => onRemove(voice)} aria-label={t('audioWork.voices.remove')}
-              className="shrink-0 rounded-md p-1 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--err)]">
+              className="shrink-0 rounded-[6px] p-1 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--err)]">
               <Trash2 size={13} />
             </button>
           ) : null}

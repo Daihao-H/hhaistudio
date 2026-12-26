@@ -131,7 +131,7 @@ export function SkillsSection() {
           description={t('ai.skills.installedHint')}
           control={undefined}
         >
-          <div className="mt-2 flex min-h-[280px] flex-col overflow-hidden rounded-[10px] border border-[var(--border)]">
+          <div className="mt-2 flex min-h-[280px] flex-col overflow-hidden rounded-[8px] border border-[var(--border)]">
             <SkillsPane
               line="installed"
               query=""

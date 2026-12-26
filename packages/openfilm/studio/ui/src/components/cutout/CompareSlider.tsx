@@ -50,7 +50,7 @@ export function CompareSlider({ before, after, beforeLabel, afterLabel, handleLa
   return (
     <div
       ref={box}
-      className="relative touch-none select-none overflow-hidden rounded-md border border-[var(--border)]"
+      className="relative touch-none select-none overflow-hidden rounded-[6px] border border-[var(--border)]"
       style={{ ...CHECKER, cursor: 'ew-resize' }}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -91,10 +91,10 @@ export function CompareSlider({ before, after, beforeLabel, afterLabel, handleLa
       </div>
       {/* 两侧的角标：哪边是原图、哪边是结果 */}
       {pos > 10 ? (
-        <span className="pointer-events-none absolute left-2 top-2 rounded bg-black/55 px-1.5 py-0.5 text-[11px] leading-none text-white">{beforeLabel}</span>
+        <span className="pointer-events-none absolute left-2 top-2 rounded-[6px] bg-black/55 px-1.5 py-0.5 text-[11px] leading-none text-white">{beforeLabel}</span>
       ) : null}
       {pos < 90 ? (
-        <span className="pointer-events-none absolute right-2 top-2 rounded bg-black/55 px-1.5 py-0.5 text-[11px] leading-none text-white">{afterLabel}</span>
+        <span className="pointer-events-none absolute right-2 top-2 rounded-[6px] bg-black/55 px-1.5 py-0.5 text-[11px] leading-none text-white">{afterLabel}</span>
       ) : null}
     </div>
   );

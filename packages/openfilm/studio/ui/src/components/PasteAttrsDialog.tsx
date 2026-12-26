@@ -49,7 +49,7 @@ export function PasteAttrsDialog({
               <fieldset key={part.title} className="flex flex-col gap-1.5">
                 <legend className="mb-1 text-[11px] text-[var(--text-faint)]">{part.title}</legend>
                 {part.groups.map((g) => (
-                  <label key={g} className="flex cursor-pointer items-center gap-2 text-[12.5px] text-[var(--text)]">
+                  <label key={g} className="flex cursor-pointer items-center gap-2 text-[13px] text-[var(--text)]">
                     <input type="checkbox" checked={picked.has(g)} onChange={() => flip(g)} data-attr-group={g} />
                     {t(`clipAttrs.${g}`)}
                   </label>

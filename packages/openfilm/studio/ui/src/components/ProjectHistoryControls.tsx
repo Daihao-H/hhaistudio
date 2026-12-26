@@ -418,13 +418,13 @@ export function ProjectHistoryControls({
                 <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">{t('versions.title')}</h2>
                 <button type="button" disabled={!!busy || !state} aria-label={t(selecting ? 'versions.cancelSelection' : 'versions.selectVersions')} aria-pressed={selecting}
                   onClick={() => { setSelecting(!selecting); setChecked(new Set()); }}
-                  className={`flex shrink-0 items-center gap-1 rounded-lg p-1.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] disabled:opacity-40 ${selecting ? 'bg-[var(--bg-raised)] text-[var(--text)]' : ''}`}>
+                  className={`flex shrink-0 items-center gap-1 rounded-[8px] p-1.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] disabled:opacity-40 ${selecting ? 'bg-[var(--bg-raised)] text-[var(--text)]' : ''}`}>
                   <ListChecks size={14} /><span className="hidden sm:inline">{t(selecting ? 'versions.cancelSelection' : 'versions.selectVersions')}</span>
                 </button>
               </div>
-              <div className="mx-3 mb-3 grid shrink-0 grid-cols-2 gap-1 rounded-lg bg-[var(--bg-field)] p-1">
-                <button type="button" disabled={!!busy} aria-pressed={!deletedView} onClick={() => switchView(false)} className={`rounded-md px-2 py-1.5 text-[11px] ${!deletedView ? 'bg-[var(--bg-raised)] text-[var(--text)] shadow-[var(--shadow-sm)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>{t('versions.savedVersions')}</button>
-                <button type="button" disabled={!!busy} aria-pressed={deletedView} onClick={() => switchView(true)} className={`rounded-md px-2 py-1.5 text-[11px] ${deletedView ? 'bg-[var(--bg-raised)] text-[var(--text)] shadow-[var(--shadow-sm)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>{t('versions.deletedVersions')} {state?.deletedCount ? `(${state.deletedCount})` : ''}</button>
+              <div className="mx-3 mb-3 grid shrink-0 grid-cols-2 gap-1 rounded-[8px] bg-[var(--bg-field)] p-1">
+                <button type="button" disabled={!!busy} aria-pressed={!deletedView} onClick={() => switchView(false)} className={`rounded-[6px] px-2 py-1.5 text-[11px] ${!deletedView ? 'bg-[var(--bg-raised)] text-[var(--text)] shadow-[var(--shadow-sm)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>{t('versions.savedVersions')}</button>
+                <button type="button" disabled={!!busy} aria-pressed={deletedView} onClick={() => switchView(true)} className={`rounded-[6px] px-2 py-1.5 text-[11px] ${deletedView ? 'bg-[var(--bg-raised)] text-[var(--text)] shadow-[var(--shadow-sm)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>{t('versions.deletedVersions')} {state?.deletedCount ? `(${state.deletedCount})` : ''}</button>
               </div>
               <div ref={filterBox} className="relative z-10 mx-3 mb-4 flex shrink-0 gap-2">
                 <div className="relative min-w-0 flex-1">
@@ -439,7 +439,7 @@ export function ProjectHistoryControls({
                     onChange={(e) => setSearch(e.target.value)}
                     aria-label={t('versions.search')}
                     placeholder={t('versions.search')}
-                    className="h-8 w-full rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] pl-8 pr-2 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:border-[var(--border-strong)]"
+                    className="h-8 w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)] pl-8 pr-2 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:border-[var(--border-strong)]"
                   />
                 </div>
                 <button
@@ -449,7 +449,7 @@ export function ProjectHistoryControls({
                   aria-label={t('versions.filterVersions')}
                   aria-expanded={filtersOpen}
                   aria-controls={filterPanelId}
-                  className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition ${
+                  className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border transition ${
                     filtersActive || filtersOpen
                       ? 'border-[var(--border-strong)] bg-[var(--bg-raised)] text-[var(--text)]'
                       : 'border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
@@ -461,7 +461,7 @@ export function ProjectHistoryControls({
                   <fieldset
                     id={filterPanelId}
                     aria-label={t('versions.filterVersions')}
-                    className="absolute left-0 right-0 top-[calc(100%+6px)] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-raised)] p-2.5 shadow-[var(--shadow-lg)]"
+                    className="absolute left-0 right-0 top-[calc(100%+6px)] rounded-[16px] border border-[var(--border-strong)] bg-[var(--bg-raised)] p-2.5 shadow-[var(--shadow-lg)]"
                   >
                     <legend className="sr-only">{t('versions.filterVersions')}</legend>
                     <p className="px-1 pb-2 text-[10px] font-medium text-[var(--text-faint)]">
@@ -470,7 +470,7 @@ export function ProjectHistoryControls({
                     {HISTORY_VERSION_TYPES.map((type) => (
                       <label
                         key={type}
-                        className="flex cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1.5 text-[12px] hover:bg-[var(--bg-hover)]"
+                        className="flex cursor-pointer items-center gap-2.5 rounded-[6px] px-1.5 py-1.5 text-[12px] hover:bg-[var(--bg-hover)]"
                       >
                         <input
                           type="checkbox"
@@ -490,7 +490,7 @@ export function ProjectHistoryControls({
                       </label>
                     ))}
                     <div className="my-2 border-t border-[var(--border)]" />
-                    <label className="flex cursor-pointer items-center gap-2.5 rounded-md px-1.5 py-1.5 text-[11px] hover:bg-[var(--bg-hover)]">
+                    <label className="flex cursor-pointer items-center gap-2.5 rounded-[6px] px-1.5 py-1.5 text-[11px] hover:bg-[var(--bg-hover)]">
                       <input
                         type="checkbox"
                         checked={namedOnly}
@@ -505,7 +505,7 @@ export function ProjectHistoryControls({
                         setTypeOverride(new Set(HISTORY_VERSION_TYPES));
                         setNamedOnly(false);
                       }}
-                      className="mt-2 w-full rounded-md border border-[var(--border)] py-1.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                      className="mt-2 w-full rounded-[6px] border border-[var(--border)] py-1.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
                     >
                       {t('versions.showAllTypes')}
                     </button>
@@ -520,14 +520,14 @@ export function ProjectHistoryControls({
                     switchView(false);
                   }}
                   aria-pressed={working && !deletedView}
-                  className={`relative flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-left transition ${
+                  className={`relative flex w-full items-center gap-2.5 rounded-[16px] px-3 py-3 text-left transition ${
                     working && !deletedView ? 'bg-[var(--bg-raised)] shadow-[var(--shadow-sm)]' : 'hover:bg-[var(--bg-hover)]'
                   }`}
                 >
                   {working && !deletedView ? (
                     <span aria-hidden className="absolute bottom-4 left-0 top-4 w-0.5 rounded-full bg-[var(--accent)]" />
                   ) : null}
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-field)] text-[var(--text-muted)]">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--bg-field)] text-[var(--text-muted)]">
                     <Film size={15} />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -548,7 +548,7 @@ export function ProjectHistoryControls({
               {selecting && <div className="flex shrink-0 items-center gap-2 border-t border-[var(--border)] px-4 py-2 text-[11px]">
                 <button type="button" disabled={!!busy || !selectable.length} onClick={() => setChecked(new Set(selectable.every((version) => checked.has(version.commit)) ? [] : selectable.map((version) => version.commit)))} className="text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40">{t(selectable.length && selectable.every((version) => checked.has(version.commit)) ? 'versions.clearSelection' : 'versions.selectVisible')}</button>
                 <span className="flex-1 text-[var(--text-faint)]">{t('versions.selectionCount').replace('{n}', String(selectedCommits.length))}</span>
-                <button type="button" disabled={!!busy || !selectedCommits.length} onClick={() => deletedView ? void recover(selectedCommits) : setDialog({ kind: 'delete', commits: selectedCommits })} className={`flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-[var(--bg-hover)] disabled:opacity-40 ${deletedView ? 'text-[var(--text)]' : 'text-[var(--err)]'}`}>
+                <button type="button" disabled={!!busy || !selectedCommits.length} onClick={() => deletedView ? void recover(selectedCommits) : setDialog({ kind: 'delete', commits: selectedCommits })} className={`flex items-center gap-1 rounded-[6px] px-1.5 py-1 hover:bg-[var(--bg-hover)] disabled:opacity-40 ${deletedView ? 'text-[var(--text)]' : 'text-[var(--err)]'}`}>
                   {deletedView ? <RotateCcw size={12} /> : <Trash2 size={12} />}{t(deletedView ? 'versions.recoverRecords' : 'versions.deleteSelected')}
                 </button>
               </div>}
@@ -582,7 +582,7 @@ export function ProjectHistoryControls({
                           setNotice(null);
                         }}
                         aria-pressed={chosen}
-                        className={`relative mb-1 flex min-w-0 flex-1 items-start gap-2.5 rounded-xl px-3 py-3 text-left transition ${
+                        className={`relative mb-1 flex min-w-0 flex-1 items-start gap-2.5 rounded-[16px] px-3 py-3 text-left transition ${
                           chosen ? 'bg-[var(--bg-raised)] shadow-[var(--shadow-sm)]' : 'hover:bg-[var(--bg-hover)]'
                         }`}
                       >
@@ -592,7 +592,7 @@ export function ProjectHistoryControls({
                             className="absolute bottom-4 left-0 top-4 w-0.5 rounded-full bg-[var(--accent)]"
                           />
                         ) : null}
-                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-field)] text-[var(--text-faint)]">
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] bg-[var(--bg-field)] text-[var(--text-faint)]">
                           <Icon size={13} />
                         </span>
                         <span className="min-w-0 flex-1">
@@ -614,7 +614,7 @@ export function ProjectHistoryControls({
                             ) : null}
                           </span>
                           {v.commit === status?.head ? (
-                            <span className="mt-1.5 inline-block rounded bg-[var(--bg-field)] px-1.5 text-[9px] leading-[17px] text-[var(--text-muted)]">
+                            <span className="mt-1.5 inline-block rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[10px] leading-[17px] text-[var(--text-muted)]">
                               {t(changes ? 'versions.lastSaved' : 'versions.inUse')}
                             </span>
                           ) : null}
@@ -661,7 +661,7 @@ export function ProjectHistoryControls({
                       setInput('');
                       setDialog({ kind: 'save' });
                     }}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] px-2 py-2 text-[12px] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40"
+                    className="flex w-full items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)] px-2 py-2 text-[12px] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40"
                   >
                     <Plus size={13} />
                     {t('versions.saveVersion')}
@@ -672,7 +672,7 @@ export function ProjectHistoryControls({
             <div className="flex min-w-0 flex-1 flex-col">
               <header className="flex shrink-0 items-start gap-3 px-5 py-4">
                 <div className="min-w-0 flex-1">
-                  <h3 className="truncate text-[14px] font-semibold" title={title}>
+                  <h3 className="truncate text-[13px] font-semibold" title={title}>
                     {title}
                   </h3>
                   <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
@@ -685,7 +685,7 @@ export function ProjectHistoryControls({
                   type="button"
                   onClick={onClose}
                   aria-label={t('versions.close')}
-                  className="rounded-lg p-1 text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                  className="rounded-[8px] p-1 text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
                 >
                   <X size={16} />
                 </button>
@@ -725,11 +725,11 @@ export function ProjectHistoryControls({
                           onClick={() => setFilesExpanded((expanded) => !expanded)}
                           aria-expanded={filesExpanded}
                           aria-controls={filesPanelId}
-                          className="flex items-center gap-2 rounded py-1 text-[var(--text-muted)] transition hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                          className="flex items-center gap-2 rounded-[6px] py-1 text-[var(--text-muted)] transition hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                         >
                           <ChevronRight size={13} className={`shrink-0 transition-transform ${filesExpanded ? 'rotate-90' : ''}`} />
                           {t('versions.fileChanges')}
-                          <span className="rounded bg-[var(--bg-field)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--text-faint)]">{currentCount}</span>
+                          <span className="rounded-[6px] bg-[var(--bg-field)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--text-faint)]">{currentCount}</span>
                         </button>
                       </h4>
                       <span className="ml-auto hidden text-[10px] text-[var(--text-faint)] md:inline">
@@ -742,7 +742,7 @@ export function ProjectHistoryControls({
                             disabled={!!busy}
                             onClick={() => setDialog({ kind: 'discard' })}
                             aria-label={t('versions.discardAll')}
-                            className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+                            className="rounded-[6px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
                           >
                             <Undo2 size={13} />
                           </button>
@@ -876,7 +876,7 @@ function FileRow({ file, t }: { file: Change; t: Translate }) {
     dir = file.path.slice(0, Math.max(0, slash));
   const color = { added: 'var(--ok)', modified: 'var(--text-muted)', deleted: 'var(--err)' }[file.change];
   return (
-    <li className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-[var(--bg-hover)]" title={file.path}>
+    <li className="flex min-h-8 items-center gap-2 rounded-[6px] px-2 py-1.5 hover:bg-[var(--bg-hover)]" title={file.path}>
       <File size={13} className="shrink-0 text-[var(--text-faint)]" />
       <span
         className={`min-w-0 shrink truncate text-[12px] ${
@@ -983,7 +983,7 @@ function Ask({
                 onKeyDown={(e) => {
                   if (e.key !== 'Escape') e.stopPropagation();
                 }}
-                className="h-8 w-full rounded-lg bg-[var(--bg-field)] px-2.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--border-strong)]"
+                className="h-8 w-full rounded-[8px] bg-[var(--bg-field)] px-2.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--border-strong)]"
               />
             </form>
           ) : null}

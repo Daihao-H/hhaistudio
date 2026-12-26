@@ -34,10 +34,10 @@ export function CatalogPlaceholderCard({ category, label }: { category: EffectCa
   return (
     <div data-fx-cat={category} data-fx-cat-placeholder="true" aria-disabled="true"
       className="flex items-center gap-1.5 rounded-[6px] border border-dashed border-[var(--border)] px-1.5 py-2 opacity-55">
-      <span aria-hidden className="h-6 w-6 shrink-0 rounded-[4px] border border-dashed border-[var(--border-strong)]" />
+      <span aria-hidden className="h-6 w-6 shrink-0 rounded-[6px] border border-dashed border-[var(--border-strong)]" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[11px] text-[var(--text-muted)]">{t(`effects.category.${category}`)}</span>
-        <span className="block truncate text-[9.5px] text-[var(--text-faint)]">{label}</span>
+        <span className="block truncate text-[10px] text-[var(--text-faint)]">{label}</span>
       </span>
     </div>
   );
@@ -114,7 +114,7 @@ export function CatalogEffectCard({
       style={{ ['--fx-cat' as string]: `var(--fx-cat-${def.category}, var(--accent))` }}
     >
       <span aria-hidden
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-white"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-white"
         style={{ background: 'var(--fx-cat)' }}>
         <Icon size={13} />
       </span>
@@ -122,7 +122,7 @@ export function CatalogEffectCard({
         <span className="flex items-center gap-1">
           <span className="truncate text-[11px] font-medium text-[var(--text)]">{name}</span>
           {added ? (
-            <span className="shrink-0 rounded-[3px] border border-[var(--accent)] px-1 text-[9px] leading-[13px] text-[var(--accent)]">
+            <span className="shrink-0 rounded-[6px] border border-[var(--accent)] px-1 text-[10px] leading-[13px] text-[var(--accent)]">
               {t('effects.catalog.added')}
             </span>
           ) : null}
@@ -132,15 +132,15 @@ export function CatalogEffectCard({
               onPointerDown={(event) => event.stopPropagation()}
               onKeyDown={(event) => event.stopPropagation()}
               onClick={(event) => { event.stopPropagation(); onToggleFavorite(); }}
-              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded ${favorite ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
+              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px] ${favorite ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
               <Star size={9} fill={favorite ? 'currentColor' : 'none'} />
             </button>
           ) : null}
         </span>
-        <span className="mt-0.5 block truncate text-[9.5px] text-[var(--text-faint)]">
+        <span className="mt-0.5 block truncate text-[10px] text-[var(--text-faint)]">
           {t(`effects.category.${def.category}`)}
         </span>
-        {addsTo ? <span className="block truncate text-[9.5px] text-[var(--text-faint)]">{addsTo}</span> : null}
+        {addsTo ? <span className="block truncate text-[10px] text-[var(--text-faint)]">{addsTo}</span> : null}
       </span>
       {onToggleBin ? (
         <button type="button" data-fx-cat-bin-toggle={def.id}
@@ -150,7 +150,7 @@ export function CatalogEffectCard({
           onPointerDown={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
           onClick={(event) => { event.stopPropagation(); onToggleBin(); }}
-          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] leading-none ${inBin ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
+          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px] text-[10px] leading-none ${inBin ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
           {inBin ? '−' : '+'}
         </button>
       ) : null}

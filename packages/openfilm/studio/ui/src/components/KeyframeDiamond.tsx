@@ -122,7 +122,7 @@ export function KeyframeDiamond({
           aria-label={t('effects.keyframe.prev')}
           title={t('effects.keyframe.prev')}
           onClick={() => { if (near.prev) { onSeek?.(near.prev.at); onSelect?.(near.prev.at); } }}
-          className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-30"
+          className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-30"
         >
           <ChevronLeft size={11} />
         </button>
@@ -133,7 +133,7 @@ export function KeyframeDiamond({
           aria-label={pressOff ?? press}
           title={pressOff ?? press}
           onClick={toggle}
-          className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded transition hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] transition hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40 ${
             state === 'none' ? 'text-[var(--text-faint)]' : 'text-[var(--accent)]'}`}
         >
           <Diamond size={9} strokeWidth={state === 'some' ? 2.6 : 1.6} fill={state === 'on' ? 'currentColor' : 'none'} />
@@ -144,7 +144,7 @@ export function KeyframeDiamond({
           aria-label={t('effects.keyframe.next')}
           title={t('effects.keyframe.next')}
           onClick={() => { if (near.next) { onSeek?.(near.next.at); onSelect?.(near.next.at); } }}
-          className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-30"
+          className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-30"
         >
           <ChevronRight size={11} />
         </button>

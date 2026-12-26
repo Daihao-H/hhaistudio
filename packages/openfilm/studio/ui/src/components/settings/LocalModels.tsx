@@ -26,7 +26,7 @@ const KIND_ICON: Record<LocalKind, React.ComponentType<{ size?: number; strokeWi
   asr: Captions, cutout: Scissors, image: ImageIcon, music: Music, sfx: AudioWaveform, tts: Mic, clon: Users,
 };
 
-const chipClass = 'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[14px] transition hover:border-[var(--border-strong)] hover:text-[var(--text)]';
+const chipClass = 'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px] transition hover:border-[var(--border-strong)] hover:text-[var(--text)]';
 
 /** Its chip among the services': a dot while a model is on. */
 export function LocalModelsChip({ hook, onOpen }: { hook: LocalModelsHook; onOpen: () => void }) {
@@ -133,17 +133,17 @@ function BreezeRow() {
     <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
       <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.breeze.name')}</span>
-          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+          <span className="text-[15px] font-medium text-[var(--text)]">{t('settings.local.breeze.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
             <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
           </span>
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--text-faint)]">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[var(--text-faint)]">
           <span className="min-w-0 truncate">{status ? status.folder || t('settings.local.breeze.noFolder') : '…'}</span>
           {status ? <span className="shrink-0">{t('settings.local.breeze.port').replace('{port}', String(status.port))}</span> : null}
         </div>
-        <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.breeze.license')}</div>
-        {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        <div className="mt-1 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.breeze.license')}</div>
+        {said ? <p className="mt-1 text-[13px] leading-relaxed text-[var(--err)]">{said}</p> : null}
         <EngineScanPanel scan={scan} onUse={adopt} disabled={busy !== null} />
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -223,17 +223,17 @@ function SeedVcRow() {
     <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
       <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.seedvc.name')}</span>
-          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+          <span className="text-[15px] font-medium text-[var(--text)]">{t('settings.local.seedvc.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
             <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
           </span>
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--text-faint)]">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[var(--text-faint)]">
           <span className="min-w-0 truncate">{status ? status.folder || t('settings.local.seedvc.noFolder') : '…'}</span>
           {status ? <span className="shrink-0">{t('settings.local.seedvc.port').replace('{port}', String(status.port))}</span> : null}
         </div>
-        <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.seedvc.license')}</div>
-        {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        <div className="mt-1 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.seedvc.license')}</div>
+        {said ? <p className="mt-1 text-[13px] leading-relaxed text-[var(--err)]">{said}</p> : null}
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
         <SettingsButton onClick={() => void choose()} disabled={busy !== null}>{t('settings.local.seedvc.pick')}</SettingsButton>
@@ -316,17 +316,17 @@ function IndexTtsRow() {
     <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
       <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.indextts.name')}</span>
-          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+          <span className="text-[15px] font-medium text-[var(--text)]">{t('settings.local.indextts.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
             <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
           </span>
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--text-faint)]">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[var(--text-faint)]">
           <span className="min-w-0 truncate">{status ? status.folder || t('settings.local.indextts.noFolder') : '…'}</span>
           {status ? <span className="shrink-0">{t('settings.local.indextts.port').replace('{port}', String(status.port))}</span> : null}
         </div>
-        <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.indextts.license')}</div>
-        {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        <div className="mt-1 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.indextts.license')}</div>
+        {said ? <p className="mt-1 text-[13px] leading-relaxed text-[var(--err)]">{said}</p> : null}
         <EngineScanPanel scan={scan} onUse={adopt} disabled={busy !== null} />
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -421,20 +421,20 @@ function AceMusicRow() {
     <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
       <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.aceMusic.name')}</span>
-          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+          <span className="text-[15px] font-medium text-[var(--text)]">{t('settings.local.aceMusic.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
             <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
           </span>
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--text-faint)]">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[var(--text-faint)]">
           <span className="min-w-0 truncate">{status ? status.folder || t('settings.local.aceMusic.noFolder') : '…'}</span>
           {status ? <span className="shrink-0">{t('settings.local.aceMusic.port').replace('{port}', String(status.port))}</span> : null}
         </div>
-        <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.aceMusic.license')}</div>
+        <div className="mt-1 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.aceMusic.license')}</div>
         {/* 还没就绪时把「为什么慢」说清楚：首次启动是联网自举，不是卡住了 */}
-        {status && !status.ready ? <div className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.aceMusic.bootstrap')}</div> : null}
-        {status?.message && state !== 'ready' ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-muted)]">{status.message}</p> : null}
-        {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        {status && !status.ready ? <div className="mt-0.5 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.aceMusic.bootstrap')}</div> : null}
+        {status?.message && state !== 'ready' ? <p className="mt-1 text-[13px] leading-relaxed text-[var(--text-muted)]">{status.message}</p> : null}
+        {said ? <p className="mt-1 text-[13px] leading-relaxed text-[var(--err)]">{said}</p> : null}
         <EngineScanPanel scan={scan} onUse={adopt} disabled={busy !== null} />
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -487,7 +487,7 @@ function EngineScanPanel({ scan, onUse, disabled }: {
 }) {
   const t = useT();
   const { result, problem } = scan;
-  if (problem) return <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{problem}</p>;
+  if (problem) return <p className="mt-1 text-[13px] leading-relaxed text-[var(--err)]">{problem}</p>;
   if (!result) return null;
   return (
     <div className="mt-2 rounded-[8px] bg-[var(--bg-field)] p-2">
@@ -598,36 +598,36 @@ function TelaRow() {
     <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
       <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.tela.name')}</span>
-          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+          <span className="text-[15px] font-medium text-[var(--text)]">{t('settings.local.tela.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
             <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
           </span>
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--text-faint)]">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[var(--text-faint)]">
           <span className="min-w-0 truncate">{status ? status.folder || t('settings.local.tela.noFolder') : '…'}</span>
           {status?.version ? <span className="shrink-0">{status.version}</span> : null}
           {status?.bytes ? <span className="shrink-0">{sizeText(status.bytes)}</span> : null}
         </div>
-        <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.tela.license')}</div>
+        <div className="mt-1 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.tela.license')}</div>
         {/* 一份 H3 权重和一个 MOSS 权重不可能同时躺在 12 GB 里：这一行说的就是这件事怎么被处理 */}
-        <div className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.tela.lease')}</div>
+        <div className="mt-0.5 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.tela.lease')}</div>
         {status ? (
-          <div className="mt-1 space-y-0.5 text-[12.5px] leading-relaxed text-[var(--text-faint)]">
+          <div className="mt-1 space-y-0.5 text-[13px] leading-relaxed text-[var(--text-faint)]">
             <div className="truncate font-mono" title={status.models}>权重目录：{status.models}</div>
             {status.modelDirs && status.modelDirs.length > 1 ? <div className="break-all">合并查找：{status.modelDirs.join(' ； ')}</div> : null}
             <div>权重放 C 盘 SSD：放进 C:\AI\tela-models 会被自动找到（或在右侧“权重目录”手动指定任意 SSD 目录）；没指定时会按 安装目录 models → C:\AI\tela-models → 库内 video\minimax-h3 合并查找。</div>
           </div>
         ) : null}
-        {status?.gpuIssue ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--warn,#e0a458)]">{status.gpuIssue}</p> : null}
+        {status?.gpuIssue ? <p className="mt-1 text-[13px] leading-relaxed text-[var(--warn,#e0a458)]">{status.gpuIssue}</p> : null}
         {status && status.missing.length ? (
-          <ul className="mt-1 space-y-0.5 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+          <ul className="mt-1 space-y-0.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
             {status.missing.map((one) => <li key={one.file} className="truncate">· {one.folder}/{one.file}</li>)}
           </ul>
         ) : null}
-        {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        {said ? <p className="mt-1 text-[13px] leading-relaxed text-[var(--err)]">{said}</p> : null}
         <EngineScanPanel scan={scan} onUse={adopt} disabled={busy !== null} />
         {doctor ? (
-          <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-[8px] bg-[var(--bg-field)] p-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">{doctor}</pre>
+          <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap rounded-[8px] bg-[var(--bg-field)] p-2 text-[12px] leading-relaxed text-[var(--text-muted)]">{doctor}</pre>
         ) : null}
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -684,24 +684,24 @@ function SheetSage2Row() {
     <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
       <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.sheetsage2.name')}</span>
-          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+          <span className="text-[15px] font-medium text-[var(--text)]">{t('settings.local.sheetsage2.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
             <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
           </span>
         </div>
-        {status?.folder ? <div className="mt-0.5 min-w-0 truncate text-[12.5px] text-[var(--text-faint)]">{status.folder}</div> : null}
+        {status?.folder ? <div className="mt-0.5 min-w-0 truncate text-[13px] text-[var(--text-faint)]">{status.folder}</div> : null}
         <label className="mt-1.5 block text-[12px] font-medium text-[var(--text-faint)]" htmlFor="settings-sheetsage2-folder">{t('settings.local.sheetsage2.folder')}</label>
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <input id="settings-sheetsage2-folder" data-sheetsage2-folder="" value={draft}
             onChange={(e) => setDraft(e.target.value)} placeholder={t('settings.local.sheetsage2.folderPlaceholder')}
-            className="min-w-0 flex-1 rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
+            className="min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
           <SettingsButton onClick={() => void save()} disabled={busy || !draft.trim()}>
             {busy ? '…' : t('settings.local.sheetsage2.save')}
           </SettingsButton>
         </div>
         {/* 许可与代价必须写在这里（X2：与生成面板的说明块各写一遍，不许「点了再说」） */}
-        <div className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.cover.sheetsage2Body')}</div>
-        {said ? <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--err)]">{said}</p> : null}
+        <div className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('aiAudio.cover.sheetsage2Body')}</div>
+        {said ? <p className="mt-1 text-[13px] leading-relaxed text-[var(--err)]">{said}</p> : null}
       </div>
     </div>
   );
@@ -899,12 +899,12 @@ function MossRow() {
     <div className="-mx-2 flex flex-wrap items-start gap-3 rounded-[8px] px-2 py-3">
       <div className="min-w-[16rem] flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="text-[14.5px] font-medium text-[var(--text)]">{t('settings.local.moss.name')}</span>
-          <span className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-muted)]">
+          <span className="text-[15px] font-medium text-[var(--text)]">{t('settings.local.moss.name')}</span>
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
             <span className={`h-2 w-2 rounded-full ${tone}`} />{text}
           </span>
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px] text-[var(--text-faint)]">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[13px] text-[var(--text-faint)]">
           <span className="min-w-0 truncate">{t('settings.local.moss.comfy')}：{status?.folder || '—'}</span>
           <span className="min-w-0 truncate">{t('settings.local.moss.weights')}：{status?.weightsRoot || '—'}</span>
           {status ? (
@@ -913,7 +913,7 @@ function MossRow() {
                 <input type="number" min={1024} max={65535} value={portDraft} autoFocus aria-label={t('settings.local.moss.portChange')}
                   onChange={(e) => setPortDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') void savePort(); if (e.key === 'Escape') setPortOpen(false); }}
-                  className="w-[70px] rounded border border-[var(--border)] bg-[var(--bg-field)] px-1.5 py-0.5 text-[12px] text-[var(--text)] outline-none focus:border-[var(--accent)]" />
+                  className="w-[70px] rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-1.5 py-0.5 text-[12px] text-[var(--text)] outline-none focus:border-[var(--accent)]" />
                 <button type="button" onClick={() => void savePort()} disabled={busy !== null}
                   className="shrink-0 text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('settings.local.moss.portSave')}</button>
               </span>
@@ -930,7 +930,7 @@ function MossRow() {
           <div className="mt-1 flex flex-col gap-1 text-[12px] text-[var(--text-faint)]">
             {/* 第一步：运行时。没装时给一个按钮；装的时候只有进度，解压阶段不给取消 */}
             {status.configured ? null : (
-              <div className="mb-1 flex flex-col gap-1 rounded-md bg-[var(--bg-field)] px-2.5 py-2">
+              <div className="mb-1 flex flex-col gap-1 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2">
                 <div className="text-[12px] text-[var(--text)]">{t('settings.local.moss.runtime.need')}</div>
                 <div>{t('settings.local.moss.runtime.size').replace('{version}', status.runtime.version).replace('{download}', sizeText(status.runtime.bytes))}</div>
                 <div className="min-w-0 truncate">{t('settings.local.moss.runtime.target').replace('{path}', status.runtime.target)}</div>
@@ -989,7 +989,7 @@ function MossRow() {
             </div>
             {/* 运行依赖：装完运行时就该看到这一行；缺才给按钮，装的过程显示试到第几条线路 */}
             {deps ? (
-              <div className="mt-1 flex flex-col gap-1 rounded-md bg-[var(--bg-field)] px-2.5 py-2">
+              <div className="mt-1 flex flex-col gap-1 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2">
                 <div className="text-[12px] text-[var(--text)]">{t('settings.local.moss.deps.title')}</div>
                 {deps.deps.map((one: MossDep) => {
                   const runningDep = depsJob?.state === 'running' && depsJob.dep === one.id;
@@ -1019,8 +1019,8 @@ function MossRow() {
                     </div>
                   );
                 })}
-                <div className="text-[11.5px] text-[var(--text-faint)]">{t('settings.local.moss.deps.lines').replace('{list}', deps.mirrors.map((m) => m.label).join(' → '))}</div>
-                {deps.wheels.count ? <div className="text-[11.5px] text-[var(--text-faint)]">{t('settings.local.moss.deps.wheels').replace('{n}', String(deps.wheels.count))}</div> : null}
+                <div className="text-[12px] text-[var(--text-faint)]">{t('settings.local.moss.deps.lines').replace('{list}', deps.mirrors.map((m) => m.label).join(' → '))}</div>
+                {deps.wheels.count ? <div className="text-[12px] text-[var(--text-faint)]">{t('settings.local.moss.deps.wheels').replace('{n}', String(deps.wheels.count))}</div> : null}
                 {depsJob?.state === 'failed' || depsJob?.state === 'cancelled' ? <div className="min-w-0 truncate text-[var(--err)]">{depsJob?.message}</div> : null}
               </div>
             ) : null}
@@ -1036,7 +1036,7 @@ function MossRow() {
               <span>{t('settings.local.moss.idleRelease')}</span>
               <select value={String(warm.idleMs)} onChange={(e) => void saveWarm({ mossIdleReleaseMs: Number(e.target.value) })}
                 disabled={!warm.keep}
-                className="rounded bg-[var(--bg-field)] px-1.5 py-0.5 text-[12px] text-[var(--text)]">
+                className="rounded-[6px] bg-[var(--bg-field)] px-1.5 py-0.5 text-[12px] text-[var(--text)]">
                 {[0, 5, 10, 15, 30, 60].map((m) => (
                   <option key={m} value={String(m * 60 * 1000)}>
                     {m === 0 ? t('settings.local.moss.idleNever') : t('settings.local.moss.idleMinutes').replace('{n}', String(m))}
@@ -1071,7 +1071,7 @@ function MossRow() {
             {reserveSaved ? <span className="min-w-0">{status?.running ? t('settings.local.moss.reserveVramSaved') : t('settings.local.moss.reserveVramSavedShort')}</span> : null}
           </div>
         ) : null}
-        <div className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">{problem ?? status?.message ?? '…'}</div>
+        <div className="mt-1 text-[13px] leading-relaxed text-[var(--text-faint)]">{problem ?? status?.message ?? '…'}</div>
         <div className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.moss.license')}</div>
       </div>
       <div className="ml-auto flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -1146,15 +1146,15 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
   return (
     <Card label={t('settings.local.name')} onClose={onClose}>
       <div className="flex items-start gap-4 pr-8">
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-[var(--bg-field)] text-[var(--text)]"><Cpu size={24} strokeWidth={1.75} /></span>
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] bg-[var(--bg-field)] text-[var(--text)]"><Cpu size={24} strokeWidth={1.75} /></span>
         <div className="min-w-0 flex-1">
           <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.01em] text-[var(--text)]">{t('settings.local.name')}</h2>
-          <div className="mt-1 text-[13.5px] text-[var(--text-faint)]">
+          <div className="mt-1 text-[13px] text-[var(--text-faint)]">
             {t('settings.local.tagline')}{installed ? ` · ${t('settings.local.count').replace('{n}', String(installed))}` : ''}
           </div>
         </div>
       </div>
-      <p className="mt-5 text-[14.5px] leading-relaxed text-[var(--text-muted)]">{t('settings.local.intro')}</p>
+      <p className="mt-5 text-[15px] leading-relaxed text-[var(--text-muted)]">{t('settings.local.intro')}</p>
 
       <LibraryImport onRefresh={async () => { await Promise.all([folders.refreshAll(), hook.refresh(), providers.reload()]); }} />
       {FOLDER_KINDS.map((kind) => {
@@ -1212,13 +1212,13 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
                 <div key={m.id} role="button" tabIndex={0} onClick={() => setOpened(m.id)} onKeyDown={(e) => { if (e.key === 'Enter') setOpened(m.id); }}
                   className="-mx-2 flex cursor-pointer items-center gap-3 rounded-[8px] px-2 py-3 outline-none transition hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]">
                   <div className="min-w-0 flex-1">
-                    <div className={`truncate text-[14.5px] font-medium ${m.installed ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>{m.name}</div>
-                    <div className="mt-0.5 truncate text-[12.5px] text-[var(--text-faint)]">{m.by} · {sizeText(m.bytes)}{m.failed ? <span className="text-[var(--err)]"> · {t('settings.local.failed')}</span> : null}</div>
+                    <div className={`truncate text-[15px] font-medium ${m.installed ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>{m.name}</div>
+                    <div className="mt-0.5 truncate text-[13px] text-[var(--text-faint)]">{m.by} · {sizeText(m.bytes)}{m.failed ? <span className="text-[var(--err)]"> · {t('settings.local.failed')}</span> : null}</div>
                   </div>
                   {!m.installed && !m.installing
                     ? m.external
                       /* its weights are looked for on this computer: there is nothing to download */
-                      ? <span className="shrink-0 text-[12.5px] text-[var(--text-faint)]">{t('settings.local.noWeights')}</span>
+                      ? <span className="shrink-0 text-[13px] text-[var(--text-faint)]">{t('settings.local.noWeights')}</span>
                       : <SettingsButton onClick={(e) => { e.stopPropagation(); void hook.install(m.id); }}>{t('settings.local.install')}</SettingsButton>
                     : <Status model={m} />}
                   <ChevronRight size={16} className="shrink-0 text-[var(--text-faint)]" aria-hidden />
@@ -1264,14 +1264,14 @@ function ModelPage({ model, hook, onBack }: { model: LocalModel; hook: LocalMode
   ];
   return (
     <>
-      <button type="button" onClick={onBack} className="-ml-1 mb-4 flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-[var(--text-muted)] transition hover:text-[var(--text)]">
+      <button type="button" onClick={onBack} className="-ml-1 mb-4 flex w-fit items-center gap-1 rounded-[6px] px-1 py-0.5 text-[13px] text-[var(--text-muted)] transition hover:text-[var(--text)]">
         <ArrowLeft size={14} />{t('settings.local.name')}
       </button>
       <div className="flex items-start gap-4 pr-8">
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-[var(--bg-field)] text-[var(--text)]"><Icon size={22} strokeWidth={1.75} /></span>
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] bg-[var(--bg-field)] text-[var(--text)]"><Icon size={22} strokeWidth={1.75} /></span>
         <div className="min-w-0 flex-1">
           <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.01em] text-[var(--text)]">{model.name}</h2>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px]">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
             {siteUrl ? (
               <a href={siteUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[var(--text-faint)] transition hover:text-[var(--text)]">
                 {t('settings.local.by').replace('{who}', model.by)}<ExternalLink size={11} />
@@ -1285,22 +1285,22 @@ function ModelPage({ model, hook, onBack }: { model: LocalModel; hook: LocalMode
         <div className="flex shrink-0 items-center gap-2 pt-1">
           {model.installed ? <SettingsSwitch checked={model.on} onChange={(on) => void hook.turn(model.id, on)} label={t('settings.local.enabled')} />
             : model.installing ? null
-              : model.external ? <span className="text-[12.5px] text-[var(--text-faint)]">{t('settings.local.noWeights')}</span>
+              : model.external ? <span className="text-[13px] text-[var(--text-faint)]">{t('settings.local.noWeights')}</span>
                 : <SettingsButton variant="primary" onClick={() => void hook.install(model.id)}>{t(model.failed ? 'settings.local.retry' : 'settings.local.installSize').replace('{size}', sizeText(model.bytes))}</SettingsButton>}
         </div>
       </div>
       {model.installing ? (
         <div className="mt-5">
           <div className="h-1.5 overflow-hidden rounded-full bg-[var(--bg-pressed)]"><div className="h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${Math.round(progressOf(model) * 100)}%` }} /></div>
-          <p className="mt-1.5 text-[12.5px] text-[var(--text-faint)]">{t('settings.local.downloaded').replace('{done}', sizeText(model.installing.bytes)).replace('{size}', sizeText(model.bytes))}</p>
+          <p className="mt-1.5 text-[13px] text-[var(--text-faint)]">{t('settings.local.downloaded').replace('{done}', sizeText(model.installing.bytes)).replace('{size}', sizeText(model.bytes))}</p>
         </div>
       ) : null}
-      <p className="mt-5 text-[14.5px] leading-relaxed text-[var(--text-muted)]">{t(`settings.local.about.${model.id}`)}</p>
+      <p className="mt-5 text-[15px] leading-relaxed text-[var(--text-muted)]">{t(`settings.local.about.${model.id}`)}</p>
       <div className="mt-6 flex flex-col divide-y divide-[var(--border)] border-y border-[var(--border)]">
         {facts.map(([label, value]) => (
           <div key={label} className="flex items-start gap-3 py-3">
-            <span className="w-[132px] shrink-0 text-[14px] text-[var(--text-faint)]">{label}</span>
-            <span className="min-w-0 flex-1 text-[14px] leading-relaxed text-[var(--text)]">{value}</span>
+            <span className="w-[132px] shrink-0 text-[13px] text-[var(--text-faint)]">{label}</span>
+            <span className="min-w-0 flex-1 text-[13px] leading-relaxed text-[var(--text)]">{value}</span>
           </div>
         ))}
       </div>

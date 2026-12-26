@@ -51,7 +51,7 @@ export function ReportText({ text }: { text: string }) {
   const t = useT();
   return (
     <textarea readOnly value={text} rows={12} aria-label={t('settings.report.title')} onFocus={(e) => e.currentTarget.select()}
-      className="mb-2 w-full resize-y rounded-md border border-[var(--border)] bg-[var(--bg-field)] p-2 font-mono text-[11.5px] leading-snug text-[var(--text)]" />
+      className="mb-2 w-full resize-y rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] p-2 font-mono text-[12px] leading-snug text-[var(--text)]" />
   );
 }
 
@@ -61,7 +61,7 @@ export function ReportLink() {
   const copying = useReportCopy();
   return (
     <>
-      <p className="text-[13.5px] leading-relaxed text-[var(--text-muted)]">
+      <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
         <button type="button" onClick={copying.copy} disabled={copying.state === 'making'} title={t('settings.report.hint')}
           className="underline underline-offset-2 hover:text-[var(--text)] disabled:opacity-60">
           {copying.state === 'making' ? t('settings.report.making') : copying.state === 'copied' ? t('settings.report.copied') : t('settings.report.copy')}
@@ -141,8 +141,8 @@ export function DiagnosticsGroup() {
       >
         {asking ? (
           <SettingsInset>
-            <p className="text-[14px] font-medium text-[var(--text)]">{t('settings.report.addsTitle')}</p>
-            <ul className="flex list-disc flex-col gap-1 pl-5 text-[13.5px] leading-relaxed text-[var(--text)]">
+            <p className="text-[13px] font-medium text-[var(--text)]">{t('settings.report.addsTitle')}</p>
+            <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] leading-relaxed text-[var(--text)]">
               {ADDS.map((key) => <li key={key}>{t(key)}</li>)}
             </ul>
             <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">{t('settings.report.addsKept')}</p>
@@ -180,7 +180,7 @@ export function DiagnosticsGroup() {
         {shown.length ? (
           <ul className="mb-2 flex flex-col gap-1.5">
             {shown.map((p, i) => (
-              <li key={`${p.t}:${i}`} className="min-w-0 rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] leading-snug">
+              <li key={`${p.t}:${i}`} className="min-w-0 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] leading-snug">
                 <div className="flex gap-2 text-[var(--text-muted)]">
                   <span className="shrink-0 tabular-nums">{when(p.t)}</span>
                   <span className="truncate">{[p.agent ?? p.area, p.step].filter(Boolean).join(' · ')}</span>

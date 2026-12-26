@@ -44,9 +44,9 @@ export function EffectPresetRow({ loc, actions, disabled }: {
           <input autoFocus value={naming.value} aria-label={label} placeholder={label}
             onChange={(event) => setNaming({ ...naming, value: event.target.value })}
             onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setNaming(null); } }}
-            className="h-6 min-w-0 flex-1 rounded bg-[var(--bg-field)] px-1 text-[10.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] ring-1 ring-[var(--border)] focus:ring-[var(--accent)]" />
-          <button type="submit" className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('effects.preset.confirm')}</button>
-          <button type="button" onClick={() => setNaming(null)} className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('effects.preset.cancel')}</button>
+            className="h-6 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-1 text-[11px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] ring-1 ring-[var(--border)] focus:ring-[var(--accent)]" />
+          <button type="submit" className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('effects.preset.confirm')}</button>
+          <button type="button" onClick={() => setNaming(null)} className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('effects.preset.cancel')}</button>
         </form>
       </div>
     );
@@ -54,13 +54,13 @@ export function EffectPresetRow({ loc, actions, disabled }: {
 
   return (
     <div data-effect-presets="" className="flex items-center gap-1">
-      <span className="shrink-0 text-[10.5px] text-[var(--text-muted)]">{t('effects.preset.title')}</span>
+      <span className="shrink-0 text-[11px] text-[var(--text-muted)]">{t('effects.preset.title')}</span>
       <select
         aria-label={t('effects.preset.title')}
         value={chosen?.id ?? ''}
         disabled={!presets.items.length}
         onChange={(event) => setSelected(event.target.value)}
-        className="h-6 min-w-0 flex-1 rounded bg-[var(--bg-field)] px-1 text-[10.5px] text-[var(--text)] outline-none ring-1 ring-[var(--border)] disabled:opacity-60"
+        className="h-6 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-1 text-[11px] text-[var(--text)] outline-none ring-1 ring-[var(--border)] disabled:opacity-60"
       >
         {presets.items.length ? presets.items.map((preset) => (
           <option key={preset.id} value={preset.id}>{preset.name}</option>

@@ -189,7 +189,7 @@ function SourcePatchBar({ file, patch, tracks, onChange }: {
             aria-label={t(role === 'video' ? 'media.patch.video' : 'media.patch.audio')}
             title={t(role === 'video' ? 'media.patch.video' : 'media.patch.audio')}
             onClick={() => onChange?.(role, nextPatch(list, current))}
-            className={`flex h-4 items-center gap-1 rounded border px-1 tabular-nums transition-colors disabled:opacity-35 ${
+            className={`flex h-4 items-center gap-1 rounded-[6px] border px-1 tabular-nums transition-colors disabled:opacity-35 ${
               current != null ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-[var(--border)] text-[var(--text-faint)]'}`}>
             <span className="font-medium">{role === 'video' ? 'V' : 'A'}</span>
             <span data-source-patch-label="">{label}</span>
@@ -215,7 +215,7 @@ function VttLines({ url }: { url: string }) {
     return () => { current = false; };
   }, [url]);
   if (!lines) return null;
-  if (!lines.length) return <p className="text-[11.5px] text-[var(--text-faint)]">{t('media.transcriptEmpty')}</p>;
+  if (!lines.length) return <p className="text-[12px] text-[var(--text-faint)]">{t('media.transcriptEmpty')}</p>;
   return (
     <ol className="flex flex-col gap-1.5">
       {lines.map((line, i) => (
@@ -349,7 +349,7 @@ function MediaPreviewPane({ file, sources, onClose, onPlace, patch, patchTracks,
     <div ref={rootRef} className="absolute inset-0 z-20 flex flex-col bg-[var(--bg-panel)]">
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-3 py-2.5 [container-type:size]" onClick={timed ? toggle : undefined}>
         {failed ? (
-          <p className="text-[12.5px] text-[var(--text-muted)]">{t('media.cannotPreview')}</p>
+          <p className="text-[13px] text-[var(--text-muted)]">{t('media.cannotPreview')}</p>
         ) : file.kind === 'video' ? (
           <video
             key={file.path}
@@ -376,7 +376,7 @@ function MediaPreviewPane({ file, sources, onClose, onPlace, patch, patchTracks,
         ) : file.kind === 'audio' ? (
           <div
             data-asset-preview-control=""
-            className="relative h-[42%] w-full max-w-[920px] overflow-hidden rounded-md"
+            className="relative h-[42%] w-full max-w-[920px] overflow-hidden rounded-[6px]"
             draggable={timed}
             onDragStart={onDragStart}
             onDragEnd={() => clearResourceDrag()}
@@ -396,7 +396,7 @@ function MediaPreviewPane({ file, sources, onClose, onPlace, patch, patchTracks,
           <div className="flex min-w-0 flex-col items-center gap-2 text-center">
             {React.createElement(KIND_ICON[file.kind], { size: 40, strokeWidth: 1.4, className: 'text-[var(--text-muted)]' })}
             <span className="max-w-full truncate text-[13px] font-medium text-[var(--text)]">{file.name}</span>
-            <p className="text-[12.5px] text-[var(--text-muted)]">{t('media.cannotPreview')}</p>
+            <p className="text-[13px] text-[var(--text-muted)]">{t('media.cannotPreview')}</p>
           </div>
         )}
       </div>
@@ -582,7 +582,7 @@ function PagePreview({ file, sources, onClose, onPlace, patch, patchTracks, onPa
     <div ref={rootRef} className="absolute inset-0 z-20 flex flex-col bg-[var(--bg-panel)]">
       <div ref={boxRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-3 py-2.5" onClick={toggle}>
         {/* nothing to play it on (no surface for this page) is the same as a page that failed */}
-        {failed || !surface ? <p className="text-[12.5px] text-[var(--text-muted)]">{t('media.cannotPreview')}</p> : (
+        {failed || !surface ? <p className="text-[13px] text-[var(--text-muted)]">{t('media.cannotPreview')}</p> : (
           /* on a checkerboard: what the page leaves clear is seen to be clear (a page made to go over others) */
           <div data-asset-preview-control="" className="relative shrink-0 overflow-hidden" style={size ? { width: size.w * scale, height: size.h * scale, ...CLEAR } : { width: 1, height: 1, opacity: 0 }}>
             <iframe

@@ -105,7 +105,7 @@ export function AgentCursors() {
                 style={{ borderTopColor: color }}
               />
               <span
-                className="absolute left-[3px] top-[-2px] whitespace-nowrap rounded-[3px] px-1 py-[1px] text-[9px] font-medium leading-none text-white shadow-sm"
+                className="absolute left-[3px] top-[-2px] whitespace-nowrap rounded-[6px] px-1 py-[1px] text-[10px] font-medium leading-none text-white shadow-sm"
                 style={{ background: color }}
               >
                 {c.label}

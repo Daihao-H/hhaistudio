@@ -195,7 +195,7 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', pr
     <div data-prompt-optimizer-backdrop className="fixed inset-0 z-[330] flex items-start justify-center bg-black/35 pt-[8vh]"
       onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}>
       <div role="dialog" aria-modal="true" aria-label={t('promptOptimizer.title')} data-prompt-optimizer
-        className="w-[min(680px,calc(100vw-32px))] overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-2xl"
+        className="w-[min(680px,calc(100vw-32px))] overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-2xl"
         onKeyDown={(event) => {
           if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeModal(); }
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void run(); }
@@ -203,9 +203,9 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', pr
         <div className="flex items-center gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
           <Wand2 size={15} className="shrink-0 text-[var(--accent)]" />
           <span className="text-[13px] font-medium text-[var(--text)]">{t('promptOptimizer.title')}</span>
-          <span className="min-w-0 truncate text-[11.5px] text-[var(--text-faint)]">{t('promptOptimizer.subtitle')}</span>
+          <span className="min-w-0 truncate text-[12px] text-[var(--text-faint)]">{t('promptOptimizer.subtitle')}</span>
           <button type="button" onClick={closeModal} aria-label={t('promptOptimizer.close')}
-            className="ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <X size={14} />
           </button>
         </div>
@@ -213,35 +213,35 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', pr
         <div className="px-3.5 py-3">
           <textarea ref={input} data-prompt-input value={text} maxLength={PROMPT_TEXT_LIMIT} onChange={(event) => setText(event.target.value)}
             placeholder={t(effectiveKind === 'auto' ? 'promptOptimizer.placeholder' : `promptOptimizer.placeholder_${effectiveKind}`)} rows={4}
-            className="w-full resize-none rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-[13px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:border-[var(--accent)]" />
+            className="w-full resize-none rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-[13px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:border-[var(--accent)]" />
           <div className="mt-1 flex justify-end text-[11px] text-[var(--text-faint)]" data-prompt-count>{text.length} / {PROMPT_TEXT_LIMIT}</div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-prompt-kinds>
-            <span className="mr-1 text-[11.5px] text-[var(--text-faint)]">{t('promptOptimizer.kindLabel')}</span>
+            <span className="mr-1 text-[12px] text-[var(--text-faint)]">{t('promptOptimizer.kindLabel')}</span>
             {PROMPT_KIND_CHIPS.map((key) => (
               <button key={key} type="button" data-prompt-kind={key} aria-pressed={kind === key}
                 onClick={() => setKind(key)}
-                className={`inline-flex h-6 items-center rounded px-2 text-[11.5px] transition ${kind === key ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
+                className={`inline-flex h-6 items-center rounded-[6px] px-2 text-[12px] transition ${kind === key ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
                 {t(`promptOptimizer.kind_${key}`)}
               </button>
             ))}
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11.5px] text-[var(--text-faint)]">{t('promptOptimizer.toneLabel')}</span>
+            <span className="mr-1 text-[12px] text-[var(--text-faint)]">{t('promptOptimizer.toneLabel')}</span>
             {TONES.map((key) => (
               <button key={key} type="button" data-prompt-tone={key} aria-pressed={tone === key}
                 onClick={() => setTone((was) => (was === key ? '' : key))}
-                className={`inline-flex h-6 items-center rounded px-2 text-[11.5px] transition ${tone === key ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
+                className={`inline-flex h-6 items-center rounded-[6px] px-2 text-[12px] transition ${tone === key ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
                 {t(`promptOptimizer.tone_${key}`)}
               </button>
             ))}
             <button type="button" data-prompt-run onClick={() => void run()} disabled={busy || !text.trim()}
-              className="ml-auto inline-flex h-7 items-center gap-1.5 rounded bg-[var(--accent)] px-3 text-[12.5px] font-medium text-[var(--accent-text,white)] transition hover:opacity-90 disabled:opacity-50">
+              className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-[13px] font-medium text-[var(--accent-text,white)] transition hover:opacity-90 disabled:opacity-50">
               {busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
               {busy ? t('promptOptimizer.running') : t('promptOptimizer.run')}
             </button>
             {busy ? (
               <button type="button" data-prompt-cancel onClick={cancelRun}
-                className="inline-flex h-7 items-center gap-1 rounded bg-[var(--bg-hover)] px-2.5 text-[12px] text-[var(--text-muted)] transition hover:text-[var(--text)]">
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-[var(--bg-hover)] px-2.5 text-[12px] text-[var(--text-muted)] transition hover:text-[var(--text)]">
                 <X size={13} />{t('canvas.actions.cancel')}
               </button>
             ) : null}
@@ -253,7 +253,7 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', pr
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 {problemKey === 'no-assets' && optimizer && !installing ? (
                   <button type="button" data-prompt-install onClick={install}
-                    className="inline-flex h-7 items-center gap-1.5 rounded bg-[var(--accent)] px-2.5 text-[12px] font-medium text-[var(--accent-text,white)] transition hover:opacity-90">
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-2.5 text-[12px] font-medium text-[var(--accent-text,white)] transition hover:opacity-90">
                     <Sparkles size={12} />{t('promptOptimizer.install')}
                   </button>
                 ) : null}
@@ -280,18 +280,18 @@ export function PromptOptimizer({ open, onClose, optimizer = null, seed = '', pr
               <span className="ml-auto">{t('promptOptimizer.hint')}</span>
             </div>
             <div data-prompt-output
-              className="min-h-[72px] whitespace-pre-wrap break-words rounded-[7px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-[13px] leading-relaxed text-[var(--text)]">
+              className="min-h-[72px] whitespace-pre-wrap break-words rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 text-[13px] leading-relaxed text-[var(--text)]">
               {output || <span className="text-[var(--text-faint)]">{t('promptOptimizer.empty')}</span>}
             </div>
             <div className="mt-2 flex items-center gap-2">
               <button type="button" data-prompt-copy onClick={copy} disabled={!output}
-                className="inline-flex h-7 items-center gap-1.5 rounded bg-[var(--bg-hover)] px-2.5 text-[12px] text-[var(--text)] transition hover:bg-[var(--bg-pressed)] disabled:opacity-50">
+                className="inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-[var(--bg-hover)] px-2.5 text-[12px] text-[var(--text)] transition hover:bg-[var(--bg-pressed)] disabled:opacity-50">
                 {copied ? <Check size={12} /> : <Copy size={12} />}
                 {copied ? t('promptOptimizer.copied') : t('promptOptimizer.copy')}
               </button>
               {output ? (
                 <button type="button" data-prompt-refine onClick={() => { setText(output); setOutput(''); }}
-                  className="inline-flex h-7 items-center rounded px-2.5 text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)]">
+                  className="inline-flex h-7 items-center rounded-[6px] px-2.5 text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)]">
                   {t('promptOptimizer.refine')}
                 </button>
               ) : null}

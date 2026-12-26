@@ -140,20 +140,20 @@ export function SkillPage({ skill, setSkills, projectId, onBack, onTry }: {
     <>
     {/* Back where the search was, at its height, so the page comes in without a jump */}
     <div className="flex shrink-0 px-3 pb-2 pt-2.5">
-      <button type="button" onClick={onBack} className="-ml-1 flex h-8 items-center gap-1.5 rounded-md pl-1.5 pr-2.5 text-[12.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+      <button type="button" onClick={onBack} className="-ml-1 flex h-8 items-center gap-1.5 rounded-[6px] pl-1.5 pr-2.5 text-[13px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
         <ArrowLeft size={14} />{t('gallery.back')}
       </button>
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-0.5">
-      <div className="relative aspect-video w-full overflow-hidden rounded-[10px] bg-black ring-1 ring-[var(--border)]">
+      <div className="relative aspect-video w-full overflow-hidden rounded-[8px] bg-black ring-1 ring-[var(--border)]">
         {skill.preview ? <video src={skill.preview} poster={skill.cover} autoPlay muted loop controls playsInline className="absolute inset-0 h-full w-full object-contain" />
           : <SkillCover key={skill.cover ?? ''} skill={skill} title={words.title} big />}
       </div>
       {skill.source === 'mine' ? <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-muted)]">
-        <button type="button" disabled={busy} onClick={() => coverInput.current?.click()} className="h-8 rounded-[8px] px-2.5 text-[12.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40">{t(skill.cover ? 'gallery.changeCover' : 'gallery.chooseCover')}</button>
+        <button type="button" disabled={busy} onClick={() => coverInput.current?.click()} className="h-8 rounded-[8px] px-2.5 text-[13px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40">{t(skill.cover ? 'gallery.changeCover' : 'gallery.chooseCover')}</button>
         <input ref={coverInput} type="file" accept="image/png,image/jpeg,image/webp" aria-label={t(skill.cover ? 'gallery.changeCover' : 'gallery.chooseCover')} disabled={busy} hidden
           onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void changeCover(file); }} />
-        {skill.cover ? <button type="button" disabled={busy} onClick={() => void changeCover(null)} className="h-8 rounded-[8px] px-2.5 text-[12.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40">{t('gallery.removeCover')}</button> : null}
+        {skill.cover ? <button type="button" disabled={busy} onClick={() => void changeCover(null)} className="h-8 rounded-[8px] px-2.5 text-[13px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40">{t('gallery.removeCover')}</button> : null}
         {busy ? <span role="status">{t('gallery.coverSaving')}</span> : null}
       </div> : null}
       {error ? <p role="alert" className="mt-2 text-[12px] text-[var(--warn)]">{error}</p> : null}
@@ -173,7 +173,7 @@ export function SkillPage({ skill, setSkills, projectId, onBack, onTry }: {
         ) : <span>{t(group)}</span>}
         {/* its uid, owner/name: how it is told apart, shared and searched */}
         <span className="min-w-0 truncate font-mono text-[11px] text-[var(--text-faint)]" title={skill.uid}>{skill.uid}</span>
-        {skill.version ? <span className="rounded-[5px] border border-[var(--border)] px-1.5 py-[1px] font-mono text-[10.5px] text-[var(--text-muted)]">v{skill.version}</span> : null}
+        {skill.version ? <span className="rounded-[6px] border border-[var(--border)] px-1.5 py-[1px] font-mono text-[11px] text-[var(--text-muted)]">v{skill.version}</span> : null}
         {/* its source: OpenFilm's repository, or the address one of the person's came from */}
         {sourceUrl ? (
           <a href={sourceUrl} target="_blank" rel="noreferrer" title={sourceUrl} aria-label={t('gallery.viewSource')}
@@ -184,19 +184,19 @@ export function SkillPage({ skill, setSkills, projectId, onBack, onTry }: {
       {words.summary ? <p className="mt-4 text-[13px] leading-[20px] text-[var(--text)]">{words.summary}</p> : null}
       {/* the computers it runs on, when this one is not among them; what it needs beyond OpenFilm */}
       {skill.elsewhere && skill.platforms ? (
-        <p role="note" className="mt-2.5 text-[12.5px] leading-[20px] text-[var(--warn)]">
+        <p role="note" className="mt-2.5 text-[13px] leading-[20px] text-[var(--warn)]">
           {t('gallery.onlyOn').replace('{where}', skill.platforms.map((p) => t(`gallery.platform_${p}`)).join(' / '))}</p>
       ) : null}
-      {needs ? <p className="mt-2.5 text-[12.5px] leading-[20px] text-[var(--text-muted)]"><span className="font-medium text-[var(--text)]">{t('gallery.needs')}</span> {needs}</p> : null}
+      {needs ? <p className="mt-2.5 text-[13px] leading-[20px] text-[var(--text-muted)]"><span className="font-medium text-[var(--text)]">{t('gallery.needs')}</span> {needs}</p> : null}
       {/* scripts it brings run on this computer, with the agent's access */}
       {skill.scripts > 0 && !skill.core ? (
-        <p className="mt-2.5 text-[12.5px] leading-[20px] text-[var(--text-muted)]">{t(skill.scripts === 1 ? 'gallery.scriptsOne' : 'gallery.scriptsMany').replace('{n}', String(skill.scripts))}</p>
+        <p className="mt-2.5 text-[13px] leading-[20px] text-[var(--text-muted)]">{t(skill.scripts === 1 ? 'gallery.scriptsOne' : 'gallery.scriptsMany').replace('{n}', String(skill.scripts))}</p>
       ) : null}
       {/* each line of its details; a line's lead ("When it is used:") a shade brighter, to find at a glance */}
       {details ? details.split('\n').map((line) => {
         const lead = /^(.{1,24}?[：:])\s*(.+)$/.exec(line);
         return (
-          <p key={line} className="mt-2.5 text-[12.5px] leading-[20px] text-[var(--text-muted)]">
+          <p key={line} className="mt-2.5 text-[13px] leading-[20px] text-[var(--text-muted)]">
             {lead ? <><span className="font-medium text-[var(--text)]">{lead[1]}</span> {lead[2]}</> : line}
           </p>
         );
@@ -204,22 +204,22 @@ export function SkillPage({ skill, setSkills, projectId, onBack, onTry }: {
       <div className="mt-5 flex flex-col gap-2">
         {onTry ? (
           <button type="button" onClick={() => onTry(skill)} disabled={skill.off} title={skill.off ? t('gallery.tryOff') : undefined}
-            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] bg-[var(--primary)] text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)] disabled:opacity-40"><MessageSquarePlus size={15} />{t('gallery.tryNow')}</button>
+            className="flex h-10 w-full items-center justify-center gap-1.5 rounded-[8px] bg-[var(--primary)] text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)] disabled:opacity-40"><MessageSquarePlus size={15} />{t('gallery.tryNow')}</button>
         ) : null}
         {/* OpenFilm's system skills are only turned off */}
         {skill.update && installed ? (
           <button type="button" onClick={update} disabled={working !== null}
-            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[10px] border border-[var(--border-strong)] text-[13px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50">
+            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] text-[13px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50">
             <RefreshCw size={14} />{working === 'updating' ? t('gallery.updating') : t('gallery.update').replace('{version}', skill.update.version)}</button>
         ) : null}
         {skill.core ? null : !installed ? (
           <button type="button" onClick={() => install(true)} disabled={working !== null || skill.elsewhere === true}
             className={onTry
-              ? 'flex h-9 w-full items-center justify-center gap-1.5 rounded-[10px] border border-[var(--border-strong)] text-[13px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50'
-              : 'flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] bg-[var(--primary)] text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)] disabled:opacity-50'}><Plus size={15} />{t(working === 'installing' ? 'gallery.installing' : 'gallery.install')}</button>
+              ? 'flex h-9 w-full items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] text-[13px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50'
+              : 'flex h-10 w-full items-center justify-center gap-1.5 rounded-[8px] bg-[var(--primary)] text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)] disabled:opacity-50'}><Plus size={15} />{t(working === 'installing' ? 'gallery.installing' : 'gallery.install')}</button>
         ) : (
           <button type="button" onClick={() => { if (skill.source === 'official') install(false); else setRemoving(true); }}
-            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[10px] bg-[var(--bg-field)] text-[13px] text-[var(--text-muted)] transition hover:bg-[color-mix(in_srgb,var(--err)_14%,var(--bg-field))] hover:text-[var(--err)]">
+            className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[8px] bg-[var(--bg-field)] text-[13px] text-[var(--text-muted)] transition hover:bg-[color-mix(in_srgb,var(--err)_14%,var(--bg-field))] hover:text-[var(--err)]">
             <Trash2 size={14} />{t(skill.source === 'official' ? 'gallery.uninstall' : 'gallery.remove')}
           </button>
         )}
@@ -237,12 +237,12 @@ export function SkillPage({ skill, setSkills, projectId, onBack, onTry }: {
 export function SkillMark({ skill }: { skill: Pick<SkillEntry, 'cover' | 'icon'> }) {
   const [failed, setFailed] = React.useState(false);
   if (skill.cover && !failed) {
-    return <img src={skill.cover} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} className="h-8 w-8 shrink-0 rounded-[7px] object-cover ring-1 ring-[var(--border)]" />;
+    return <img src={skill.cover} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} className="h-8 w-8 shrink-0 rounded-[8px] object-cover ring-1 ring-[var(--border)]" />;
   }
   const Mark = ICONS[skill.icon ?? ''] ?? Sparkles;
   const hue = HUES[skill.icon ?? ''] ?? 220;
   return (
-    <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px]"
+    <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px]"
       style={{ background: `hsl(${hue} 70% 55% / 0.16)`, color: `hsl(${hue} 80% 72%)`, boxShadow: `inset 0 0 0 1px hsl(${hue} 70% 60% / 0.28)` }}>
       <Mark size={15} strokeWidth={1.7} />
     </span>
@@ -264,9 +264,9 @@ function Origin({ skill }: { skill: SkillEntry }) {
   }
   return (
     <>
-      <div title={o.from === 'made' ? undefined : o.address} className="mt-2 flex min-w-0 items-center gap-1.5 text-[11.5px] text-[var(--text-faint)]">{icon}<span className="truncate">{text}</span></div>
+      <div title={o.from === 'made' ? undefined : o.address} className="mt-2 flex min-w-0 items-center gap-1.5 text-[12px] text-[var(--text-faint)]">{icon}<span className="truncate">{text}</span></div>
       {/* added from an address, not from Discover: OpenFilm has not looked at it */}
-      {o.from === 'link' ? <p className="mt-1 text-[11.5px] leading-[17px] text-[var(--text-muted)]">{t('gallery.unlisted')}</p> : null}
+      {o.from === 'link' ? <p className="mt-1 text-[12px] leading-[17px] text-[var(--text-muted)]">{t('gallery.unlisted')}</p> : null}
     </>
   );
 }
@@ -294,7 +294,7 @@ export function SkillCover({ skill, title, small = false, big = false, playing =
   return (
     <div aria-label={title} className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center"
       style={{ background: `radial-gradient(110% 90% at 25% 0%, hsl(${hue} 70% 55% / 0.22), transparent 62%), radial-gradient(90% 80% at 100% 100%, hsl(${hue} 70% 50% / 0.12), transparent 60%), var(--bg-field)` }}>
-      <span className={`flex items-center justify-center ${small ? 'h-7 w-7 rounded-[8px]' : big ? 'h-16 w-16 rounded-[14px]' : 'h-14 w-14 rounded-[14px]'}`}
+      <span className={`flex items-center justify-center ${small ? 'h-7 w-7 rounded-[8px]' : big ? 'h-16 w-16 rounded-[16px]' : 'h-14 w-14 rounded-[16px]'}`}
         style={{ background: `hsl(${hue} 70% 55% / 0.16)`, color: `hsl(${hue} 80% 72%)`, boxShadow: `0 0 0 1px hsl(${hue} 70% 60% / 0.28)` }}>
         <Mark size={small ? 14 : big ? 28 : 24} strokeWidth={1.6} />
       </span>

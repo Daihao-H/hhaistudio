@@ -57,7 +57,7 @@ export function SpectralEditor({src,projectId,start,duration,zh}:Props){
       </div>
       <span>{(offset+band[0]).toFixed(2)}–{(offset+band[1]).toFixed(2)}s · {band[2]}–{band[3]} Hz</span>
       <label className="flex items-center gap-2"><input type="range" min={-90} max={0} value={db} disabled={busy} onChange={e=>{setWav('');setDb(+e.target.value);}}/>{db} dB</label>
-      <button disabled={busy||r<=x||band[2]>=band[3]} className="rounded bg-[var(--bg-pressed)] p-2" onClick={()=>void render(true)}>{zh?'处理当前窗口并试听':'Process window for preview'}</button>
+      <button disabled={busy||r<=x||band[2]>=band[3]} className="rounded-[6px] bg-[var(--bg-pressed)] p-2" onClick={()=>void render(true)}>{zh?'处理当前窗口并试听':'Process window for preview'}</button>
       {wav&&<><audio controls src={wav} className="h-9 w-full shrink-0"/><a download={'spectral-'+offset+'.wav'} href={wav} className="text-[var(--accent)]">{zh?'另存当前窗口':'Save window'} · WAV 48 kHz / 16 bit</a></>}
     </>}
   </section>;

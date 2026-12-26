@@ -69,13 +69,13 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
   return (
     <div className="flex h-full min-h-0 flex-col" data-export-queue-panel="">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] px-3">
-        <span className="text-[12.5px] font-medium">{t('exportQueue.title')}</span>
+        <span className="text-[13px] font-medium">{t('exportQueue.title')}</span>
         <span className="text-[11px] text-[var(--text-faint)]">
           {paused ? t('exportQueue.paused') : active.length ? t('exportQueue.running').replace('{n}', String(active.length)) : t('exportQueue.idle')}
         </span>
         <span className="min-w-0 flex-1" />
         {onExport ? (
-          <button type="button" onClick={onExport} className="flex h-6 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+          <button type="button" onClick={onExport} className="flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <Plus size={12} />{t('exportQueue.newExport')}
           </button>
         ) : null}
@@ -104,7 +104,7 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
                       onClick={()=>void changeQueue({pauseRender:job.id})}>{t('exportQueue.pauseRender')}</button>}
                   {job.pausing ? <span className="text-xs">{t('exportQueue.pausing')}</span> : jobIsActive(job) ? (
                     <button type="button" disabled={stopping} onClick={() => cancel(job)}
-                      className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition enabled:hover:bg-[var(--bg-hover)] enabled:hover:text-[var(--err)] disabled:opacity-50">
+                      className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition enabled:hover:bg-[var(--bg-hover)] enabled:hover:text-[var(--err)] disabled:opacity-50">
                       {stopping ? t('exportQueue.stopping') : t('exportQueue.cancel')}
                     </button>
                   ) : job.status === 'done' && job.outputs[0] ? (
@@ -113,7 +113,7 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
                       <button type="button" title={t('exportQueue.reveal')} aria-label={t('exportQueue.reveal')} className={ACTION} onClick={() => fileAction(revealExport(projectId, job.id))}><FolderOpen size={12.5} /></button>
                     </span>
                   ) : job.status === 'failed' ? (
-                    <button type="button" disabled={asked.has(job.id)} onClick={()=>void retry(job.id)} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                    <button type="button" disabled={asked.has(job.id)} onClick={()=>void retry(job.id)} className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                       {t('exportQueue.retry')}
                     </button>
                   ) : null}
@@ -123,20 +123,20 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
                     <div className="h-[3px] overflow-hidden rounded-full bg-[var(--bg-field)]">
                       <div className="h-full rounded-full bg-[var(--accent)] transition-[width] duration-500" style={{ width: `${pct}%` }} />
                     </div>
-                    <p className="mt-1 flex items-center gap-1.5 text-[10.5px] tabular-nums text-[var(--text-faint)]">
+                    <p className="mt-1 flex items-center gap-1.5 text-[11px] tabular-nums text-[var(--text-faint)]">
                       <span className="min-w-0 flex-1 truncate">{job.paused ? t('exportQueue.paused') : job.phase ? t(`exportTray.phase.${job.phase}`) : ''}</span>
                       <span className="shrink-0">{pct}%</span>
                     </p>
                   </div>
                 ) : job.status === 'done' ? (
-                  <p className="mt-0.5 truncate text-[10.5px] text-[var(--text-faint)]" title={job.outputs.join('\n')}>
+                  <p className="mt-0.5 truncate text-[11px] text-[var(--text-faint)]" title={job.outputs.join('\n')}>
                     {[job.outputs.length === 1 ? basenameOf(job.outputs[0]!) : t('exportQueue.files').replace('{n}', String(job.outputs.length)),
                       job.bytes ? formatBytes(job.bytes) : ''].filter(Boolean).join(' · ')}
                   </p>
                 ) : job.status === 'failed' ? (
-                  <p className="mt-0.5 line-clamp-3 break-words text-[10.5px] leading-snug text-[var(--err)]">{job.error==='EXPORT_INTERRUPTED' ? t('exportQueue.interrupted') : job.error || t('exportQueue.failed')}</p>
+                  <p className="mt-0.5 line-clamp-3 break-words text-[11px] leading-snug text-[var(--err)]">{job.error==='EXPORT_INTERRUPTED' ? t('exportQueue.interrupted') : job.error || t('exportQueue.failed')}</p>
                 ) : (
-                  <p className="mt-0.5 flex items-center gap-1 text-[10.5px] text-[var(--text-faint)]">
+                  <p className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--text-faint)]">
                     {job.status === 'cancelled' ? <Ban size={11} /> : <Check size={11} className="text-[var(--ok)]" />}
                     {job.status === 'cancelled' ? t('exportQueue.cancelled') : t('exportQueue.queued')}
                   </p>
@@ -147,11 +147,11 @@ export function ExportQueuePanel({ projectId, onExport }: { projectId: string; o
         </ul>
       ) : (
         <div className="grid min-h-0 flex-1 place-items-center px-4 text-center">
-          <p className="max-w-[240px] text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('exportQueue.empty')}</p>
+          <p className="max-w-[240px] text-[12px] leading-relaxed text-[var(--text-faint)]">{t('exportQueue.empty')}</p>
         </div>
       )}
       {folder ? (
-        <div className="flex shrink-0 items-center gap-1 border-t border-[var(--border)] px-3 py-1.5 text-[10.5px] text-[var(--text-faint)]">
+        <div className="flex shrink-0 items-center gap-1 border-t border-[var(--border)] px-3 py-1.5 text-[11px] text-[var(--text-faint)]">
           <CircleAlert size={11} className="opacity-0" aria-hidden />
           <span className="min-w-0 flex-1 truncate" title={folder}>{folder}</span>
         </div>

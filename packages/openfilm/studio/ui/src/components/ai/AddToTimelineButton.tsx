@@ -38,8 +38,8 @@ export function AddToTimelineButton({ path, present, busy = false, done = false,
       aria-label={label}
       data-ai-add-timeline=""
       className={compact
-        ? `rounded-md p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 ${className}`
-        : `inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-[var(--border)] px-1.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:cursor-default disabled:opacity-40 ${className}`}
+        ? `rounded-[6px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 ${className}`
+        : `inline-flex h-6 shrink-0 items-center gap-1 rounded-[6px] border border-[var(--border)] px-1.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:cursor-default disabled:opacity-40 ${className}`}
     >
       {busy ? <Loader2 size={compact ? 13 : 12} className="animate-spin" />
         : done ? <Check size={compact ? 13 : 12} />

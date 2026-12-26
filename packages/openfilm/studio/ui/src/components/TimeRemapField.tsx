@@ -372,7 +372,7 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
       aria-checked={checked}
       aria-label={label}
       onClick={onClick}
-      className="flex min-w-0 items-center gap-1.5 rounded-[4px] px-1 py-1 text-left text-[10.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+      className="flex min-w-0 items-center gap-1.5 rounded-[6px] px-1 py-1 text-left text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
     >
       <span aria-hidden className={`flex h-3 w-5 shrink-0 items-center rounded-full p-px transition ${checked ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'}`}>
         <span className={`h-2.5 w-2.5 rounded-full bg-[var(--bg-panel)] shadow-sm transition ${checked ? 'translate-x-2' : ''}`} />
@@ -383,14 +383,14 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
 
   return (
     <div data-time-remap-field="" className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex h-5 items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+      <div className="flex h-5 items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
         <span className="truncate">{labels.title}</span>
         <span className="flex shrink-0 items-center gap-1">
           <span data-time-remap-duration="" className="tabular-nums" title={labels.title}>
             {active && Math.abs(duration - currentDuration) > 0.001 ? `${seconds(currentDuration)} → ${seconds(duration)}` : seconds(duration)}
           </span>
           {active ? (
-            <button type="button" aria-label={labels.reset} title={labels.reset} onClick={reset} className="flex h-5 w-5 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            <button type="button" aria-label={labels.reset} title={labels.reset} onClick={reset} className="flex h-5 w-5 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
               <RotateCcw size={11} aria-hidden />
             </button>
           ) : null}
@@ -400,13 +400,13 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-1">
         {switchButton(remap != null && shown.enable, labels.enable, toggleEnabled)}
         <div className="flex min-w-0 items-center gap-1.5">
-          <label htmlFor={id} className="shrink-0 text-[10.5px] text-[var(--text-muted)]">{labels.interpolation}</label>
+          <label htmlFor={id} className="shrink-0 text-[11px] text-[var(--text-muted)]">{labels.interpolation}</label>
           <select
             id={id}
             aria-label={labels.interpolation}
             value={shown.interpMode}
             onChange={(event) => commitSettings({ interpMode: event.currentTarget.value as ClipTimeRemap['interpMode'] })}
-            className="h-[24px] min-w-0 flex-1 rounded-[4px] border border-[var(--border)] bg-[var(--bg-field)] px-1.5 text-[10.5px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            className="h-[24px] min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-1.5 text-[11px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
           >
             <option value="nearest">{labels.nearest}</option>
             <option value="blend">{labels.blend}</option>
@@ -416,7 +416,7 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
       </div>
       {switchButton(shown.audioFollow, labels.audio, () => commitSettings({ audioFollow: !shown.audioFollow }))}
       {shown.interpMode === 'optical' ? (
-        <p role="note" data-time-remap-optical-fallback="" className="rounded-[4px] bg-[var(--bg-field)] px-1.5 py-1 text-[10px] leading-snug text-[var(--text-muted)]">
+        <p role="note" data-time-remap-optical-fallback="" className="rounded-[6px] bg-[var(--bg-field)] px-1.5 py-1 text-[10px] leading-snug text-[var(--text-muted)]">
           {labels.opticalFallback}
         </p>
       ) : null}
@@ -426,18 +426,18 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
             aria-label={labels.preset}
             value=""
             onChange={(event) => { if (event.currentTarget.value) applyPreset(event.currentTarget.value); }}
-            className="h-[24px] min-w-0 rounded-[4px] border border-[var(--border)] bg-[var(--bg-field)] px-1 text-[10px] text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+            className="h-[24px] min-w-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-1 text-[10px] text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
           >
             <option value="">{labels.choosePreset}</option>
             {TIME_REMAP_PRESETS.map((preset) => <option key={preset.id} value={preset.id} title={preset.description}>{preset.label}</option>)}
           </select>
           <button type="button" data-time-remap-smooth="" aria-label={labels.smooth} title={labels.smooth}
             disabled={shown.keyframes.length < 3} onClick={smooth}
-            className="flex h-[24px] items-center gap-1 rounded-[4px] px-1.5 text-[10px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-30">
+            className="flex h-[24px] items-center gap-1 rounded-[6px] px-1.5 text-[10px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-30">
             <WandSparkles size={10} aria-hidden />{labels.smooth}
           </button>
           <button type="button" data-time-remap-export="" aria-label={labels.exportCurve} title={labels.exportCurve} onClick={exportCurve}
-            className="flex h-[24px] w-6 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="flex h-[24px] w-6 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <Download size={11} aria-hidden />
           </button>
         </div>
@@ -447,19 +447,19 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
         <div className="flex items-center gap-1">
           <button type="button" data-time-remap-copy-curve="" aria-label={labels.copyCurve} title={labels.copyCurve}
             onClick={() => copyRemapToClipboard(shown, sourceLength)}
-            className="flex h-5 min-w-0 flex-1 items-center justify-center gap-1 rounded-[4px] text-[10px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="flex h-5 min-w-0 flex-1 items-center justify-center gap-1 rounded-[6px] text-[10px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <Copy size={10} aria-hidden />{labels.copyCurve}
           </button>
           <button type="button" aria-label={labels.resetPrevious} title={labels.resetPrevious}
             disabled={selectedIndex < 0 || selectedIndex >= shown.keyframes.length - 1}
             onClick={() => resetSegment(selectedIndex - 1)}
-            className="flex h-5 w-6 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-30">
+            className="flex h-5 w-6 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-30">
             <RotateCcw size={10} aria-hidden />
           </button>
           <button type="button" aria-label={labels.resetNext} title={labels.resetNext}
             disabled={selectedIndex < 0 || selectedIndex >= shown.keyframes.length - 1}
             onClick={() => resetSegment(selectedIndex)}
-            className="flex h-5 w-6 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-30">
+            className="flex h-5 w-6 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-30">
             <RotateCcw size={10} aria-hidden className="-scale-x-100" />
           </button>
         </div>
@@ -473,7 +473,7 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
           tabIndex={0}
           aria-label={`${labels.graph}. ${labels.hint}`}
           data-time-remap-graph=""
-          className="h-[104px] w-full touch-none select-none rounded-[5px] bg-[var(--bg-field)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          className="h-[104px] w-full touch-none select-none rounded-[6px] bg-[var(--bg-field)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
           onPointerDown={(event) => {
             if (event.button !== 0 || drag.current) return;
             const position = positionOf(event);
@@ -600,7 +600,7 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
           <div
             role="tooltip"
             data-time-remap-tooltip=""
-            className="pointer-events-none absolute z-10 min-w-[118px] -translate-x-1/2 rounded-[4px] border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-1 text-[10px] leading-relaxed text-[var(--text)] shadow-lg"
+            className="pointer-events-none absolute z-10 min-w-[118px] -translate-x-1/2 rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-1 text-[10px] leading-relaxed text-[var(--text)] shadow-lg"
             style={{
               left: `${Math.max(18, Math.min(82, hover.px / graph.width * 100))}%`,
               top: `${Math.max(0, hover.py / graph.height * 100)}%`,
@@ -611,7 +611,7 @@ export function TimeRemapField({ t, remap, sourceLength, lengthMs, onCommit, onP
           </div>
         ) : null}
       </div>
-      <p className="px-0.5 text-[10.5px] leading-snug text-[var(--text-faint)]">{labels.hint}</p>
+      <p className="px-0.5 text-[11px] leading-snug text-[var(--text-faint)]">{labels.hint}</p>
     </div>
   );
 }

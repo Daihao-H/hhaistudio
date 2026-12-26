@@ -102,10 +102,10 @@ function New({ actions }: { actions: CaptionsActions }) {
         <Notice text={speechAuto ? t('assetDrawer.captionsAutoOn').replace('{track}', speechTrack) : t('assetDrawer.captionsAutoOff').replace('{track}', speechTrack)} />
       ) : null}
       <Field label={t('assetDrawer.captionsSource')}>
-        <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-md bg-[var(--bg-field)] p-0.5">
+        <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-[6px] bg-[var(--bg-field)] p-0.5">
           {(['speech', 'file'] as const).map((id) => (
             <button key={id} type="button" role="radio" aria-checked={source === id} onClick={() => setSource(id)}
-              className={`h-7 rounded-[5px] text-[12px] font-medium ${source === id ? 'bg-[var(--bg-picked)] text-[var(--accent)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+              className={`h-7 rounded-[6px] text-[12px] font-medium ${source === id ? 'bg-[var(--bg-picked)] text-[var(--accent)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
               {t(id === 'speech' ? 'assetDrawer.captionsFromSpeech' : 'assetDrawer.captionsFromFile')}
             </button>
           ))}
@@ -117,12 +117,12 @@ function New({ actions }: { actions: CaptionsActions }) {
             {/* what has its words already: nothing to choose, used as it is */}
             {ready.length ? (
               <Field label={t('assetDrawer.captionsReady')} note={t('assetDrawer.captionsReadyNote')}>
-                <div data-captions-ready="" className="flex flex-col overflow-hidden rounded-md bg-[var(--bg-field)] py-0.5">
+                <div data-captions-ready="" className="flex flex-col overflow-hidden rounded-[6px] bg-[var(--bg-field)] py-0.5">
                   {ready.map((h) => (
                     <div key={h.clipId} className="flex h-7 items-center gap-2 px-2.5 text-[12px]">
                       <CcMark className="shrink-0 text-[var(--accent)]" />
                       <span className="min-w-0 flex-1 truncate text-[var(--text)]">{h.name}</span>
-                      <span className="shrink-0 tabular-nums text-[10.5px] text-[var(--text-faint)]">{mmss(h.startMs)}–{mmss(h.endMs)}</span>
+                      <span className="shrink-0 tabular-nums text-[11px] text-[var(--text-faint)]">{mmss(h.startMs)}–{mmss(h.endMs)}</span>
                     </div>
                   ))}
                 </div>
@@ -131,7 +131,7 @@ function New({ actions }: { actions: CaptionsActions }) {
             {/* what would have to be heard first: only what is ticked, here or on its clip */}
             <Field label={t('assetDrawer.captionsWanting')} note={wanting.length ? t('assetDrawer.captionsWantingNote') : undefined}>
               {wanting.length ? (
-                <div data-captions-wanting="" className="flex flex-col overflow-hidden rounded-md bg-[var(--bg-field)]">
+                <div data-captions-wanting="" className="flex flex-col overflow-hidden rounded-[6px] bg-[var(--bg-field)]">
                   {wanting.map((h) => {
                     const on = picked.has(h.clipId);
                     return (
@@ -139,12 +139,12 @@ function New({ actions }: { actions: CaptionsActions }) {
                         className="flex h-8 items-center gap-2 px-2.5 text-left text-[12px] hover:bg-[var(--bg-hover)]">
                         <Box on={on} />
                         <span className="min-w-0 flex-1 truncate text-[var(--text)]">{h.name}</span>
-                        <span className="shrink-0 tabular-nums text-[10.5px] text-[var(--text-faint)]">{mmss(h.startMs)}–{mmss(h.endMs)}</span>
+                        <span className="shrink-0 tabular-nums text-[11px] text-[var(--text-faint)]">{mmss(h.startMs)}–{mmss(h.endMs)}</span>
                       </button>
                     );
                   })}
                 </div>
-              ) : <p className="text-[11.5px] text-[var(--text-faint)]">{t('assetDrawer.captionsNoneWanting')}</p>}
+              ) : <p className="text-[12px] text-[var(--text-faint)]">{t('assetDrawer.captionsNoneWanting')}</p>}
             </Field>
           </>
         ) : <p className="text-[12px] text-[var(--text-faint)]">{t('assetDrawer.captionsNoSpeech')}</p>
@@ -154,7 +154,7 @@ function New({ actions }: { actions: CaptionsActions }) {
             onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }}
             onDragLeave={() => setOver(false)}
             onDrop={(e) => { e.preventDefault(); setOver(false); const f = fileOf(e.dataTransfer.files); if (f) setFile(f); }}
-            className={`flex flex-col items-center gap-2 rounded-md border border-dashed px-3 py-5 ${over ? 'border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]' : 'border-[var(--border-strong)]'}`}
+            className={`flex flex-col items-center gap-2 rounded-[6px] border border-dashed px-3 py-5 ${over ? 'border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]' : 'border-[var(--border-strong)]'}`}
           >
             <FileText size={20} strokeWidth={1.6} className={file ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'} />
             {file ? <span data-captions-file="" className="max-w-full truncate text-[12px] text-[var(--text)]">{file.name}</span> : null}
@@ -167,7 +167,7 @@ function New({ actions }: { actions: CaptionsActions }) {
       )}
       {/* what is made: each its own track */}
       <Field label={t('assetDrawer.captionsMakeWhat')}>
-        <div className="flex flex-col overflow-hidden rounded-md bg-[var(--bg-field)]">
+        <div className="flex flex-col overflow-hidden rounded-[6px] bg-[var(--bg-field)]">
           <Tick on={original} onClick={() => setOriginal(!original)} label={t('assetDrawer.captionsOriginal')} where={into} />
           <Tick on={translating} onClick={() => setTranslate(translating ? null : language)} label={t('assetDrawer.captionsTranslated')} where={t('assetDrawer.captionsIntoNew')}>
             <div className="w-[108px]" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -183,12 +183,12 @@ function New({ actions }: { actions: CaptionsActions }) {
       ) : null}
       <div className="flex flex-col gap-1.5">
         <button type="button" data-captions-go="" disabled={making || !has || (!original && !translating)} onClick={go}
-          className="h-8 rounded-md bg-[var(--primary)] text-[12.5px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">
+          className="h-8 rounded-[6px] bg-[var(--primary)] text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">
           {making ? t('timeline.captionsMaking') : t('assetDrawer.captionsGo')}
         </button>
         {plan && has ? <p data-captions-plan="" className="text-[11px] leading-relaxed text-[var(--text-faint)]">{plan}</p> : null}
       </div>
-      <button type="button" onClick={actions.addOne} className="self-start text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)] hover:underline">
+      <button type="button" onClick={actions.addOne} className="self-start text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] hover:underline">
         {actions.captionTrack ? t('assetDrawer.captionsAddOneOn').replace('{track}', actions.captionTrack) : t('assetDrawer.captionsAddOne')}
       </button>
     </div>
@@ -197,7 +197,7 @@ function New({ actions }: { actions: CaptionsActions }) {
 
 function Box({ on }: { on: boolean }) {
   return (
-    <span className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[3px] ${on ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'shadow-[inset_0_0_0_1px_var(--border-strong)]'}`}>
+    <span className={`grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[6px] ${on ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'shadow-[inset_0_0_0_1px_var(--border-strong)]'}`}>
       {on ? <Check size={10} strokeWidth={3} /> : null}
     </span>
   );
@@ -211,7 +211,7 @@ function Tick({ on, onClick, label, where, children }: { on: boolean; onClick: (
       <Box on={on} />
       <span className="shrink-0 text-[var(--text)]">{label}</span>
       {children}
-      <span className="ml-auto shrink-0 text-[10.5px] text-[var(--text-faint)]">{where}</span>
+      <span className="ml-auto shrink-0 text-[11px] text-[var(--text-faint)]">{where}</span>
     </div>
   );
 }
@@ -229,7 +229,7 @@ function Field({ label, note, children }: { label: string; note?: string; childr
 /** A line over the form: how the captions stand, or why something is not done and where to change that. */
 function Notice({ text, warn, action }: { text: string; warn?: boolean; action?: { label: string; run: () => void } }) {
   return (
-    <div role="status" className={`flex items-start gap-2 rounded-md bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed ${warn ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}>
+    <div role="status" className={`flex items-start gap-2 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed ${warn ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}>
       <span className="min-w-0 flex-1">{text}</span>
       {action ? <button type="button" onClick={action.run} className="shrink-0 font-medium text-[var(--accent)] hover:underline">{action.label}</button> : null}
     </div>
@@ -239,7 +239,7 @@ function Notice({ text, warn, action }: { text: string; warn?: boolean; action?:
 function Quiet({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
   return (
     <button type="button" onClick={onClick}
-      className="h-8 shrink-0 rounded-md bg-[var(--bg-raised)] px-3 text-[12.5px] font-medium text-[var(--text)] shadow-[inset_0_0_0_1px_var(--border)] transition hover:bg-[var(--bg-hover)]">
+      className="h-8 shrink-0 rounded-[6px] bg-[var(--bg-raised)] px-3 text-[13px] font-medium text-[var(--text)] shadow-[inset_0_0_0_1px_var(--border)] transition hover:bg-[var(--bg-hover)]">
       {children}
     </button>
   );

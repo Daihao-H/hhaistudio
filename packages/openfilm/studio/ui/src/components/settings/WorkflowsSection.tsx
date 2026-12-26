@@ -184,7 +184,7 @@ export function WorkflowsSection({ projectId }: { projectId?: string }) {
     <SettingsPage note={t('settings.workflows.note')}>
       <SettingsGroup title={t('settings.workflows.mine')} footnote={t('settings.workflows.mineHint')}>
         {!hasProject ? (
-          <p role="status" data-workflows-need-project="" className="rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+          <p role="status" data-workflows-need-project="" className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-3 py-2 text-[13px] leading-relaxed text-[var(--text-muted)]">
             {t('settings.workflows.needProject')}
           </p>
         ) : null}

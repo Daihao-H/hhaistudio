@@ -26,7 +26,7 @@ export function CanvasModal({ onClose, side, children, label }: {
   return createPortal(
     <div className="cv-fade fixed inset-0 z-[300] flex items-center justify-center bg-black/50 p-6" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div role="dialog" aria-label={label}
-        className="cv-grow relative flex h-[min(780px,calc(100vh-48px))] w-[min(1200px,calc(100vw-48px))] overflow-hidden rounded-[24px] bg-[var(--cv-modal)] text-[var(--cv-ink)] shadow-[var(--cv-float-shadow)]">
+        className="cv-grow relative flex h-[min(780px,calc(100vh-48px))] w-[min(1200px,calc(100vw-48px))] overflow-hidden rounded-[16px] bg-[var(--cv-modal)] text-[var(--cv-ink)] shadow-[var(--cv-float-shadow)]">
         {side ? <aside className="flex w-[180px] shrink-0 flex-col border-r !border-[var(--cv-float-line)] px-2 py-4">{side}</aside> : null}
         <div className="flex min-w-0 flex-1 flex-col">{children}</div>
         <button type="button" aria-label={t('canvas.outline.close')} onClick={onClose}
@@ -41,7 +41,7 @@ export function CanvasModal({ onClose, side, children, label }: {
 export function SideItem({ icon, label, on, onClick }: { icon: React.ReactNode; label: string; on: boolean; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick}
-      className={`flex h-9 w-full items-center gap-2 rounded-[12px] px-3 text-left text-[13px] transition ${on ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)]' : 'text-[var(--cv-ink-2)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]'}`}>
+      className={`flex h-9 w-full items-center gap-2 rounded-[16px] px-3 text-left text-[13px] transition ${on ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)]' : 'text-[var(--cv-ink-2)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]'}`}>
       <span className="shrink-0">{icon}</span><span className="truncate">{label}</span>
     </button>
   );
@@ -53,7 +53,7 @@ export function TopTabs<T extends string>({ tabs, on, onPick }: { tabs: Array<[T
     <div className="flex items-center gap-4">
       {tabs.map(([key, label]) => (
         <button key={key} type="button" onClick={() => onPick(key)}
-          className={`text-[14px] font-medium transition ${key === on ? 'text-[var(--cv-ink)]' : 'text-[var(--cv-ink-3)] hover:text-[var(--cv-ink-2)]'}`}>{label}</button>
+          className={`text-[13px] font-medium transition ${key === on ? 'text-[var(--cv-ink)]' : 'text-[var(--cv-ink-3)] hover:text-[var(--cv-ink-2)]'}`}>{label}</button>
       ))}
     </div>
   );
@@ -63,7 +63,7 @@ export function TopTabs<T extends string>({ tabs, on, onPick }: { tabs: Array<[T
 export function Chip({ label, count, on, onClick }: { label: string; count?: number; on: boolean; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick}
-      className={`flex h-7 items-center gap-1 rounded-[8px] px-2.5 text-[12.5px] transition ${on ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)]' : 'text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)]'}`}>
+      className={`flex h-7 items-center gap-1 rounded-[8px] px-2.5 text-[13px] transition ${on ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)]' : 'text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)]'}`}>
       {label}{count !== undefined ? <span className="text-[var(--cv-ink-3)]">{count}</span> : null}
     </button>
   );
@@ -117,7 +117,7 @@ export function HistoryModal({ projectId, uploads, onAdd, onClose }: {
         </>
       )}>
       <div className="flex items-center gap-4 px-5 pt-5">
-        {part === 'made' ? <TopTabs tabs={[['project', t('canvas.history.thisProject')], ['all', t('canvas.history.allProjects')]]} on={scope} onPick={setScope} /> : <span className="text-[14px] font-medium">{t('canvas.history.uploaded')}</span>}
+        {part === 'made' ? <TopTabs tabs={[['project', t('canvas.history.thisProject')], ['all', t('canvas.history.allProjects')]]} on={scope} onPick={setScope} /> : <span className="text-[13px] font-medium">{t('canvas.history.uploaded')}</span>}
       </div>
       <div className="flex items-center gap-1 px-4 pt-3">
         {(['all', 'image', 'audio', 'video'] as const).map((f) => <Chip key={f} label={t(`canvas.history.kinds.${f}`)} count={counts[f]} on={filter === f} onClick={() => setFilter(f)} />)}
@@ -129,7 +129,7 @@ export function HistoryModal({ projectId, uploads, onAdd, onClose }: {
               <button key={item.key} type="button" onClick={() => { void add(item); }} disabled={busy !== null}
                 title={[item.made?.prompt, item.made?.projectName].filter(Boolean).join('\n') || item.path}
                 className="group/item flex flex-col gap-1.5 text-left disabled:opacity-60">
-                <span className="relative block aspect-square w-full overflow-hidden rounded-[12px] bg-[var(--cv-card)] ring-1 ring-[var(--cv-float-line)] transition group-hover/item:ring-[var(--cv-ring)]">
+                <span className="relative block aspect-square w-full overflow-hidden rounded-[16px] bg-[var(--cv-card)] ring-1 ring-[var(--cv-float-line)] transition group-hover/item:ring-[var(--cv-ring)]">
                   {item.media === 'image' && item.url ? <img src={item.url} alt="" loading="lazy" className="h-full w-full object-cover" />
                     : item.media === 'video' && item.url ? <video src={item.url} muted preload="metadata" className="h-full w-full object-cover" />
                       : <span className="flex h-full w-full items-center justify-center text-[var(--cv-label)]"><AudioLines size={28} /></span>}
@@ -236,7 +236,7 @@ export function MaterialLibrary({ kind, onPick, onClose }: {
     <CanvasModal label={t(`canvas.library.${kind}`)} onClose={onClose}>
       <style>{EFFECT_CSS}</style>
       <div className="flex items-center gap-3 px-5 pr-16 pt-4">
-        <div className="flex items-center gap-0.5 rounded-[10px] bg-[var(--cv-chip)] p-0.5">
+        <div className="flex items-center gap-0.5 rounded-[8px] bg-[var(--cv-chip)] p-0.5">
           {(['all', 'fav', 'recent'] as const).map((key) => (
             <button key={key} type="button" onClick={() => setTab(key)}
               className={`h-8 rounded-[8px] px-3 text-[13px] transition ${tab === key ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)]' : 'text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)]'}`}>
@@ -244,7 +244,7 @@ export function MaterialLibrary({ kind, onPick, onClose }: {
             </button>
           ))}
         </div>
-        <label className="flex h-9 w-[min(320px,40%)] items-center gap-2 rounded-[10px] bg-[var(--cv-chip)] px-3 text-[var(--cv-ink-3)]">
+        <label className="flex h-9 w-[min(320px,40%)] items-center gap-2 rounded-[8px] bg-[var(--cv-chip)] px-3 text-[var(--cv-ink-3)]">
           <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t(`canvas.library.search.${kind}`)}
             className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-ink-3)]" />
           <Search size={14} />
@@ -263,10 +263,10 @@ export function MaterialLibrary({ kind, onPick, onClose }: {
               return (
                 <div key={item.id} className="group/card relative flex flex-col gap-1.5">
                   <button type="button" onClick={() => { noteUsed(kind, item.id); onPick(item); }} title={item.words}
-                    className="relative block aspect-[4/5] w-full overflow-hidden rounded-[12px] ring-1 ring-[var(--cv-float-line)] transition hover:ring-[var(--cv-ring)]">
+                    className="relative block aspect-[4/5] w-full overflow-hidden rounded-[16px] ring-1 ring-[var(--cv-float-line)] transition hover:ring-[var(--cv-ring)]">
                     {kind === 'effects' ? <EffectScene look={item.look} /> : (
                       <span className="flex h-full w-full flex-col justify-end p-3 text-left" style={{ background: `linear-gradient(150deg, ${a} 0%, ${b} 100%)` }}>
-                        <span className="line-clamp-4 text-[11.5px] leading-snug text-white/85 [text-shadow:0_1px_2px_rgba(0,0,0,0.5)]">{item.words}</span>
+                        <span className="line-clamp-4 text-[12px] leading-snug text-white/85 [text-shadow:0_1px_2px_rgba(0,0,0,0.5)]">{item.words}</span>
                       </span>
                     )}
                   </button>
@@ -276,7 +276,7 @@ export function MaterialLibrary({ kind, onPick, onClose }: {
                     <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
                   </button>
                   <span className="truncate px-0.5 text-[13px] text-[var(--cv-ink)]">{nameOf(item)}</span>
-                  <span className="-mt-1 truncate px-0.5 text-[11.5px] text-[var(--cv-ink-3)]">{t(`canvas.library.groups.${item.group}`)}</span>
+                  <span className="-mt-1 truncate px-0.5 text-[12px] text-[var(--cv-ink-3)]">{t(`canvas.library.groups.${item.group}`)}</span>
                 </div>
               );
             })}
@@ -337,7 +337,7 @@ export function CharacterLibrary({ projectId, forNode, assets, onUse, onGenerate
       setStep(null); setChosen([]); setName(''); setAbout(''); load();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
-  const field = 'w-full rounded-[10px] bg-[var(--cv-chip)] px-3 py-2 text-[13px] text-[var(--cv-ink)] outline-none ring-1 ring-transparent focus:ring-[var(--cv-ring)] placeholder:text-[var(--cv-ink-3)]';
+  const field = 'w-full rounded-[8px] bg-[var(--cv-chip)] px-3 py-2 text-[13px] text-[var(--cv-ink)] outline-none ring-1 ring-transparent focus:ring-[var(--cv-ring)] placeholder:text-[var(--cv-ink-3)]';
   const primary = 'flex h-9 items-center gap-1.5 rounded-full border border-[var(--generate-border)] bg-[var(--generate-bg)] px-4 text-[13px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:opacity-40';
   const secondary = 'flex h-9 items-center gap-1.5 rounded-full bg-[var(--cv-chip)] px-4 text-[13px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-float-hover)] disabled:opacity-40';
   if (step === 'generate' || step === 'name' || step === 'edit') {
@@ -351,7 +351,7 @@ export function CharacterLibrary({ projectId, forNode, assets, onUse, onGenerate
           <div className="text-[22px] font-semibold">{t(step === 'generate' ? 'canvas.characters.newTitle' : step === 'edit' ? 'canvas.characters.edit' : 'canvas.characters.nameTitle')}</div>
           {step === 'name' ? (
             <div className="flex gap-2 overflow-x-auto pb-1">
-              {chosen.map((path) => { const a = assets.find((x) => x.path === path); return a ? <img key={path} src={a.url} alt="" className="h-24 w-24 shrink-0 rounded-[10px] object-cover" /> : null; })}
+              {chosen.map((path) => { const a = assets.find((x) => x.path === path); return a ? <img key={path} src={a.url} alt="" className="h-24 w-24 shrink-0 rounded-[8px] object-cover" /> : null; })}
             </div>
           ) : null}
           <input autoFocus value={editing ? name || current!.name : name} onChange={(event) => setName(event.target.value)} placeholder={t('canvas.characters.name')} className={field} />
@@ -386,7 +386,7 @@ export function CharacterLibrary({ projectId, forNode, assets, onUse, onGenerate
     <CanvasModal label={t('canvas.characters.title')} onClose={onClose}>
       <div className="flex items-center gap-4 px-5 pr-16 pt-5">
         <TopTabs tabs={[['mine', t('canvas.characters.mine')]]} on="mine" onPick={() => {}} />
-        <label className="ml-auto flex h-8 w-[220px] items-center gap-2 rounded-[10px] bg-[var(--cv-chip)] px-3 text-[var(--cv-ink-3)]">
+        <label className="ml-auto flex h-8 w-[220px] items-center gap-2 rounded-[8px] bg-[var(--cv-chip)] px-3 text-[var(--cv-ink-3)]">
           <Search size={14} />
           <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('canvas.characters.search')}
             className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-ink-3)]" />
@@ -401,7 +401,7 @@ export function CharacterLibrary({ projectId, forNode, assets, onUse, onGenerate
                 const on = chosen.includes(a.path);
                 return (
                   <button key={a.path} type="button" onClick={() => setChosen((c) => (on ? c.filter((p) => p !== a.path) : [...c, a.path]))}
-                    className={`relative aspect-square overflow-hidden rounded-[12px] ring-2 transition ${on ? 'ring-[var(--cv-edge-lit)]' : 'ring-transparent hover:ring-[var(--cv-ring)]'}`}>
+                    className={`relative aspect-square overflow-hidden rounded-[16px] ring-2 transition ${on ? 'ring-[var(--cv-edge-lit)]' : 'ring-transparent hover:ring-[var(--cv-ring)]'}`}>
                     <img src={a.url} alt="" loading="lazy" className="h-full w-full object-cover" />
                     {on ? <span className="absolute right-1.5 top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--cv-edge-lit)] px-1 text-[11px] text-white">{chosen.indexOf(a.path) + 1}</span> : null}
                   </button>
@@ -415,7 +415,7 @@ export function CharacterLibrary({ projectId, forNode, assets, onUse, onGenerate
             {shown.map((c) => (
               <button key={c.id} type="button" onClick={() => setPicked(picked === c.id ? null : c.id)} onDoubleClick={() => { onUse(c); onClose(); }}
                 className="group/char flex flex-col items-center gap-2 text-left">
-                <span className={`relative block aspect-[3/4] w-full overflow-hidden rounded-[14px] bg-[var(--cv-card)] ring-2 transition ${picked === c.id ? 'ring-[var(--cv-ink)]' : 'ring-transparent group-hover/char:ring-[var(--cv-ring)]'}`}>
+                <span className={`relative block aspect-[3/4] w-full overflow-hidden rounded-[16px] bg-[var(--cv-card)] ring-2 transition ${picked === c.id ? 'ring-[var(--cv-ink)]' : 'ring-transparent group-hover/char:ring-[var(--cv-ring)]'}`}>
                   {cover(c) ? <img src={cover(c)} alt="" className="h-full w-full object-cover" /> : null}
                   <span className="absolute bottom-1.5 right-1.5 rounded-[6px] bg-black/60 px-1.5 text-[11px] text-white">{c.pictures.length}</span>
                 </span>
@@ -444,7 +444,7 @@ export function CharacterLibrary({ projectId, forNode, assets, onUse, onGenerate
             <div className="relative">
               <button type="button" className={current ? secondary : primary} onClick={() => setStep(step === 'menu' ? null : 'menu')}><UserPlus size={14} />{t('canvas.characters.create')}</button>
               {step === 'menu' ? (
-                <div className={`absolute bottom-11 w-[200px] rounded-[12px] bg-[var(--cv-float)] p-1 text-[var(--cv-ink)] shadow-[var(--cv-float-shadow)] ${current ? 'left-0' : 'left-1/2 -translate-x-1/2'}`}>
+                <div className={`absolute bottom-11 w-[200px] rounded-[16px] bg-[var(--cv-float)] p-1 text-[var(--cv-ink)] shadow-[var(--cv-float-shadow)] ${current ? 'left-0' : 'left-1/2 -translate-x-1/2'}`}>
                   <button type="button" className="flex h-9 w-full items-center gap-2 rounded-[8px] px-2 text-[13px] hover:bg-[var(--cv-float-hover)]" onClick={() => { setName(''); setAbout(''); setStep('generate'); }}><Sparkles size={14} />{t('canvas.characters.generateNew')}</button>
                   <button type="button" className="flex h-9 w-full items-center gap-2 rounded-[8px] px-2 text-[13px] hover:bg-[var(--cv-float-hover)]" onClick={() => { void onImport().then((paths) => { if (paths.length) { setChosen(paths); setName(''); setAbout(''); setStep('name'); } else setStep(null); }); }}><Upload size={14} />{t('canvas.characters.fromComputer')}</button>
                   <button type="button" className="flex h-9 w-full items-center gap-2 rounded-[8px] px-2 text-[13px] hover:bg-[var(--cv-float-hover)]" onClick={() => { setChosen([]); setStep('import'); }}><ImageIcon size={14} />{t('canvas.characters.fromAssets')}</button>

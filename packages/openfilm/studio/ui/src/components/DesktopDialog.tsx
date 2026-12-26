@@ -149,7 +149,7 @@ export function DesktopDialog({ open, onClose }: { open: boolean; onClose: () =>
         role="dialog"
         aria-modal="true"
         aria-labelledby="desktop-title"
-        className="relative grid max-h-[calc(100vh-32px)] w-full max-w-[1040px] overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--bg-topbar-popover)] shadow-[0_32px_80px_-24px_rgba(0,0,0,0.6)] md:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)]"
+        className="relative grid max-h-[calc(100vh-32px)] w-full max-w-[1040px] overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-topbar-popover)] shadow-[0_32px_80px_-24px_rgba(0,0,0,0.6)] md:grid-cols-[minmax(0,0.72fr)_minmax(0,1.28fr)]"
       >
         <button
           type="button"
@@ -170,7 +170,7 @@ export function DesktopDialog({ open, onClose }: { open: boolean; onClose: () =>
             <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
               {AGENTS.map(({ id, name }) => (
                 <Tooltip key={id} label={name}>
-                  <span aria-label={name} className="flex h-8 w-8 items-center justify-center rounded-[9px] border border-white/10 bg-white/[0.06] transition hover:border-white/25 hover:bg-white/[0.12]">
+                  <span aria-label={name} className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-white/10 bg-white/[0.06] transition hover:border-white/25 hover:bg-white/[0.12]">
                     <ProviderMark id={id} size={15} />
                   </span>
                 </Tooltip>
@@ -185,12 +185,12 @@ export function DesktopDialog({ open, onClose }: { open: boolean; onClose: () =>
           <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-5 pt-7 md:px-8">
             <div className="flex items-center gap-2 text-[var(--text-muted)]">
               <BrandLogo size={14} />
-              <span className="text-[11.5px] font-medium uppercase tracking-[0.1em]">{t('desktop.title')}</span>
+              <span className="text-[12px] font-medium uppercase tracking-[0.1em]">{t('desktop.title')}</span>
             </div>
             <h2 id="desktop-title" className="mt-3 pr-8 text-[24px] font-semibold leading-[1.2] tracking-[-0.015em] text-[var(--text)]">
               {t('desktop.tagline')}
             </h2>
-            <p className="mt-2.5 text-[13.5px] leading-relaxed text-[var(--text-muted)]">{t('desktop.intro')}</p>
+            <p className="mt-2.5 text-[13px] leading-relaxed text-[var(--text-muted)]">{t('desktop.intro')}</p>
 
             <ul className="mt-6 grid gap-x-6 gap-y-5 sm:grid-cols-2">
               {FEATURES.map(({ key, icon }) => (
@@ -202,9 +202,9 @@ export function DesktopDialog({ open, onClose }: { open: boolean; onClose: () =>
                     >
                       {icon}
                     </span>
-                    <span className="min-w-0 text-[13.5px] font-medium leading-snug text-[var(--text)]">{t(`desktop.features.${key}.title`)}</span>
+                    <span className="min-w-0 text-[13px] font-medium leading-snug text-[var(--text)]">{t(`desktop.features.${key}.title`)}</span>
                   </span>
-                  <span className="mt-1.5 block text-[12.5px] leading-relaxed text-[var(--text-muted)]">{t(`desktop.features.${key}.body`)}</span>
+                  <span className="mt-1.5 block text-[13px] leading-relaxed text-[var(--text-muted)]">{t(`desktop.features.${key}.body`)}</span>
                 </li>
               ))}
             </ul>
@@ -222,7 +222,7 @@ export function DesktopDialog({ open, onClose }: { open: boolean; onClose: () =>
                 ref={download}
                 type="button"
                 onClick={() => void openDownload()}
-                className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--primary)] px-5 text-[13.5px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]"
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--primary)] px-5 text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]"
               >
                 {system ? (
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden><path d={system === 'mac' ? APPLE : WINDOWS} /></svg>
@@ -246,7 +246,7 @@ export function DesktopDialog({ open, onClose }: { open: boolean; onClose: () =>
 function AppPicture() {
   const t = useT();
   return (
-    <div aria-hidden className="w-full overflow-hidden rounded-[12px] border border-white/10 bg-[var(--bg-app)] shadow-[0_24px_48px_-20px_rgba(0,0,0,0.7)]">
+    <div aria-hidden className="w-full overflow-hidden rounded-[16px] border border-white/10 bg-[var(--bg-app)] shadow-[0_24px_48px_-20px_rgba(0,0,0,0.7)]">
       {/* the window's top bar */}
       <div className="flex h-[22px] items-center gap-[5px] border-b border-[var(--border)] px-2.5">
         <span className="h-[7px] w-[7px] rounded-full bg-[#ff5f57]" />
@@ -258,7 +258,7 @@ function AppPicture() {
         <div className="flex min-w-0 flex-col gap-[5px]">
           <div className="flex aspect-[16/10] items-center justify-center rounded-[6px] bg-[var(--bg-raised)]">
             <div
-              className="flex aspect-video w-[78%] flex-col justify-end rounded-[4px] p-[8%]"
+              className="flex aspect-video w-[78%] flex-col justify-end rounded-[6px] p-[8%]"
               style={{ background: 'linear-gradient(135deg, #5ecb92, #7fd3e4)' }}
             >
               <span className="openfilm-desktop-pulse h-[7px] w-[58%] rounded-full bg-white/90" />
@@ -268,14 +268,14 @@ function AppPicture() {
           <div className="relative rounded-[6px] bg-[var(--bg-raised)] px-[6px] py-[7px]">
             <div className="flex flex-col gap-[4px]">
               <div className="flex gap-[3px]">
-                <span className="h-[10px] w-[30%] rounded-[2px] bg-white/[0.13]" />
-                <span className="openfilm-desktop-pulse h-[10px] w-[28%] rounded-[2px] outline outline-[1.5px] outline-offset-[1px]" style={{ background: 'color-mix(in srgb, var(--accent) 45%, transparent)', outlineColor: 'var(--accent)' }} />
-                <span className="h-[10px] w-[34%] rounded-[2px] bg-white/[0.13]" />
+                <span className="h-[10px] w-[30%] rounded-[6px] bg-white/[0.13]" />
+                <span className="openfilm-desktop-pulse h-[10px] w-[28%] rounded-[6px] outline outline-[1.5px] outline-offset-[1px]" style={{ background: 'color-mix(in srgb, var(--accent) 45%, transparent)', outlineColor: 'var(--accent)' }} />
+                <span className="h-[10px] w-[34%] rounded-[6px] bg-white/[0.13]" />
               </div>
               <div className="flex gap-[3px] pl-[18%]">
-                <span className="h-[10px] w-[48%] rounded-[2px] bg-[color-mix(in_srgb,#66d8b8_40%,transparent)]" />
+                <span className="h-[10px] w-[48%] rounded-[6px] bg-[color-mix(in_srgb,#66d8b8_40%,transparent)]" />
               </div>
-              <span className="h-[8px] w-[92%] rounded-[2px] bg-[color-mix(in_srgb,var(--clip-audio)_90%,transparent)]" />
+              <span className="h-[8px] w-[92%] rounded-[6px] bg-[color-mix(in_srgb,var(--clip-audio)_90%,transparent)]" />
             </div>
             <span className="openfilm-desktop-playhead absolute bottom-[4px] top-[3px] w-[1.5px] rounded-full bg-[var(--tl-playhead)]" />
           </div>
@@ -284,15 +284,15 @@ function AppPicture() {
         <div className="flex min-w-0 flex-col gap-[6px] rounded-[6px] bg-[var(--bg-raised)] p-[6px]">
           <div className="ml-auto max-w-[96%] rounded-[6px] bg-[var(--bg-field)] px-[6px] py-[5px]">
             <span
-              className="openfilm-desktop-pulse mb-[4px] inline-flex max-w-full items-center truncate rounded-[3px] px-[4px] py-[1px] text-[7.5px] font-medium leading-tight"
+              className="openfilm-desktop-pulse mb-[4px] inline-flex max-w-full items-center truncate rounded-[6px] px-[4px] py-[1px] text-[10px] font-medium leading-tight"
               style={{ background: 'color-mix(in srgb, var(--accent) 18%, transparent)', color: 'var(--accent)', boxShadow: 'inset 0 0 0 1px var(--accent)' }}
             >
               {t('desktop.picture.clip')}
             </span>
-            <span className="block text-[8px] leading-snug text-[var(--text)]">{t('desktop.picture.ask')}</span>
+            <span className="block text-[10px] leading-snug text-[var(--text)]">{t('desktop.picture.ask')}</span>
           </div>
-          <div className="max-w-[96%] text-[8px] leading-snug text-[var(--text-muted)]">{t('desktop.picture.reply')}</div>
-          <div className="mt-auto h-[18px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-field)]" />
+          <div className="max-w-[96%] text-[10px] leading-snug text-[var(--text-muted)]">{t('desktop.picture.reply')}</div>
+          <div className="mt-auto h-[18px] rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)]" />
         </div>
       </div>
     </div>

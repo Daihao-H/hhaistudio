@@ -32,7 +32,7 @@ export function SoloButton({ on, onToggle }: { on: boolean; onToggle: (only: boo
           e.currentTarget.blur();
           onToggle(e.altKey);
         }}
-        className="flex h-full w-full items-center justify-center rounded-[4px] outline-none transition-colors hover:bg-[var(--bg-hover)]"
+        className="flex h-full w-full items-center justify-center rounded-[6px] outline-none transition-colors hover:bg-[var(--bg-hover)]"
       >
         {/* the letter alone, as the head's other switches: muted at rest, the accent when on */}
         <span
@@ -133,7 +133,7 @@ export function TrackLevelBar({ levels }: { levels?: () => MixSamples | null }) 
       data-level-scope="program"
       aria-label={t('editorTools.trackLevel')}
       title={t('editorTools.trackLevelHint')}
-      className="pointer-events-none relative self-stretch w-[6px] shrink-0 overflow-hidden rounded-[2px] bg-[var(--bg-field)]"
+      className="pointer-events-none relative self-stretch w-[6px] shrink-0 overflow-hidden rounded-[6px] bg-[var(--bg-field)]"
     >
       <span className="absolute inset-x-0 bottom-0 bg-[var(--warn)]/60" style={{ height: 'calc(var(--level-peak, 0) * 100%)' }} />
       <span className="absolute inset-x-0 bottom-0 bg-[var(--accent)]" style={{ height: 'calc(var(--level-rms, 0) * 100%)' }} />
@@ -154,7 +154,7 @@ export function TrackPatchMark({ side }: { side: 'video' | 'audio' }) {
         data-lane-patch={side}
         aria-label={label}
         title={label}
-        className="pointer-events-none flex h-full w-full items-center justify-center text-[9px] font-semibold leading-none text-[var(--accent)] self-stretch"
+        className="pointer-events-none flex h-full w-full items-center justify-center text-[10px] font-semibold leading-none text-[var(--accent)] self-stretch"
       >
         {side === 'audio' ? 'A' : 'V'}
       </span>

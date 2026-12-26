@@ -164,16 +164,16 @@ export function CommandPalette({ open, onClose, commands, computer = null, onImp
     <div data-command-palette-backdrop className="fixed inset-0 z-[320] flex items-start justify-center bg-black/35 pt-[10vh]"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div role="dialog" aria-modal="true" aria-label={t('commandPalette.title')} data-command-palette
-        className="w-[min(680px,calc(100vw-32px))] overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-2xl"
+        className="w-[min(680px,calc(100vw-32px))] overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-2xl"
         onKeyDown={onKeyDown}>
         <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2.5">
           <Search size={15} className="shrink-0 text-[var(--text-muted)]" />
           <input ref={input} data-command-palette-input autoFocus value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t('commandPalette.placeholder')} aria-label={t('commandPalette.placeholder')}
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]" />
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]" />
           {busy ? <Loader2 size={13} className="shrink-0 animate-spin text-[var(--text-faint)]" /> : null}
-          <kbd className="shrink-0 rounded border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-faint)]">Esc</kbd>
+          <kbd className="shrink-0 rounded-[6px] border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--text-faint)]">Esc</kbd>
         </div>
 
         {/* 三类各多少：默认全开，关掉的一类不列 */}
@@ -185,7 +185,7 @@ export function CommandPalette({ open, onClose, commands, computer = null, onImp
               return (
                 <button key={kind} type="button" data-palette-kind={kind} aria-pressed={on}
                   onClick={() => setKinds((was) => toggleSearchKind(was, kind))}
-                  className={`inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11.5px] transition ${on ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
+                  className={`inline-flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[12px] transition ${on ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
                   <Icon size={12} />{t(`media.filter_${kind}`)}
                   <span className="tabular-nums text-[var(--text-faint)]">{countOf(answer, kind)}</span>
                 </button>
@@ -197,14 +197,14 @@ export function CommandPalette({ open, onClose, commands, computer = null, onImp
 
         <div role="listbox" aria-label={t('commandPalette.title')} className="max-h-[360px] overflow-y-auto p-1.5">
           {note ? (
-            <div data-palette-note={note} className="mb-1 flex items-start gap-2 rounded-md bg-[var(--bg-hover)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
+            <div data-palette-note={note} className="mb-1 flex items-start gap-2 rounded-[6px] bg-[var(--bg-hover)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
               {busy && note === 'loading' ? <Loader2 size={13} className="mt-0.5 shrink-0 animate-spin" /> : null}
               <span className="min-w-0 flex-1">
                 {t(`media.searchMachine${note.charAt(0).toUpperCase()}${note.slice(1)}`).replace('{q}', text)}
               </span>
               {(note === 'notRunning' || note === 'noEverything') && computer?.setup ? (
                 <button type="button" data-palette-fix={note} disabled={fixing} onClick={() => settle(note)}
-                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded bg-[var(--bg-pressed)] px-2 text-[11.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-[6px] bg-[var(--bg-pressed)] px-2 text-[12px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
                   {fixing ? <Loader2 size={11} className="animate-spin" /> : null}
                   {t(note === 'notRunning' ? 'media.searchMachineOpenEverything' : 'media.searchMachineInstallEverything')}
                 </button>
@@ -219,7 +219,7 @@ export function CommandPalette({ open, onClose, commands, computer = null, onImp
             return (
               <React.Fragment key={row.key}>
                 {heading && heading !== previous ? (
-                  <div className="px-2.5 pb-0.5 pt-1.5 text-[10.5px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{heading}</div>
+                  <div className="px-2.5 pb-0.5 pt-1.5 text-[11px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{heading}</div>
                 ) : null}
                 <button id={`command-palette-item-${row.key}`} type="button" role="option"
                   data-command-id={row.row === 'command' ? row.command.id : undefined}
@@ -228,7 +228,7 @@ export function CommandPalette({ open, onClose, commands, computer = null, onImp
                   aria-selected={index === active} aria-disabled={row.row === 'command' ? row.command.disabled : undefined}
                   onMouseEnter={() => setActive(index)}
                   onClick={() => run(row)}
-                  className={`flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left outline-none transition ${
+                  className={`flex w-full items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-left outline-none transition ${
                     index === active ? 'bg-[var(--bg-hover)]' : ''
                   } ${row.row === 'command' && row.command.disabled ? 'cursor-default opacity-60' : ''}`}>
                   {row.row === 'file' ? React.createElement(KIND_ICON[row.hit.kind], { size: 14, className: 'shrink-0 text-[var(--text-muted)]' })
@@ -239,10 +239,10 @@ export function CommandPalette({ open, onClose, commands, computer = null, onImp
                     </span>
                     {row.row === 'command' ? (
                       row.command.subtitle || (row.command.disabled && row.command.hint) ? (
-                        <span className="block truncate text-[11.5px] text-[var(--text-muted)]">{row.command.disabled ? row.command.hint : row.command.subtitle}</span>
+                        <span className="block truncate text-[12px] text-[var(--text-muted)]">{row.command.disabled ? row.command.hint : row.command.subtitle}</span>
                       ) : null
                     ) : row.row === 'folder' ? (
-                      <span className="block truncate text-[11.5px] text-[var(--text-muted)]">{t('commandPalette.folderNote')}</span>
+                      <span className="block truncate text-[12px] text-[var(--text-muted)]">{t('commandPalette.folderNote')}</span>
                     ) : (
                       <span className="block truncate text-[11px] text-[var(--text-faint)]" title={row.hit.path}>{hitLines(row.hit).where}</span>
                     )}
@@ -251,7 +251,7 @@ export function CommandPalette({ open, onClose, commands, computer = null, onImp
                     <span className="shrink-0 tabular-nums text-[11px] text-[var(--text-faint)]">{sizeText(row.hit.size)}</span>
                   ) : null}
                   {row.row === 'command' && row.command.shortcut ? (
-                    <span className="shrink-0 rounded border border-[var(--border)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-faint)]">{row.command.shortcut}</span>
+                    <span className="shrink-0 rounded-[6px] border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--text-faint)]">{row.command.shortcut}</span>
                   ) : null}
                   {row.row === 'file' && (state === 'busy' || state === 'done') ? (
                     <span className="shrink-0 text-[11px] text-[var(--text-faint)]">
@@ -263,11 +263,11 @@ export function CommandPalette({ open, onClose, commands, computer = null, onImp
               </React.Fragment>
             );
           }) : note ? null : (
-            <div className="px-2.5 py-6 text-center text-[12.5px] text-[var(--text-muted)]">{t('commandPalette.empty')}</div>
+            <div className="px-2.5 py-6 text-center text-[13px] text-[var(--text-muted)]">{t('commandPalette.empty')}</div>
           )}
         </div>
 
-        <div className="flex items-center gap-3 border-t border-[var(--border)] px-3 py-1.5 text-[10.5px] text-[var(--text-faint)]">
+        <div className="flex items-center gap-3 border-t border-[var(--border)] px-3 py-1.5 text-[11px] text-[var(--text-faint)]">
           <span>↑↓</span><span>{t('commandPalette.move')}</span>
           <span className="ml-auto">↵</span><span>{t('commandPalette.enter')}</span>
         </div>

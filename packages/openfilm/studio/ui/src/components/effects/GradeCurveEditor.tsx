@@ -146,7 +146,7 @@ export function GradeCurveEditor({
           <button key={ch} type="button" role="tab" aria-selected={ch === channel}
             data-fx-curve-tab={ch} disabled={disabled}
             onClick={() => { setChannel(ch); setDraft(null); dragIndex.current = null; }}
-            className={`h-[20px] rounded-[4px] border px-1.5 text-[10px] ${ch === channel
+            className={`h-[20px] rounded-[6px] border px-1.5 text-[10px] ${ch === channel
               ? 'border-[var(--accent)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--text-muted)]'} disabled:opacity-50`}>
             {t(`effects.color.curves.channel.${ch}`)}
           </button>
@@ -154,7 +154,7 @@ export function GradeCurveEditor({
       </div>
       <svg role="application" aria-label={t('effects.color.curves.title')} data-fx-curve-canvas={key}
         viewBox={`-4 -4 ${SIZE + 8} ${SIZE + 8}`} width={SIZE} height={SIZE}
-        className="touch-none rounded border border-[var(--border-strong)] bg-[var(--bg)]"
+        className="touch-none rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)]"
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}
         onPointerCancel={cancel} onLostPointerCapture={() => { if (dragIndex.current !== null) cancel(); }}
         onDoubleClick={onDoubleClick} onContextMenu={(event) => { event.preventDefault(); onDoubleClick(event); }}>

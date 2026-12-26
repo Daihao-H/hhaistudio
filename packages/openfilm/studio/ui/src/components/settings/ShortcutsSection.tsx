@@ -49,7 +49,7 @@ function Caps({ combo }: { combo: string }) {
   return (
     <span className="inline-flex items-center gap-1">
       {comboCaps(combo, MAC).map((cap, i) => (
-        <kbd key={i} className="inline-flex h-6 min-w-6 items-center justify-center rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 font-sans text-[12.5px] leading-none text-[var(--text-muted)]">
+        <kbd key={i} className="inline-flex h-6 min-w-6 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 font-sans text-[13px] leading-none text-[var(--text-muted)]">
           {cap}
         </kbd>
       ))}
@@ -276,13 +276,13 @@ export function ShortcutsSection() {
     return (
       <div key={row.id} className="py-1">
         <div className="group flex min-h-[36px] items-center justify-between gap-4">
-          <span className="min-w-0 text-[14px] leading-snug text-[var(--text)]">{row.label}</span>
+          <span className="min-w-0 text-[13px] leading-snug text-[var(--text)]">{row.label}</span>
           {target ? (
             <span className="flex shrink-0 items-center gap-1">
               {target.kind === 'extra' ? (
                 <button type="button" aria-label={`${t('settings.shortcuts.removeCommand')}: ${row.label}`} title={t('settings.shortcuts.removeCommand')}
                   onClick={() => { if (!custom) return; setPending(null); setDraft((d) => removeExtra(d, custom, target.id, MAC)); }}
-                  className="flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--text-faint)] opacity-0 transition hover:bg-[var(--bg-hover)] hover:text-[var(--err)] focus-visible:opacity-100 group-hover:opacity-100">
+                  className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-faint)] opacity-0 transition hover:bg-[var(--bg-hover)] hover:text-[var(--err)] focus-visible:opacity-100 group-hover:opacity-100">
                   <Trash2 size={13} />
                 </button>
               ) : null}
@@ -291,7 +291,7 @@ export function ShortcutsSection() {
                   {row.keys.map((combo) => (
                     <button key={combo} type="button" aria-label={clearLabel(combo)} title={clearLabel(combo)}
                       onClick={() => removeCombo(target, combo)}
-                      className="flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                      className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                       <X size={13} />
                     </button>
                   ))}
@@ -301,7 +301,7 @@ export function ShortcutsSection() {
                 aria-label={`${row.label}: ${custom ? t('settings.shortcuts.change') : t('settings.shortcuts.editCopy')}`}
                 title={custom ? t('settings.shortcuts.change') : t('settings.shortcuts.editCopy')}
                 onClick={() => (on ? setRecording(null) : startRecording(target))}
-                className={`flex min-h-8 max-w-[220px] items-center justify-end rounded-[7px] px-2 py-1 transition ${
+                className={`flex min-h-8 max-w-[220px] items-center justify-end rounded-[8px] px-2 py-1 transition ${
                   on ? 'bg-[var(--bg-pressed)] ring-1 ring-[var(--accent)]' : conflict ? 'ring-1 ring-[var(--err)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}>
                 {on ? <span className="text-[13px] text-[var(--text-muted)]">{t('settings.shortcuts.recording')}</span> : conflict ? <Caps combo={conflict.combo} /> : caps}
@@ -312,7 +312,7 @@ export function ShortcutsSection() {
         {/* the keys pressed are another action's: replace, or keep things as they are */}
         {conflict ? (
           <div role="alert" className="mb-1 mt-1.5 flex flex-col gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] px-3 py-2.5">
-            <span className="text-[13.5px] leading-snug text-[var(--text)]">
+            <span className="text-[13px] leading-snug text-[var(--text)]">
               {t('settings.shortcuts.conflict').replace('{keys}', comboCaps(conflict.combo, MAC).join(MAC ? '' : '+')).replace('{action}', actionName(conflict.other))}
             </span>
             <span className="flex justify-end gap-2">
@@ -349,8 +349,8 @@ export function ShortcutsSection() {
       </div>
       {/* a command of one's own: pick one (its tab is the group), name it, and it becomes a row of its own */}
       {adding ? (
-        <div className="mb-4 flex flex-col gap-3 rounded-[10px] border border-[var(--border)] p-4">
-          <span className="text-[14px] leading-snug text-[var(--text)]">{t('settings.shortcuts.chooseCommand')}</span>
+        <div className="mb-4 flex flex-col gap-3 rounded-[8px] border border-[var(--border)] p-4">
+          <span className="text-[13px] leading-snug text-[var(--text)]">{t('settings.shortcuts.chooseCommand')}</span>
           <div role="listbox" aria-label={t('settings.shortcuts.chooseCommand')} className="max-h-[240px] overflow-y-auto rounded-[8px] border border-[var(--border)] p-1">
             {KEY_TABS.map((group) => {
               const rows = ACTIONS.filter((a) => a.tab === group && (a.id !== 'refer' || studioHost?.refer));
@@ -362,7 +362,7 @@ export function ShortcutsSection() {
                     const on = chosen === a.id;
                     return (
                       <button key={a.id} type="button" role="option" aria-selected={on} onClick={() => setChosen(a.id)}
-                        className={`flex h-8 w-full items-center rounded-[6px] px-2 text-left text-[13.5px] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)] ${on ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>
+                        className={`flex h-8 w-full items-center rounded-[6px] px-2 text-left text-[13px] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)] ${on ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>
                         <span className="min-w-0 flex-1 truncate">{actionName(a.id)}</span>
                       </button>
                     );
@@ -383,7 +383,7 @@ export function ShortcutsSection() {
         <>
           {/* the modifier a dragged clip is copied with: a drag's key, so it is read from the drag, not a scheme */}
           <div className="mb-4 flex min-h-[36px] items-center justify-between gap-4 border-b border-[var(--border)] pb-3">
-            <span className="min-w-0 text-[14px] leading-snug text-[var(--text)]">{t('settings.shortcuts.copyDrag')}</span>
+            <span className="min-w-0 text-[13px] leading-snug text-[var(--text)]">{t('settings.shortcuts.copyDrag')}</span>
             <SettingsSelect<DragCopyMod>
               label={t('settings.shortcuts.copyDrag')}
               value={prefs.dragCopy}
@@ -395,8 +395,8 @@ export function ShortcutsSection() {
           {/* which sectors ⇧-click a clip draws; the last one cannot be taken away */}
           <div className="mb-4 border-b border-[var(--border)] pb-3">
             <div className="flex min-h-[36px] items-start justify-between gap-4">
-              <span className="min-w-0 text-[14px] leading-snug text-[var(--text)]">{t('settings.shortcuts.disc')}</span>
-              <span className="max-w-[320px] text-right text-[12.5px] leading-snug text-[var(--text-faint)]">{t('settings.shortcuts.discHint')}</span>
+              <span className="min-w-0 text-[13px] leading-snug text-[var(--text)]">{t('settings.shortcuts.disc')}</span>
+              <span className="max-w-[320px] text-right text-[13px] leading-snug text-[var(--text-faint)]">{t('settings.shortcuts.discHint')}</span>
             </div>
             <div className="@container">
               <div className="grid grid-cols-1 gap-x-8 @xl:grid-cols-2">
@@ -405,7 +405,7 @@ export function ShortcutsSection() {
                   const label = t(DISC_LABELS[id]);
                   return (
                     <div key={id} className="flex min-h-[36px] items-center justify-between gap-4">
-                      <span className="min-w-0 text-[13.5px] leading-snug text-[var(--text-muted)]">{label}</span>
+                      <span className="min-w-0 text-[13px] leading-snug text-[var(--text-muted)]">{label}</span>
                       <SettingsSwitch
                         checked={on}
                         disabled={on && prefs.disc.length === 1}
@@ -420,7 +420,7 @@ export function ShortcutsSection() {
           </div>
         </>
       ) : null}
-      {notice ? <p role="status" className="mb-3 text-[13.5px] leading-relaxed text-[var(--text-muted)]">{notice}</p> : null}
+      {notice ? <p role="status" className="mb-3 text-[13px] leading-relaxed text-[var(--text-muted)]">{notice}</p> : null}
       <div className="@container">
         <div className="grid grid-cols-1 gap-x-8 @xl:grid-cols-2">
           {columns(actionRows).map((rows, i) => (

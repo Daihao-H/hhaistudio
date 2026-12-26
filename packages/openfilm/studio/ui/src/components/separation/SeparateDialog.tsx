@@ -238,16 +238,16 @@ export function SeparateDialog({ project, rel, title, onClose, onDone }: {
               </CardActions>
             </>
           ) : !models ? (
-            <div className="mt-3 flex items-center gap-2 text-[12.5px] text-[var(--text-muted)]">
+            <div className="mt-3 flex items-center gap-2 text-[13px] text-[var(--text-muted)]">
               <Loader2 size={13} className="animate-spin" />{t('separation.loading')}
             </div>
           ) : (
             <>
               <div className="mt-3">
-                <div className="text-[11.5px] text-[var(--text-faint)]">{t('separation.stems')}</div>
+                <div className="text-[12px] text-[var(--text-faint)]">{t('separation.stems')}</div>
                 <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-2">
                   {SEPARATION_STEMS.map((key) => (
-                    <label key={key} className="inline-flex cursor-pointer items-center gap-1.5 text-[12.5px] text-[var(--text)]">
+                    <label key={key} className="inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-[var(--text)]">
                       <input type="checkbox" checked={stems.has(key)} disabled={busy} onChange={(e) => toggle(key, e.target.checked)}
                         className="accent-[var(--primary)]" />
                       {t(`separation.${key}`)}
@@ -257,13 +257,13 @@ export function SeparateDialog({ project, rel, title, onClose, onDone }: {
               </div>
 
               <div className="mt-3">
-                <label className="block text-[11.5px] text-[var(--text-faint)]" htmlFor="separation-model">{t('separation.model')}</label>
+                <label className="block text-[12px] text-[var(--text-faint)]" htmlFor="separation-model">{t('separation.model')}</label>
                 <select id="separation-model" value={modelId} disabled={busy || installing} onChange={(e) => setModelId(e.target.value)}
-                  className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50">
+                  className="mt-1 h-8 w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50">
                   {models.map((m) => <option key={m.id} value={m.id}>{m.name}{m.installed ? '' : ` · ${sizeText(m.bytes)}`}</option>)}
                 </select>
-                {!models.length ? <p className="mt-1 text-[11.5px] text-[var(--text-muted)]">{t('separation.noModels')}</p> : null}
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] leading-relaxed text-[var(--text-faint)]">
+                {!models.length ? <p className="mt-1 text-[12px] text-[var(--text-muted)]">{t('separation.noModels')}</p> : null}
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-relaxed text-[var(--text-faint)]">
                   {model?.license ? <span className="min-w-0 truncate">{model.license}</span> : null}
                   {canInstall ? (
                     <CardButton onClick={() => void install()} disabled={installing || busy}>
@@ -272,7 +272,7 @@ export function SeparateDialog({ project, rel, title, onClose, onDone }: {
                   ) : null}
                 </div>
                 {download && !settled(download) ? (
-                  <div className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--accent)]">
+                  <div className="mt-1 flex items-center gap-2 text-[12px] text-[var(--accent)]">
                     <span className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-[var(--bg-pressed)]">
                       <span className="block h-full rounded-full bg-[var(--accent)] transition-[width]" style={{ width: `${downloadPct}%` }} />
                     </span>
@@ -280,7 +280,7 @@ export function SeparateDialog({ project, rel, title, onClose, onDone }: {
                   </div>
                 ) : null}
                 {download?.state === 'failed' ? (
-                  <p className="mt-1 break-words text-[11.5px] leading-relaxed text-[var(--err)]">
+                  <p className="mt-1 break-words text-[12px] leading-relaxed text-[var(--err)]">
                     {t('separation.downloadFailed').replace('{reason}', download.error ?? '')}
                   </p>
                 ) : null}
@@ -299,9 +299,9 @@ export function SeparateDialog({ project, rel, title, onClose, onDone }: {
                 </div>
               ) : null}
 
-              {phase === 'cancelled' ? <p className="mt-2 text-[11.5px] text-[var(--text-muted)]">{t('separation.cancelled')}</p> : null}
+              {phase === 'cancelled' ? <p className="mt-2 text-[12px] text-[var(--text-muted)]">{t('separation.cancelled')}</p> : null}
               <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('separation.note')}</p>
-              {problem ? <p role="alert" className="mt-1.5 whitespace-pre-line break-words text-[11.5px] leading-relaxed text-[var(--err)]">{problem}</p> : null}
+              {problem ? <p role="alert" className="mt-1.5 whitespace-pre-line break-words text-[12px] leading-relaxed text-[var(--err)]">{problem}</p> : null}
 
               <CardActions>
                 {phase === 'running' ? (

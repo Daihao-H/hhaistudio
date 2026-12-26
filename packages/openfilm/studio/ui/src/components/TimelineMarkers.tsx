@@ -117,7 +117,7 @@ function MarkerCard({ placed, x, y, focusName, actions, onClose }: {
             if (e.key === 'Escape') { e.preventDefault(); close(); }
           }}
           onBlur={keepName}
-          className="h-[24px] min-w-0 flex-1 rounded-[4px] bg-[var(--bg-panel)] px-1.5 text-[12px] text-[var(--text)] outline-none ring-1 ring-[var(--border)] focus:ring-[var(--accent)]"
+          className="h-[24px] min-w-0 flex-1 rounded-[6px] bg-[var(--bg-panel)] px-1.5 text-[12px] text-[var(--text)] outline-none ring-1 ring-[var(--border)] focus:ring-[var(--accent)]"
         />
       </div>
       <div className="flex items-center gap-1" role="radiogroup" aria-label={t('editorTools.markerColor')}>
@@ -137,11 +137,11 @@ function MarkerCard({ placed, x, y, focusName, actions, onClose }: {
         ))}
       </div>
       <div className="flex items-center justify-between border-t pt-1.5" style={{ borderColor: 'var(--border)' }}>
-        <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-faint)' }}>{formatTimecode(placed.ms)}</span>
+        <span className="font-mono text-[11px] tabular-nums" style={{ color: 'var(--text-faint)' }}>{formatTimecode(placed.ms)}</span>
         <button
           type="button"
           onClick={() => { actions.onRemove(marker.id); onClose(); }}
-          className="flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[11px] outline-none transition hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10"
+          className="flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] outline-none transition hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10"
           style={{ color: 'var(--text-muted)' }}
         >
           <Trash2 size={12} aria-hidden />{t('editorTools.markerDelete')}
@@ -156,7 +156,7 @@ function MarkerTag({ marker, ms, flip }: { marker: Marker; ms: number; flip: boo
   const t = useT();
   return (
     <span
-      className="pointer-events-none absolute top-1/2 z-[3] flex h-[14px] items-center gap-1 whitespace-nowrap rounded-[3px] px-[5px] text-[10px] font-medium leading-none tabular-nums shadow-[0_1px_3px_rgba(0,0,0,.35)]"
+      className="pointer-events-none absolute top-1/2 z-[3] flex h-[14px] items-center gap-1 whitespace-nowrap rounded-[6px] px-[5px] text-[10px] font-medium leading-none tabular-nums shadow-[0_1px_3px_rgba(0,0,0,.35)]"
       style={{ left: 0, background: MARKER_PAINT[marker.color], color: '#111', transform: `translate(${flip ? 'calc(-100% - 9px)' : '9px'}, -50%)` }}
     >
       <span className="max-w-[160px] truncate">{marker.name || t('editorTools.markerUntitled')}</span>

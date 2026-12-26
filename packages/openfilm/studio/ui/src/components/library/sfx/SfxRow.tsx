@@ -98,7 +98,7 @@ export function SfxRow({ asset, playing, failed, picked, selected = false, onSel
       data-sfx-row={asset.id}
       aria-label={asset.name}
       aria-selected={selected}
-      className={`group grid h-[58px] cursor-default select-none grid-cols-[24px_minmax(0,1fr)] items-center gap-2.5 rounded-lg px-2 ${selected ? 'ring-1 ring-inset ring-[var(--accent)]' : ''} ${picked || playing || selected ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
+      className={`group grid h-[58px] cursor-default select-none grid-cols-[24px_minmax(0,1fr)] items-center gap-2.5 rounded-[8px] px-2 ${selected ? 'ring-1 ring-inset ring-[var(--accent)]' : ''} ${picked || playing || selected ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
       onClick={(e) => {
         if (e.detail > 1) return;
         onSelect?.(e);
@@ -117,16 +117,16 @@ export function SfxRow({ asset, playing, failed, picked, selected = false, onSel
       </button>
       <span className="flex min-w-0 flex-col justify-center gap-1">
         <span className="flex h-[17px] min-w-0 items-center gap-2">
-          <span className={`truncate text-[12.5px] font-medium ${picked || playing ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>{asset.name}</span>
+          <span className={`truncate text-[13px] font-medium ${picked || playing ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>{asset.name}</span>
           {asset.folder ? <span className="hidden min-w-0 shrink truncate text-[11px] text-[var(--text-faint)] sm:inline">{asset.folder}</span> : null}
           <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[var(--text-faint)]">{lengthText(asset.duration)}</span>
           {asset.size > 0 ? <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-faint)]">{sizeText(asset.size)}</span> : null}
-          {asset.ext ? <span className="shrink-0 rounded-[3px] bg-[var(--bg-pressed)] px-1 text-[10px] uppercase leading-[14px] text-[var(--text-muted)]">{asset.ext}</span> : null}
-          {near ? <span className="shrink-0 rounded-[3px] bg-[var(--bg-pressed)] px-1 text-[10px] leading-[14px] text-[var(--text-muted)]">{t('audioWork.sfxMatch.nearLength')}</span> : null}
+          {asset.ext ? <span className="shrink-0 rounded-[6px] bg-[var(--bg-pressed)] px-1 text-[10px] uppercase leading-[14px] text-[var(--text-muted)]">{asset.ext}</span> : null}
+          {near ? <span className="shrink-0 rounded-[6px] bg-[var(--bg-pressed)] px-1 text-[10px] leading-[14px] text-[var(--text-muted)]">{t('audioWork.sfxMatch.nearLength')}</span> : null}
           {onInsert ? (
             <button type="button" aria-label={t('audioWork.sfxMatch.insert')}
               onClick={(e) => { e.stopPropagation(); onInsert(); }}
-              className="shrink-0 rounded-md bg-[var(--accent)] px-2 text-[11px] font-medium leading-[20px] text-[var(--on-accent)]">
+              className="shrink-0 rounded-[6px] bg-[var(--accent)] px-2 text-[11px] font-medium leading-[20px] text-[var(--on-accent)]">
               {t('audioWork.sfxMatch.insert')}
             </button>
           ) : null}
@@ -162,7 +162,7 @@ export function SfxCard({ asset, playing, failed, picked, selected = false, onSe
       aria-label={asset.name}
       aria-selected={selected}
       title={asset.name}
-      className={`group flex h-24 cursor-default select-none flex-col gap-1 rounded-lg border p-2 ${selected ? 'ring-1 ring-[var(--accent)]' : ''} ${picked || playing ? 'border-[var(--accent)] bg-[var(--bg-field)]' : 'border-[var(--border)] bg-[var(--bg-raised)] hover:bg-[var(--bg-field)]'}`}
+      className={`group flex h-24 cursor-default select-none flex-col gap-1 rounded-[8px] border p-2 ${selected ? 'ring-1 ring-[var(--accent)]' : ''} ${picked || playing ? 'border-[var(--accent)] bg-[var(--bg-field)]' : 'border-[var(--border)] bg-[var(--bg-raised)] hover:bg-[var(--bg-field)]'}`}
       onClick={(e) => {
         if (e.detail > 1) return;
         onSelect?.(e);
@@ -171,7 +171,7 @@ export function SfxCard({ asset, playing, failed, picked, selected = false, onSe
     >
       <span className="relative block h-9 min-h-0">
         {failed
-          ? <span className="line-clamp-2 text-[10.5px] leading-tight text-[var(--err)]">{t('audioWork.sfxLib.playFailed').replace('{name}', asset.name)}</span>
+          ? <span className="line-clamp-2 text-[11px] leading-tight text-[var(--err)]">{t('audioWork.sfxLib.playFailed').replace('{name}', asset.name)}</span>
           : <LazyWaveform id={asset.id} scope={scope} played={played} className="h-9" />}
       </span>
       <span className="flex min-w-0 items-center gap-1.5">
@@ -185,7 +185,7 @@ export function SfxCard({ asset, playing, failed, picked, selected = false, onSe
           {playing ? <Pause size={11} fill="currentColor" /> : <Play size={11} fill="currentColor" className="translate-x-px" />}
         </button>
         <span className={`min-w-0 flex-1 truncate text-[12px] font-medium ${picked || playing ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>{asset.name}</span>
-        <span className="shrink-0 text-[10.5px] tabular-nums text-[var(--text-faint)]">{lengthText(asset.duration)}</span>
+        <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-faint)]">{lengthText(asset.duration)}</span>
         {onAdd ? (
           <button type="button" aria-label={t('audioWork.sfxLib.addToTimeline')} title={t('audioWork.sfxLib.addToTimeline')}
             onClick={(e) => { e.stopPropagation(); onAdd(); }}

@@ -7037,7 +7037,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     return (
       <div data-page-ready="error" className="workspace-shell flex flex-col items-center justify-center gap-3 bg-[var(--bg-app)] text-[13px] text-[var(--text-muted)]">
         <p>{failure}</p>
-        <button type="button" onClick={onLeave} className="rounded-lg border border-[var(--border)] px-3 py-1.5 hover:bg-[var(--bg-hover)]">{t('nav.projects')}</button>
+        <button type="button" onClick={onLeave} className="rounded-[8px] border border-[var(--border)] px-3 py-1.5 hover:bg-[var(--bg-hover)]">{t('nav.projects')}</button>
       </div>
     );
   }
@@ -7060,9 +7060,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     onAll={() => setProjectsOpen(true)} />;
   return (
     <div className="workspace-shell relative flex flex-col bg-[var(--bg-app)]">
-      {libraryDragOut ? <div data-library-drag-hint="" role="status" className="pointer-events-none absolute left-1/2 top-12 z-[200] -translate-x-1/2 rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] px-3 py-1.5 text-[12.5px] text-[var(--text)] shadow-lg">
+      {libraryDragOut ? <div data-library-drag-hint="" role="status" className="pointer-events-none absolute left-1/2 top-12 z-[200] -translate-x-1/2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)] px-3 py-1.5 text-[13px] text-[var(--text)] shadow-lg">
         {t('library.dragOutHint')}</div> : null}
-      {libraryDetached && !libraryDragOut ? <div data-library-detached-hint="" role="status" className="pointer-events-none absolute left-1/2 top-12 z-[200] -translate-x-1/2 rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] px-3 py-1.5 text-[12.5px] text-[var(--text-muted)] shadow-lg">
+      {libraryDetached && !libraryDragOut ? <div data-library-detached-hint="" role="status" className="pointer-events-none absolute left-1/2 top-12 z-[200] -translate-x-1/2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)] px-3 py-1.5 text-[13px] text-[var(--text-muted)] shadow-lg">
         {t('library.detachedHint')}</div> : null}
       {/* 文件 › 另存为（app 不在时的退路）：没有主进程可落盘，就退回复制整份项目文件夹，先说清代价 */}
       <ConfirmDialog open={saveAsOpen} title={t('menuBar.saveAs')} description={t('menuBar.saveAsNote')}
@@ -7089,7 +7089,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               <WebUpdateButton />
               {!studioHost && <Tooltip label={t('desktop.title')} side="bottom">
                 <button type="button" aria-haspopup="dialog" onClick={() => setDesktopOpen(true)}
-                  className={`flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] ${desktopOpen ? 'bg-[var(--bg-hover)] text-[var(--text)]' : ''}`}>
+                  className={`flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] ${desktopOpen ? 'bg-[var(--bg-hover)] text-[var(--text)]' : ''}`}>
                   <MonitorDown size={14} />
                   {t('nav.desktop')}
                 </button>
@@ -7133,7 +7133,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                     <button type="button" data-canvas-back
                       title={t('workspacePages.backToMain')} aria-label={t('workspacePages.backToMain')}
                       onClick={() => showPage(lastEditorPage.current)}
-                      className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                      className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                       <ArrowLeft size={14} />{t('workspacePages.backToMain')}
                     </button>
                   ) : null}
@@ -7154,15 +7154,15 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                 <button type="button" data-audio-node-generate=""
                   title={t('audioGen.entry')} aria-label={t('audioGen.entry')}
                   onClick={openAudioPageSeedAudio}
-                  className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                  className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
                   <Sparkles size={13} />
                   {t('audioGen.entry')}
                 </button>
               ) : null}
               {pageHint ? (
-                <div data-page-hint={pageHint} className="flex min-w-0 items-center gap-1.5 rounded-md bg-[var(--bg-hover)] px-2 py-0.5 text-[10.5px] text-[var(--text-muted)]">
+                <div data-page-hint={pageHint} className="flex min-w-0 items-center gap-1.5 rounded-[6px] bg-[var(--bg-hover)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
                   <span className="truncate">{t(pageHint === 'audio' ? 'workspacePages.audioHint' : 'workspacePages.deliverHint')}</span>
-                  <button type="button" onClick={dismissHint} className="shrink-0 rounded px-1 text-[var(--text-faint)] outline-none transition hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                  <button type="button" onClick={dismissHint} className="shrink-0 rounded-[6px] px-1 text-[var(--text-faint)] outline-none transition hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
                     {t('workspacePages.gotIt')}
                   </button>
                 </div>
@@ -7176,7 +7176,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
           <section ref={dockColRef} inert={canvasOpen} aria-hidden={canvasOpen} className="relative flex min-h-0 min-w-0 flex-col bg-[var(--dock-line)]"
             style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(canvasOpen ? { visibility: 'hidden', opacity: 0 } : null) }}>
             {viewerDetach ? (
-              <div aria-hidden className="pointer-events-none fixed z-[100] rounded-lg border border-[var(--accent)] bg-black/80 shadow-2xl ring-2 ring-[var(--accent)]/35"
+              <div aria-hidden className="pointer-events-none fixed z-[100] rounded-[8px] border border-[var(--accent)] bg-black/80 shadow-2xl ring-2 ring-[var(--accent)]/35"
                 style={{ left: viewerDetach.left, top: viewerDetach.top, width: viewerDetach.width, height: viewerDetach.height }}>
                 <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-[13px] text-white/85">
                   <MonitorUp size={24} />
@@ -7239,7 +7239,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                     </Tooltip>
                   ) : null}
                   <span role="button" tabIndex={0} aria-label={stageWords('dragHandle')} title={stageWords('openInWindowHint')} data-stage-drag-handle=""
-                    className="min-h-5 min-w-8 flex-1 cursor-grab touch-none rounded-sm outline-none active:cursor-grabbing hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                    className="min-h-5 min-w-8 flex-1 cursor-grab touch-none rounded-[6px] outline-none active:cursor-grabbing hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
                     onPointerDown={beginViewerDetach} onPointerMove={moveViewerDetach} onPointerUp={endViewerDetach} onPointerCancel={endViewerDetach}
                     onLostPointerCapture={endViewerDetach} onKeyDown={(event) => {
                       if (!stageNative || (event.key !== 'Enter' && event.key !== ' ')) return;
@@ -7256,11 +7256,11 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                 </div>
                 {stageExternal && !previewTarget ? (
                   <div data-stage-dock-target="" aria-live="polite" className={`absolute inset-x-0 bottom-0 top-8 z-50 flex items-center justify-center bg-[var(--bg-viewer)] transition-shadow ${stageDock.active && stageDock.over ? 'shadow-[inset_0_0_0_3px_var(--accent)]' : ''}`}>
-                    <div className="pointer-events-none flex max-w-[80%] flex-col items-center gap-2 rounded-xl border border-dashed px-6 py-5 text-center text-[13px] text-[var(--text-muted)]"
+                    <div className="pointer-events-none flex max-w-[80%] flex-col items-center gap-2 rounded-[16px] border border-dashed px-6 py-5 text-center text-[13px] text-[var(--text-muted)]"
                       style={{ borderColor: stageDock.active && stageDock.over ? 'var(--accent)' : 'var(--border)' }}>
                       <MonitorUp size={24} className={stageDock.active && stageDock.over ? 'text-[var(--accent)]' : ''} />
                       <span>{stageWords(stageDock.active && stageDock.over ? 'releaseToDock' : 'shownOnSecondScreen')}</span>
-                      <button type="button" onClick={() => void stageNative?.close()} className="pointer-events-auto rounded-md bg-[var(--primary)] px-3 py-1.5 text-[12px] text-[var(--on-primary)] hover:bg-[var(--primary-hover)]">{stageWords('recall')}</button>
+                      <button type="button" onClick={() => void stageNative?.close()} className="pointer-events-auto rounded-[6px] bg-[var(--primary)] px-3 py-1.5 text-[12px] text-[var(--on-primary)] hover:bg-[var(--primary-hover)]">{stageWords('recall')}</button>
                     </div>
                   </div>
                 ) : null}
@@ -7284,15 +7284,15 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                   </div>
                 ) : null}
                 {dropped?.length || undone.length ? (
-                  <div role="status" className="@container mx-3 mt-1.5 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg-raised)] px-3 py-1 text-[12.5px] text-[var(--text)]">
+                  <div role="status" className="@container mx-3 mt-1.5 shrink-0 rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)] px-3 py-1 text-[13px] text-[var(--text)]">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       {/* edits inside pages left out and clip edits changed back are one thing to the person: their edits, undone */}
                       <span className="min-w-0 basis-full truncate @xs:basis-0 @xs:flex-1" title={t('project.editsUndone').replace('{n}', String(undoneCount))}>
                         <span className="hidden @xl:inline">{t('project.editsUndone').replace('{n}', String(undoneCount))}</span>
                         <span className="@xl:hidden">{t('project.editsUndoneShort').replace('{n}', String(undoneCount))}</span>
                       </span>
-                      <button type="button" onClick={() => void restoreDropped()} className="shrink-0 rounded-md bg-[var(--primary)] px-2.5 py-1 text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">{t('project.editsRestore')}</button>
-                      <button type="button" onClick={() => { setDropped(null); for (const e of undone) settledEdits.current.add(e); setUndone([]); }} className="shrink-0 rounded-md px-2 py-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('project.editsLeaveOut')}</button>
+                      <button type="button" onClick={() => void restoreDropped()} className="shrink-0 rounded-[6px] bg-[var(--primary)] px-2.5 py-1 text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">{t('project.editsRestore')}</button>
+                      <button type="button" onClick={() => { setDropped(null); for (const e of undone) settledEdits.current.add(e); setUndone([]); }} className="shrink-0 rounded-[6px] px-2 py-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('project.editsLeaveOut')}</button>
                     </div>
                   </div>
                 ) : null}
@@ -7301,14 +7301,14 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                 <div className="relative flex min-h-0 flex-1 select-none items-center justify-center px-3 py-2.5" style={{ containerType: 'size' }} {...pictureDropProps}
                   data-viewer-picture="" data-viewer-focus={viewerFocus ? '1' : '0'}>
                   {pictureDrop ? (
-                    <div className="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] ring-2 ring-inset ring-[var(--accent)]">
-                      <span className="rounded-md bg-[var(--bg-raised)] px-2.5 py-1 text-[12.5px] text-[var(--text)] shadow-sm">{t('project.dropOnPicture')}</span>
+                    <div className="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-[8px] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] ring-2 ring-inset ring-[var(--accent)]">
+                      <span className="rounded-[6px] bg-[var(--bg-raised)] px-2.5 py-1 text-[13px] text-[var(--text)] shadow-sm">{t('project.dropOnPicture')}</span>
                     </div>
                   ) : null}
                   {(filmMissing || !loaded.doc || film.broken) && <TimelineRescue key={projectId} projectId={projectId}/>}
                   {filmMissing ? (
                     <div data-film-missing="" className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-4">
-                      <p role="status" className="max-w-[min(30rem,90%)] rounded-lg bg-black/70 px-3.5 py-2 text-center text-[12.5px] leading-snug text-white/90">{t('project.filmMissing')}</p>
+                      <p role="status" className="max-w-[min(30rem,90%)] rounded-[8px] bg-black/70 px-3.5 py-2 text-center text-[13px] leading-snug text-white/90">{t('project.filmMissing')}</p>
                     </div>
                   ) : null}
                   {value ? (
@@ -7320,19 +7320,19 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                           {/* a clip under the playhead whose file is gone plays as nothing (src/timeline.mjs, film-missing):
                               said here, over the picture, with what to do; in sight at any zoom */}
                           {statsOn && playing && played ? (
-                            <div data-playback-stats="" className="pointer-events-none absolute right-2 top-2 z-10 rounded-[4px] bg-black/75 px-2 py-1 font-mono text-[11px] tabular-nums text-white">
+                            <div data-playback-stats="" className="pointer-events-none absolute right-2 top-2 z-10 rounded-[6px] bg-black/75 px-2 py-1 font-mono text-[11px] tabular-nums text-white">
                               {t('viewer.stats').replace('{fps}', String(Math.round((played.drawn * 1000) / Math.max(1, played.ms)))).replace('{late}', String(Math.round((played.late * 1000) / Math.max(1, played.ms))))}
                               {played.rendered ? ` · ${t('viewer.statsRendered')}` : ''}
                             </div>
                           ) : null}
                           {missingHere && !fullscreen && !agentWorking ? (
-                            <div data-preview-missing="" className="pointer-events-none absolute left-2 top-2 z-10 max-w-[80%] truncate rounded-[4px] bg-black/75 px-2 py-1 text-[11px] text-white">
+                            <div data-preview-missing="" className="pointer-events-none absolute left-2 top-2 z-10 max-w-[80%] truncate rounded-[6px] bg-black/75 px-2 py-1 text-[11px] text-white">
                               {t('project.previewMissing').replace('{file}', missingHere)}
                             </div>
                           ) : null}
   {preparingHere ? (
                             <div data-preview-preparing="" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
-                              <div role="status" className="flex max-w-[min(26rem,85%)] flex-col items-center gap-1.5 rounded-lg bg-black/70 px-4 py-3 text-center text-white">
+                              <div role="status" className="flex max-w-[min(26rem,85%)] flex-col items-center gap-1.5 rounded-[8px] bg-black/70 px-4 py-3 text-center text-white">
                                 <span className={`break-words text-[13px] ${preparingHere.state === 'failed' ? 'text-white/85' : 'text-sweep relative'}`}>
                                   {preparingHere.state === 'failed' ? t('project.previewPrepareFailed').replace('{reason}', preparingHere.reason ?? '')
                                     : preparingHere.state === 'making' ? t('project.previewPreparing').replace('{p}', String(Math.round((preparingHere.ratio ?? 0) * 100)))
@@ -7429,11 +7429,11 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                       ) : null}
                     </div>
                   ) : (
-                    <>{!filmMissing && <p className="max-w-[280px] text-center text-[12.5px] text-[var(--text-faint)]">{loaded.problems.join(' ') || t('project.filmEmptyHint')}</p>}</>
+                    <>{!filmMissing && <p className="max-w-[280px] text-center text-[13px] text-[var(--text-faint)]">{loaded.problems.join(' ') || t('project.filmEmptyHint')}</p>}</>
                   )}
                 </div>
                 {film.broken ? (
-                  <div role="status" className="mx-2 mb-1 flex items-start gap-2 rounded-md border border-[var(--warn)] px-2.5 py-1.5 text-[12px] leading-snug text-[var(--text)]">
+                  <div role="status" className="mx-2 mb-1 flex items-start gap-2 rounded-[6px] border border-[var(--warn)] px-2.5 py-1.5 text-[12px] leading-snug text-[var(--text)]">
                     <TriangleAlert size={14} className="mt-px shrink-0 text-[var(--warn)]" aria-hidden />
                     <span className="min-w-0 break-words"><span className="font-medium">{t('project.filmBroken')}</span>{' '}<span className="text-[var(--text-muted)]">{film.broken}</span></span>
                   </div>
@@ -7465,14 +7465,14 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                       <Tooltip label={t('mix.open')} side="bottom">
                         <button type="button" aria-label={t('mix.open')} aria-pressed={mixOpen} aria-haspopup="dialog" disabled={!mixSources.length || audioDetached}
                           onClick={() => setMixOpen((on) => !on)}
-                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
+                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-[6px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
                           <AudioLines size={14} />
                         </button>
                       </Tooltip>
                       <Tooltip label={t('scopes.open')} side="bottom">
                         <button type="button" aria-label={t('scopes.open')} aria-pressed={scopesOpen} aria-haspopup="dialog" disabled={!scopeSource}
                           onClick={() => setScopesOpen((on) => !on)}
-                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
+                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-[6px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
                           <Activity size={14} />
                         </button>
                       </Tooltip>
@@ -7481,14 +7481,14 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                         <button type="button" aria-label={t('scopes.compare.open')} aria-pressed={compareView === 'before'} disabled={!fxShownLoc}
                           data-compare-view={compareView}
                           onClick={() => setCompareView((view) => otherCompareView(view))}
-                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
+                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-[6px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
                           <Columns2 size={14} />
                         </button>
                       </Tooltip>
                       <Tooltip label={t('multicam.open')} side="bottom">
                         <button type="button" aria-label={t('multicam.open')} aria-haspopup="dialog" disabled={!multicamSources.length}
                           onClick={() => setMulticamOpen(true)}
-                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
+                          className={`${HIT_24} grid h-[22px] w-[22px] place-items-center rounded-[6px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40`}>
                           <LayoutGrid size={14} />
                         </button>
                       </Tooltip>
@@ -7610,7 +7610,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                       <span className="truncate opacity-75">{agentText('lockBody')}</span>
                       <details className="ml-auto" data-timeline-unlock>
                         <summary className="cursor-pointer list-none opacity-70 hover:opacity-100">{agentText('more')}</summary>
-                        <button type="button" className="absolute right-2 z-50 rounded border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] shadow" onClick={() => setLockForced(true)}>
+                        <button type="button" className="absolute right-2 z-50 rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-0.5 text-[11px] shadow" onClick={() => setLockForced(true)}>
                           {agentText('forceUnlock')}
                         </button>
                       </details>
@@ -8040,7 +8040,7 @@ function TimelineRescue({projectId}:{projectId:string}){
     return ()=>{live=false;};
   },[projectId]);
   if(!snapshot)return null;
-  return <button data-timeline-rescue="" disabled={busy} className="absolute top-14 z-30 rounded bg-[var(--bg-raised)] px-2 py-1 text-xs text-[var(--accent)] hover:bg-[var(--bg-hover)]" onClick={async()=>{
+  return <button data-timeline-rescue="" disabled={busy} className="absolute top-14 z-30 rounded-[6px] bg-[var(--bg-raised)] px-2 py-1 text-xs text-[var(--accent)] hover:bg-[var(--bg-hover)]" onClick={async()=>{
     if(!window.confirm(zh?'将恢复上次保存的时间线，并保留损坏的文件副本。媒体文件不受影响。':'Restore the saved timeline and keep a copy of the damaged file? Media files are unchanged.'))return;
     setBusy(true);
     try{await api.restoreTimeline(projectId,snapshot);location.reload();}

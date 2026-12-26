@@ -6,7 +6,7 @@
 export function StatusNote({ tone, text }: { tone: 'info' | 'warn' | 'error'; text: string }) {
   const color = tone === 'error' ? 'text-[var(--err)]' : tone === 'warn' ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]';
   return (
-    <p role={tone === 'error' ? 'alert' : 'status'} className={`shrink-0 px-3 pb-1.5 text-[11.5px] leading-relaxed ${color}`}>
+    <p role={tone === 'error' ? 'alert' : 'status'} className={`shrink-0 px-3 pb-1.5 text-[12px] leading-relaxed ${color}`}>
       {text}
     </p>
   );

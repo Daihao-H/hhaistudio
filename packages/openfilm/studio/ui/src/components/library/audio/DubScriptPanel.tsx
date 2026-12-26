@@ -40,7 +40,7 @@ interface CompletedRow {
   durationMs: number;
 }
 
-const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
+const FIELD = 'w-full rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
 const BTN = 'inline-flex h-7 items-center gap-1 rounded-md bg-[var(--bg-field)] px-2.5 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40';
 const BTN_PRIMARY = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40';
 
@@ -370,48 +370,48 @@ export function DubScriptPanel({
         <span className="text-[12px] font-medium">{t('dubScript.title')}</span>
         <div className="ms-auto flex flex-wrap items-center gap-1.5">
           <select aria-label={t('dubScript.modelLabel')} value={draft.model} onChange={(e) => updateDraft({ model: e.target.value })}
-            className="h-7 rounded-md bg-[var(--bg-field)] px-2 text-[12px] text-[var(--text)] outline-none">
+            className="h-7 rounded-[6px] bg-[var(--bg-field)] px-2 text-[12px] text-[var(--text)] outline-none">
             {modelOptions.map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
           </select>
           {onOpenSettings ? <button type="button" onClick={onOpenSettings} className={BTN}>{t('dubScript.openSettings')}</button> : null}
           {onMakeVoice ? <button type="button" onClick={onMakeVoice} className={BTN}><Plus size={12} />{t('dubScript.makeVoice')}</button> : null}
         </div>
       </div>
-      <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('dubScript.hint')}</p>
-      {myVoices.length === 0 ? <p className="mt-1.5 rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[11.5px] text-[var(--err)]">{t('dubScript.noVoices')}</p> : null}
+      <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('dubScript.hint')}</p>
+      {myVoices.length === 0 ? <p className="mt-1.5 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[12px] text-[var(--err)]">{t('dubScript.noVoices')}</p> : null}
 
       {/* 角色音色表 */}
       <div className="mt-2.5 border-t border-[var(--border)] pt-2">
         <div className="mb-1.5 flex items-center gap-2">
-          <span className="text-[11.5px] font-medium text-[var(--text-faint)]">{t('dubScript.rolesTitle')}</span>
+          <span className="text-[12px] font-medium text-[var(--text-faint)]">{t('dubScript.rolesTitle')}</span>
           <button type="button" onClick={addRole} className={`${BTN} ms-auto`} data-dub-add-role=""><Plus size={11} />{t('dubScript.addRole')}</button>
         </div>
         <div className="grid grid-cols-1 gap-1.5 @[560px]:grid-cols-2">
           {draft.roles.map((role) => (
-            <div key={role.id} data-dub-role-card={role.id} className={`rounded-lg border px-2.5 py-2 ${role.voiceId ? 'border-[var(--border)] bg-[var(--bg-field)]' : 'border-[var(--err)] bg-[var(--bg-field)]'}`}>
+            <div key={role.id} data-dub-role-card={role.id} className={`rounded-[8px] border px-2.5 py-2 ${role.voiceId ? 'border-[var(--border)] bg-[var(--bg-field)]' : 'border-[var(--err)] bg-[var(--bg-field)]'}`}>
               <div className="flex items-center gap-1.5">
                 <input aria-label={t('dubScript.roleNamePlaceholder')} value={role.name} placeholder={t('dubScript.roleNamePlaceholder')}
                   onChange={(e) => updateRole(role.id, { name: e.target.value })} className={`${FIELD} h-7 py-0 font-medium`} />
                 <button type="button" onClick={() => removeRole(role.id)} disabled={draft.roles.length <= 1} aria-label={t('dubScript.removeRole')}
-                  className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--err)] disabled:opacity-30">
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--err)] disabled:opacity-30">
                   <Trash2 size={13} />
                 </button>
               </div>
               <div className="mt-1.5 flex items-center gap-1.5">
                 <select aria-label={t('dubScript.pickVoice')} value={role.voiceId}
                   onChange={(e) => { const v = myVoices.find((one) => one.id === e.target.value); updateRole(role.id, { voiceId: e.target.value, voiceName: v?.name ?? '' }); }}
-                  className="h-7 min-w-0 flex-1 rounded-md bg-[var(--bg-panel)] px-1.5 text-[12px] text-[var(--text)] outline-none">
+                  className="h-7 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-panel)] px-1.5 text-[12px] text-[var(--text)] outline-none">
                   <option value="">{t('dubScript.pickVoice')}</option>
                   {myVoices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
                 </select>
                 <button type="button" disabled={!role.voiceId} onClick={() => toggleAudio(`voice:${role.id}`, voiceSampleAudioUrl(role.voiceId))}
                   title={t('dubScript.playSample')} aria-label={t('dubScript.playSample')}
-                  className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-[var(--bg-panel)] text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:opacity-30">
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-[6px] bg-[var(--bg-panel)] text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:opacity-30">
                   {playingKey === `voice:${role.id}` ? <Square size={10} fill="currentColor" /> : <Volume2 size={13} />}
                 </button>
                 <input type="number" step="0.05" min="0.5" max="2" value={role.speed ?? ''} placeholder={t('dubScript.speedLabel')} title={t('dubScript.speedLabel')}
                   onChange={(e) => { const n = Number(e.target.value); updateRole(role.id, { speed: e.target.value.trim() && Number.isFinite(n) ? Math.min(2, Math.max(0.5, n)) : undefined }); }}
-                  className="h-7 w-14 shrink-0 rounded-md bg-[var(--bg-panel)] px-1.5 text-[11.5px] text-[var(--text)] outline-none" />
+                  className="h-7 w-14 shrink-0 rounded-[6px] bg-[var(--bg-panel)] px-1.5 text-[12px] text-[var(--text)] outline-none" />
               </div>
             </div>
           ))}
@@ -420,7 +420,7 @@ export function DubScriptPanel({
 
       {/* 粘贴解析 / SRT 导入 */}
       <div className="mt-2.5 border-t border-[var(--border)] pt-2">
-        <div className="mb-1 flex items-center gap-2 text-[11.5px] font-medium text-[var(--text-faint)]">
+        <div className="mb-1 flex items-center gap-2 text-[12px] font-medium text-[var(--text-faint)]">
           <span>{t('dubScript.importTitle')}</span>
           <input ref={fileInputRef} type="file" accept=".srt,.txt,text/plain" className="hidden" onChange={(e) => void handleFile(e.target.files?.[0])} />
           <button type="button" onClick={() => fileInputRef.current?.click()} className={`${BTN} ms-auto`}><Upload size={11} />{t('dubScript.importFile')}</button>
@@ -430,31 +430,31 @@ export function DubScriptPanel({
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <button type="button" onClick={() => applyParsed(false)} disabled={!parsedLines.length} className={BTN} data-dub-append-parsed="">{t('dubScript.appendParsed')}{parsedLines.length ? ` (${parsedLines.length})` : ''}</button>
           <button type="button" onClick={() => applyParsed(true)} disabled={!parsedLines.length} className={BTN} data-dub-replace-parsed="">{t('dubScript.replaceParsed')}</button>
-          {importHint ? <span className="text-[11.5px] text-[var(--err)]">{importHint}</span> : null}
+          {importHint ? <span className="text-[12px] text-[var(--err)]">{importHint}</span> : null}
         </div>
       </div>
 
       {/* 时间方式设置 */}
       <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-2">
-        <span className="text-[11.5px] text-[var(--text-faint)]">{t('dubScript.timingMode')}</span>
-        <div className="flex rounded-lg bg-[var(--bg-field)] p-0.5">
+        <span className="text-[12px] text-[var(--text-faint)]">{t('dubScript.timingMode')}</span>
+        <div className="flex rounded-[8px] bg-[var(--bg-field)] p-0.5">
           {(['sequence', 'window'] as const).map((m) => (
             <button key={m} type="button" role="tab" aria-selected={draft.timingMode === m} onClick={() => updateDraft({ timingMode: m })}
-              className={`h-6 rounded-md px-2 text-[12px] transition ${draft.timingMode === m ? 'bg-[var(--bg-panel)] shadow-sm' : 'text-[var(--text-muted)]'}`}>
+              className={`h-6 rounded-[6px] px-2 text-[12px] transition ${draft.timingMode === m ? 'bg-[var(--bg-panel)] shadow-sm' : 'text-[var(--text-muted)]'}`}>
               {t(m === 'sequence' ? 'dubScript.modeSequence' : 'dubScript.modeWindow')}
             </button>
           ))}
         </div>
         {draft.timingMode === 'sequence' ? (
-          <label className="flex items-center gap-1 text-[11.5px] text-[var(--text-faint)]">{t('dubScript.gapSec')}
-            <input type="number" step="0.05" min="0" max="60" value={draft.gapSec} onChange={(e) => updateDraft({ gapSec: Math.max(0, Number(e.target.value) || 0) })} className="h-7 w-14 rounded-md bg-[var(--bg-field)] px-1.5 text-[var(--text)] outline-none" />
+          <label className="flex items-center gap-1 text-[12px] text-[var(--text-faint)]">{t('dubScript.gapSec')}
+            <input type="number" step="0.05" min="0" max="60" value={draft.gapSec} onChange={(e) => updateDraft({ gapSec: Math.max(0, Number(e.target.value) || 0) })} className="h-7 w-14 rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[var(--text)] outline-none" />
           </label>
         ) : null}
-        <label className="flex items-center gap-1 text-[11.5px] text-[var(--text-faint)]">{t('dubScript.startAtSec')}
-          <input type="number" step="0.5" min="0" value={startAtSec} onChange={(e) => setStartAtSec(Math.max(0, Number(e.target.value) || 0))} className="h-7 w-14 rounded-md bg-[var(--bg-field)] px-1.5 text-[var(--text)] outline-none" />
+        <label className="flex items-center gap-1 text-[12px] text-[var(--text-faint)]">{t('dubScript.startAtSec')}
+          <input type="number" step="0.5" min="0" value={startAtSec} onChange={(e) => setStartAtSec(Math.max(0, Number(e.target.value) || 0))} className="h-7 w-14 rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[var(--text)] outline-none" />
         </label>
-        <label className="flex items-center gap-1 text-[11.5px] text-[var(--text-faint)]">{t('dubScript.defaultRole')}
-          <select value={defaultRoleId} onChange={(e) => setDefaultRoleId(e.target.value)} className="h-7 rounded-md bg-[var(--bg-field)] px-1.5 text-[12px] text-[var(--text)] outline-none">
+        <label className="flex items-center gap-1 text-[12px] text-[var(--text-faint)]">{t('dubScript.defaultRole')}
+          <select value={defaultRoleId} onChange={(e) => setDefaultRoleId(e.target.value)} className="h-7 rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[12px] text-[var(--text)] outline-none">
             {draft.roles.map((r, i) => <option key={r.id} value={r.id}>{r.name || `${t('dubScript.defaultRoleName')}${i + 1}`}</option>)}
           </select>
         </label>
@@ -462,7 +462,7 @@ export function DubScriptPanel({
 
       {/* 台词表头与批量动作 */}
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        <span className="text-[11.5px] font-medium text-[var(--text-faint)]">{t('dubScript.rowsCount').replace('{n}', String(draft.rows.length))}</span>
+        <span className="text-[12px] font-medium text-[var(--text-faint)]">{t('dubScript.rowsCount').replace('{n}', String(draft.rows.length))}</span>
         <div className="ms-auto flex flex-wrap items-center gap-1.5">
           <button type="button" onClick={addRow} className={BTN}><Plus size={11} />{t('dubScript.addRow')}</button>
           {draft.rows.length ? <button type="button" onClick={() => { setDraft((d) => ({ ...d, rows: [] })); setCompletedMap({}); }} className={BTN}>{t('dubScript.clearRows')}</button> : null}
@@ -470,10 +470,10 @@ export function DubScriptPanel({
       </div>
 
       {run ? (
-        <div className="mt-1.5 rounded-lg bg-[var(--bg-field)] px-2.5 py-1.5">
+        <div className="mt-1.5 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[12px] font-medium">{t('dubScript.progressText').replace('{done}', String(run.summary.done)).replace('{total}', String(run.summary.total))}</span>
-            {run.summary.failed ? <span className="text-[11.5px] text-[var(--err)]">{statusText('failed')} {run.summary.failed}</span> : null}
+            {run.summary.failed ? <span className="text-[12px] text-[var(--err)]">{statusText('failed')} {run.summary.failed}</span> : null}
             <div className="ms-auto flex items-center gap-1.5">
               {run.state === 'running' ? (
                 <button type="button" onClick={() => void runCancel()} className={BTN} data-dub-cancel=""><Square size={10} fill="currentColor" />{t('dubScript.cancel')}</button>
@@ -488,7 +488,7 @@ export function DubScriptPanel({
         </div>
       ) : null}
 
-      {problem ? <p role="alert" className="mt-1.5 rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[11.5px] text-[var(--err)]">{problem}</p> : null}
+      {problem ? <p role="alert" className="mt-1.5 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[12px] text-[var(--err)]">{problem}</p> : null}
 
       {/* 台词表格 */}
       <div className="mt-2 space-y-1.5 pb-2">
@@ -499,33 +499,33 @@ export function DubScriptPanel({
           const rowStatus = dto?.status ?? (done ? 'done' : null);
           const errText = dto?.status === 'failed' ? dto.error : undefined;
           return (
-            <div key={row.id} data-dub-row={row.id} className="rounded-lg border border-[var(--border)] bg-[var(--bg-field)] px-2.5 py-1.5">
+            <div key={row.id} data-dub-row={row.id} className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 py-1.5">
               <div className="flex items-start gap-1.5">
                 <span className="mt-1.5 w-5 shrink-0 text-center text-[11px] text-[var(--text-faint)]">{index + 1}</span>
                 <select aria-label={t('dubScript.colRole')} value={roleId} onChange={(e) => updateRow(row.id, { roleId: e.target.value })}
-                  className="h-8 w-24 shrink-0 rounded-md bg-[var(--bg-panel)] px-1.5 text-[12px] text-[var(--text)] outline-none">
+                  className="h-8 w-24 shrink-0 rounded-[6px] bg-[var(--bg-panel)] px-1.5 text-[12px] text-[var(--text)] outline-none">
                   {draft.roles.map((r, i) => <option key={r.id} value={r.id}>{r.name || `${t('dubScript.defaultRoleName')}${i + 1}`}</option>)}
                 </select>
                 <div className="min-w-0 flex-1">
                   <textarea rows={2} value={row.text} maxLength={DUB_TEXT_MAX} aria-label={t('dubScript.colText')}
                     onChange={(e) => updateRow(row.id, { text: e.target.value })}
-                    className="w-full resize-y rounded-md bg-[var(--bg-panel)] px-2 py-1 text-[12.5px] leading-relaxed text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]" />
+                    className="w-full resize-y rounded-[6px] bg-[var(--bg-panel)] px-2 py-1 text-[13px] leading-relaxed text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]" />
                   {draft.timingMode === 'window' ? (
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-faint)]">
                       <span>{t('dubScript.colTime')}</span>
                       <input type="number" step="0.1" min="0" placeholder="start" value={row.startSec ?? ''}
                         onChange={(e) => updateRow(row.id, { startSec: e.target.value.trim() === '' ? undefined : Math.max(0, Number(e.target.value)) })}
-                        className="h-6 w-20 rounded bg-[var(--bg-panel)] px-1.5 text-[var(--text)] outline-none" />
+                        className="h-6 w-20 rounded-[6px] bg-[var(--bg-panel)] px-1.5 text-[var(--text)] outline-none" />
                       <span>–</span>
                       <input type="number" step="0.1" min="0" placeholder="end" value={row.endSec ?? ''}
                         onChange={(e) => updateRow(row.id, { endSec: e.target.value.trim() === '' ? undefined : Math.max(0, Number(e.target.value)) })}
-                        className="h-6 w-20 rounded bg-[var(--bg-panel)] px-1.5 text-[var(--text)] outline-none" />
+                        className="h-6 w-20 rounded-[6px] bg-[var(--bg-panel)] px-1.5 text-[var(--text)] outline-none" />
                     </div>
                   ) : null}
                 </div>
                 <button type="button" onClick={() => setDraft((d) => ({ ...d, rows: d.rows.filter((one) => one.id !== row.id) }))}
                   aria-label={t('dubScript.removeRow')} title={t('dubScript.removeRow')}
-                  className="mt-1 grid h-6 w-6 shrink-0 place-items-center rounded text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--err)]">
+                  className="mt-1 grid h-6 w-6 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--err)]">
                   <Trash2 size={12} />
                 </button>
               </div>
@@ -549,16 +549,16 @@ export function DubScriptPanel({
             </div>
           );
         })}
-        {!draft.rows.length ? <p className="rounded-lg border border-dashed border-[var(--border)] px-3 py-4 text-center text-[11.5px] text-[var(--text-faint)]">{t('dubScript.emptyRows')}</p> : null}
+        {!draft.rows.length ? <p className="rounded-[8px] border border-dashed border-[var(--border)] px-3 py-4 text-center text-[12px] text-[var(--text-faint)]">{t('dubScript.emptyRows')}</p> : null}
       </div>
 
       {/* 铺轨与 SRT 导出 */}
       <div className="sticky bottom-0 z-10 mt-auto -mx-3 border-t border-[var(--border)] bg-[var(--bg-panel)] px-3 pb-2.5 pt-2">
-        <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-[var(--text-faint)]">
+        <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--text-faint)]">
           <span>{t('dubScript.readySummary').replace('{done}', String(readyRows.length)).replace('{total}', String(draft.rows.length))}</span>
           {readyRows.length ? <span>{totalDurationSec.toFixed(1)}s</span> : null}
         </div>
-        <label className="mb-1.5 flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
+        <label className="mb-1.5 flex items-center gap-1.5 text-[12px] text-[var(--text)]">
           <input type="checkbox" checked={withCaptions} onChange={(e) => setWithCaptions(e.target.checked)} />
           {t('dubScript.withCaptions')}
         </label>
@@ -567,7 +567,7 @@ export function DubScriptPanel({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {run?.state === 'running' ? (
-            <button type="button" onClick={() => void runCancel()} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] px-3 text-[12px] font-medium"><Square size={11} fill="currentColor" />{t('dubScript.cancel')}</button>
+            <button type="button" onClick={() => void runCancel()} className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border)] px-3 text-[12px] font-medium"><Square size={11} fill="currentColor" />{t('dubScript.cancel')}</button>
           ) : (
             <button type="button" onClick={() => void runStart()} disabled={batchBusy || !draft.rows.length || blockedRows.length > 0 || !folder}
               data-dub-start-run="" className={BTN_PRIMARY}>
@@ -576,13 +576,13 @@ export function DubScriptPanel({
           )}
           {draft.rows.length && blockedRows.length ? <span className="text-[11px] text-[var(--err)]">{t('dubScript.validationBlocked').replace('{n}', String(blockedRows.length))}</span> : null}
           <button type="button" onClick={() => void placeToTimeline()} disabled={!readyRows.length || !onPlaceScript || Boolean(busyAction)} data-dub-place=""
-            className="ms-auto inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-3 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
+            className="ms-auto inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-3 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
             {busyAction === 'place' ? t('dubScript.placing') : t('dubScript.placeBtn')}
           </button>
         </div>
 
         {placedInfo ? (
-          <div className="mt-2 rounded-md bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--ok)]" data-dub-place-ok="">
+          <div className="mt-2 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--ok)]" data-dub-place-ok="">
             <div>{t('dubScript.placeOk')}<span className="font-mono text-[var(--text)]">{placedInfo.srtSrc}</span></div>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <a href={dubSrtDownloadUrl(folder, placedInfo.srtSrc)} download className={BTN} data-dub-download-srt=""><Download size={11} />{t('dubScript.downloadSrt')}</a>

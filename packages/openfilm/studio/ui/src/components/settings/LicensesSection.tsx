@@ -30,7 +30,7 @@ export function LicensesSection() {
             return (
               <SettingsItem key={model.id}
                 title={model.name}
-                badge={pendingLicense(model.license) ? <span className="rounded-full border border-[var(--border-strong)] px-2 py-0.5 text-[11.5px] text-[var(--text-muted)]">{t('settings.licenses.pending')}</span> : null}
+                badge={pendingLicense(model.license) ? <span className="rounded-full border border-[var(--border-strong)] px-2 py-0.5 text-[12px] text-[var(--text-muted)]">{t('settings.licenses.pending')}</span> : null}
                 description={(
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     <span>{model.by}</span>

@@ -44,26 +44,26 @@ export function SfxTagRail({ tags, selected, onToggle }: SfxTagRailProps) {
     <div className="mt-2 border-t border-[var(--border)] pt-1">
       <button type="button" onClick={() => setTagsOpen((on) => !on)} aria-expanded={tagsOpen}
         aria-label={t('audioWork.sfxLib.tagsAriaLabel')}
-        className="flex w-full items-center gap-1 rounded px-1 py-1 text-[11px] font-medium text-[var(--text-faint)] hover:text-[var(--text)]">
+        className="flex w-full items-center gap-1 rounded-[6px] px-1 py-1 text-[11px] font-medium text-[var(--text-faint)] hover:text-[var(--text)]">
         {tagsOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
         <Tag size={11} />
         <span className="truncate">{t('audioWork.sfxLib.tagSection')}</span>
         {selected.length ? (
-          <span className="ml-auto rounded bg-[var(--bg-pressed)] px-1 text-[10px] tabular-nums text-[var(--text-muted)]">{selected.length}</span>
+          <span className="ml-auto rounded-[6px] bg-[var(--bg-pressed)] px-1 text-[10px] tabular-nums text-[var(--text-muted)]">{selected.length}</span>
         ) : null}
       </button>
       {tagsOpen ? (
         <div className="px-1 pb-1">
           <input value={tagQuery} onChange={(e) => setTagQuery(e.target.value)}
             placeholder={t('audioWork.sfxLib.tagSearchPlaceholder')} aria-label={t('audioWork.sfxLib.tagSearchPlaceholder')}
-            className="h-6 w-full rounded bg-[var(--bg-field)] px-1.5 text-[11px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
+            className="h-6 w-full rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[11px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
           <div className="mt-1 max-h-56 overflow-y-auto">
             {visibleTags.map((one) => {
               const on = selected.includes(one.tag);
               return (
                 <button key={one.tag} type="button" onClick={() => onToggle(one.tag)} aria-pressed={on}
                   title={one.tag}
-                  className={`flex w-full items-center gap-1 rounded px-1 py-1 text-left text-[11.5px] ${on ? 'bg-[var(--bg-pressed)] font-medium text-[var(--accent)]' : 'text-[var(--text)] hover:bg-[var(--bg-hover)]'}`}>
+                  className={`flex w-full items-center gap-1 rounded-[6px] px-1 py-1 text-left text-[12px] ${on ? 'bg-[var(--bg-pressed)] font-medium text-[var(--accent)]' : 'text-[var(--text)] hover:bg-[var(--bg-hover)]'}`}>
                   <span className="min-w-0 flex-1 truncate">{one.tag}</span>
                   <span className="shrink-0 text-[10px] tabular-nums text-[var(--text-faint)]">{one.count}</span>
                 </button>

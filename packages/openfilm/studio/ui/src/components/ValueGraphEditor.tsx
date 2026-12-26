@@ -75,7 +75,7 @@ export function ValueGraphEditor({
         {(['value', 'rate'] as const).map((each) => (
           <button key={each} type="button" data-graph-mode={each} aria-pressed={mode === each} disabled={disabled}
             onClick={() => { setDraft(null); setFrozen(null); setMode(each); }}
-            className={`rounded px-1 py-[1px] text-[9px] ${
+            className={`rounded-[6px] px-1 py-[1px] text-[10px] ${
               mode === each ? 'bg-[var(--accent)] text-[var(--accent-foreground)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
             } disabled:opacity-40`}>
             {t(`timeline.keyframe.graph.${each}`)}
@@ -83,7 +83,7 @@ export function ValueGraphEditor({
         ))}
         {onClose ? (
           <button type="button" onClick={onClose} disabled={disabled} aria-label={t('timeline.keyframe.graph.close')}
-            className="flex h-4 w-4 items-center justify-center rounded text-[var(--text-faint)] hover:bg-[var(--bg-hover)] disabled:opacity-40">
+            className="flex h-4 w-4 items-center justify-center rounded-[6px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] disabled:opacity-40">
             <X size={10} />
           </button>
         ) : null}
@@ -103,7 +103,7 @@ export function ValueGraphEditor({
             strokeWidth={1.5} onPointerDown={(event) => start(event, point.index)} />
         ))}
       </svg>
-      <div className="flex items-center justify-between text-[9px] text-[var(--text-faint)]">
+      <div className="flex items-center justify-between text-[10px] text-[var(--text-faint)]">
         <span>{range.min.toFixed(2)}{channel.unit}</span>
         <span>{range.max.toFixed(2)}{channel.unit}</span>
       </div>

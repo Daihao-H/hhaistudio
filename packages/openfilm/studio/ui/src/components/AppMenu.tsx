@@ -57,7 +57,7 @@ export function AppMenu({ onSettings }: { onSettings: (section: SettingsSection)
         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
         event.preventDefault(); event.stopPropagation(); popup.setOpen(true); focus(event.key === 'ArrowUp');
       }}
-      className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${popup.open ? 'bg-[var(--bg-hover)] text-[var(--text)]' : ''}`}>
+      className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${popup.open ? 'bg-[var(--bg-hover)] text-[var(--text)]' : ''}`}>
       <BrandLogo size={15} />
     </button>}>
     <div ref={panel} id={id} data-app-menu role="menu" tabIndex={-1} aria-label={t('project.appMenu')}

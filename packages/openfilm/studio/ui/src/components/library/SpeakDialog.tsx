@@ -67,15 +67,15 @@ export function SpeakDialog({ voice, service, onSpeak, onClose }: {
             <textarea ref={field} value={text} onChange={(e) => setText(e.target.value)} rows={6} maxLength={5000}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void go(); } }}
               placeholder={t('voiceSpeak.text')}
-              className="block w-full resize-y rounded-md bg-[var(--bg-field)] px-2.5 py-2 pr-8 text-[12.5px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
+              className="block w-full resize-y rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2 pr-8 text-[13px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
             <button type="button" data-speak-help="" aria-label={t('voiceSpeak.help')} title={t('voiceSpeak.help')} aria-expanded={help} onClick={() => setHelp(!help)}
-              className={`absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-md ${help ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
+              className={`absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-[6px] ${help ? 'text-[var(--accent)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}>
               <CircleHelp size={15} />
             </button>
           </div>
           {help ? (
-            <div data-speak-marks="" className="mt-2 flex flex-col gap-2 rounded-md bg-[var(--bg-field)] px-2.5 py-2">
-              <p className="text-[11.5px] font-medium text-[var(--text)]">{t('voiceSpeak.helpTitle').replace('{service}', service)}</p>
+            <div data-speak-marks="" className="mt-2 flex flex-col gap-2 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2">
+              <p className="text-[12px] font-medium text-[var(--text)]">{t('voiceSpeak.helpTitle').replace('{service}', service)}</p>
               {marks.length ? marks.map((m) => (
                 <div key={m.rule} className="flex flex-col gap-1">
                   <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">{t(`voiceSpeak.${m.rule}`)}</p>
@@ -83,7 +83,7 @@ export function SpeakDialog({ voice, service, onSpeak, onClose }: {
                     <div className="flex flex-wrap gap-1">
                       {m.marks.map((mark) => (
                         <button key={mark} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => put(mark)}
-                          className="rounded bg-[var(--bg-raised)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--text)] shadow-[inset_0_0_0_1px_var(--border)] hover:text-[var(--accent)]">
+                          className="rounded-[6px] bg-[var(--bg-raised)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text)] shadow-[inset_0_0_0_1px_var(--border)] hover:text-[var(--accent)]">
                           {mark.trim()}
                         </button>
                       ))}
@@ -91,13 +91,13 @@ export function SpeakDialog({ voice, service, onSpeak, onClose }: {
                   ) : null}
                 </div>
               )) : <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">{t('voiceSpeak.otherService')}</p>}
-              {marks.length ? <p className="text-[10.5px] leading-relaxed text-[var(--text-faint)]">{t('voiceSpeak.helpNote')}</p> : null}
+              {marks.length ? <p className="text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceSpeak.helpNote')}</p> : null}
             </div>
           ) : null}
           <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceSpeak.note')}</p>
-          {problem ? <p role="alert" className="mt-1.5 break-words text-[11.5px] text-[var(--err)]">{problem}</p> : null}
+          {problem ? <p role="alert" className="mt-1.5 break-words text-[12px] text-[var(--err)]">{problem}</p> : null}
           <CardActions>
-            <span className="mr-auto text-[10.5px] tabular-nums text-[var(--text-faint)]">{t('voiceSpeak.count').replace('{n}', String(text.length))}</span>
+            <span className="mr-auto text-[11px] tabular-nums text-[var(--text-faint)]">{t('voiceSpeak.count').replace('{n}', String(text.length))}</span>
             <CardButton weight="quiet" disabled={making} onClick={onClose}>{t('confirm.cancel')}</CardButton>
             <CardButton weight="primary" data-speak-go="" disabled={!text.trim() || making} onClick={() => void go()}>
               {making ? <Loader2 size={13} className="animate-spin" /> : null}{t(making ? 'voiceSpeak.making' : 'voiceSpeak.go')}

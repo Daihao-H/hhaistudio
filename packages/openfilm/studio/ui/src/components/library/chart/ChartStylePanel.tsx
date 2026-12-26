@@ -19,9 +19,9 @@ export function ChartStylePanel({ spec, onChange, disabled }: { spec: ChartSpec;
             disabled={disabled}
             title={t(`chart.palette.${preset.id}`)}
             onClick={() => onChange(withPalette(spec, preset.colors))}
-            className={`flex h-6 w-[72px] items-center gap-px overflow-hidden rounded-md border p-1 transition ${JSON.stringify(spec.style.palette.slice(0, 6)) === JSON.stringify(preset.colors) ? 'border-[var(--accent)]' : 'border-[var(--border)] hover:border-[var(--text-muted)]'}`}
+            className={`flex h-6 w-[72px] items-center gap-px overflow-hidden rounded-[6px] border p-1 transition ${JSON.stringify(spec.style.palette.slice(0, 6)) === JSON.stringify(preset.colors) ? 'border-[var(--accent)]' : 'border-[var(--border)] hover:border-[var(--text-muted)]'}`}
           >
-            {preset.colors.map((c) => <span key={c} className="h-full min-w-0 flex-1 rounded-sm" style={{ background: c }} />)}
+            {preset.colors.map((c) => <span key={c} className="h-full min-w-0 flex-1 rounded-[6px]" style={{ background: c }} />)}
           </button>
         ))}
       </div>

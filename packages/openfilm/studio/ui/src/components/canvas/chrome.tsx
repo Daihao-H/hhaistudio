@@ -94,22 +94,22 @@ export function BottomToolbar({ adding, onAdd, tool, onTool, onTemplates, onLibr
       {/* the keys over the bar, in the middle of the board's foot as the bar is */}
       {keys ? (
         <div ref={keysPanel} role="dialog" aria-label={t('canvas.keys.title')}
-          className="cv-pop pointer-events-auto absolute bottom-full left-1/2 mb-2 grid w-[min(860px,92vw)] -translate-x-1/2 grid-cols-4 gap-6 rounded-[12px] bg-[var(--cv-float)] p-5 shadow-[var(--cv-float-shadow)]">
+          className="cv-pop pointer-events-auto absolute bottom-full left-1/2 mb-2 grid w-[min(860px,92vw)] -translate-x-1/2 grid-cols-4 gap-6 rounded-[16px] bg-[var(--cv-float)] p-5 shadow-[var(--cv-float-shadow)]">
           <button type="button" aria-label={t('canvas.outline.close')} onClick={() => setKeys(false)} className="absolute right-3 top-3 text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)]"><X size={15} /></button>
           {columns.map(([title, rows]) => (
             <div key={title}>
-              <div className="mb-2 text-[12.5px] font-medium text-[var(--cv-edge-lit)]">{title}</div>
+              <div className="mb-2 text-[13px] font-medium text-[var(--cv-edge-lit)]">{title}</div>
               {rows.map(([what, key]) => (
-                <div key={what} className="flex h-8 items-center justify-between gap-2 text-[12.5px]">
+                <div key={what} className="flex h-8 items-center justify-between gap-2 text-[13px]">
                   <span className="truncate text-[var(--cv-ink-2)]">{what}</span>
-                  <kbd className="shrink-0 rounded-[6px] bg-[var(--cv-chip)] px-1.5 py-0.5 font-sans text-[11.5px] text-[var(--cv-ink)]">{key}</kbd>
+                  <kbd className="shrink-0 rounded-[6px] bg-[var(--cv-chip)] px-1.5 py-0.5 font-sans text-[12px] text-[var(--cv-ink)]">{key}</kbd>
                 </div>
               ))}
             </div>
           ))}
         </div>
       ) : null}
-      <div className="pointer-events-auto flex items-center gap-2 rounded-[12px] border-[0.5px] !border-[var(--cv-bar-line)] bg-[var(--cv-bar)] p-2">
+      <div className="pointer-events-auto flex items-center gap-2 rounded-[16px] border-[0.5px] !border-[var(--cv-bar-line)] bg-[var(--cv-bar)] p-2">
         <Tooltip label={`${t('canvas.toolbar.add')} · /`} side="top">
           <button type="button" aria-label={t('canvas.toolbar.add')} onClick={(event) => onAdd(event.currentTarget.getBoundingClientRect())}
             className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)] transition hover:opacity-90">
@@ -132,7 +132,7 @@ export function BottomToolbar({ adding, onAdd, tool, onTool, onTemplates, onLibr
               <button type="button" aria-label={t('canvas.library.title')} onClick={() => setLibrary((v) => !v)} className={`${TOOL} ${library ? ON : ''}`}><Shapes size={17} /></button>
             </Tooltip>
           )}>
-          <div className="cv-pop w-[154px] rounded-[12px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
+          <div className="cv-pop w-[154px] rounded-[16px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
             <div className="flex h-7 items-center px-2 text-[12px] font-medium text-[var(--cv-ink-3)]">{t('canvas.library.title')}</div>
             {(['styles', 'effects'] as const).map((which) => (
               <button key={which} type="button" onClick={() => { setLibrary(false); onLibrary(which); }}
@@ -174,7 +174,7 @@ export function CornerBar({ outline, onOutline, map, onMap, wires, onWires, snap
   const row = 'flex h-8 w-full items-center justify-between rounded-[8px] px-2 text-[13px] text-[var(--cv-ink)] hover:bg-[var(--cv-float-hover)]';
   const act = (run: () => void) => () => { run(); setOpen(false); };
   return (
-    <div className="pointer-events-auto absolute bottom-3 right-2 z-20 flex h-10 items-center gap-1 rounded-[12px] bg-[color-mix(in_srgb,var(--cv-bg)_70%,transparent)] px-1.5 backdrop-blur-[16px]">
+    <div className="pointer-events-auto absolute bottom-3 right-2 z-20 flex h-10 items-center gap-1 rounded-[16px] bg-[color-mix(in_srgb,var(--cv-bg)_70%,transparent)] px-1.5 backdrop-blur-[16px]">
       <Tooltip label={t('canvas.outline.title')} side="top">
         <button type="button" aria-label={t('canvas.outline.title')} onClick={onOutline} className={`${SMALL} ${outline ? ON : ''}`}><ListTree size={15} /></button>
       </Tooltip>
@@ -189,11 +189,11 @@ export function CornerBar({ outline, onOutline, map, onMap, wires, onWires, snap
       </Tooltip>
       <Popover open={open} onOpenChange={setOpen} placement="top" align="end"
         trigger={(
-          <button type="button" onClick={() => setOpen((v) => !v)} className={`${SMALL} !px-1.5 text-[12.5px] tabular-nums`}>
+          <button type="button" onClick={() => setOpen((v) => !v)} className={`${SMALL} !px-1.5 text-[13px] tabular-nums`}>
             {Math.round(zoom * 100)}%
           </button>
         )}>
-        <div className="w-[200px] rounded-[12px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
+        <div className="w-[200px] rounded-[16px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
           <button type="button" className={row} onClick={act(() => { void flow.zoomIn({ duration: 150 }); })}>{t('canvas.zoom.in')}<kbd className="font-sans text-[11px] text-[var(--cv-ink-3)]">{MOD}+</kbd></button>
           <button type="button" className={row} onClick={act(() => { void flow.zoomOut({ duration: 150 }); })}>{t('canvas.zoom.out')}<kbd className="font-sans text-[11px] text-[var(--cv-ink-3)]">{MOD}−</kbd></button>
           <button type="button" className={row} onClick={act(() => { void flow.fitView({ padding: 0.2, maxZoom: 1, duration: 200 }); })}>{t('canvas.fit')}<kbd className="font-sans text-[11px] text-[var(--cv-ink-3)]">{MOD}0</kbd></button>
@@ -253,13 +253,13 @@ export function Outline({ nodes, fileOf, sources, onShow, onClose }: {
   const chip = (on: boolean) => `h-6 shrink-0 rounded-full px-2.5 text-[12px] transition ${on ? 'bg-[var(--cv-invert)] text-[var(--cv-on-invert)]' : 'bg-[var(--cv-float-hover)] text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)]'}`;
   const named = (c: Category) => t(c === 'note' ? 'canvas.kinds.note' : c === 'group' ? 'canvas.group' : `canvas.outline.kind.${c}`);
   return (
-    <div className="pointer-events-auto absolute bottom-[60px] right-2 top-3 z-20 flex w-[320px] flex-col overflow-hidden rounded-[12px] bg-[var(--cv-float)] shadow-[var(--cv-float-shadow)]">
+    <div className="pointer-events-auto absolute bottom-[60px] right-2 top-3 z-20 flex w-[320px] flex-col overflow-hidden rounded-[16px] bg-[var(--cv-float)] shadow-[var(--cv-float-shadow)]">
       <div className="flex items-center gap-1 py-2 pl-3.5 pr-2">
         <span className="text-[13px] font-medium text-[var(--cv-ink)]">{t('canvas.outline.title')}</span>
         <span className="flex-1" />
         <button type="button" aria-label={t('canvas.outline.close')} onClick={onClose} className={`${TOOL} !h-7 !w-7`}><X size={14} /></button>
       </div>
-      <label className="mx-2 mb-1 flex h-8 items-center gap-2 rounded-lg bg-[var(--cv-float-hover)] px-2 text-[12.5px]">
+      <label className="mx-2 mb-1 flex h-8 items-center gap-2 rounded-[8px] bg-[var(--cv-float-hover)] px-2 text-[13px]">
         <Search size={13} className="shrink-0 text-[var(--cv-label)]" />
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('canvas.outline.search')}
           className="min-w-0 flex-1 bg-transparent text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-label)]" />
@@ -277,16 +277,16 @@ export function Outline({ nodes, fileOf, sources, onShow, onClose }: {
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {rows.map((row) => (
           <button key={row.id} type="button" onClick={() => onShow(row.id)}
-            className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--cv-float-hover)]">
-            <span className="flex h-8 w-11 shrink-0 items-center justify-center overflow-hidden rounded bg-[var(--cv-float-hover)] text-[var(--cv-label)]">{row.icon}</span>
+            className="flex w-full min-w-0 items-center gap-2.5 rounded-[8px] px-1.5 py-1 text-left hover:bg-[var(--cv-float-hover)]">
+            <span className="flex h-8 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[6px] bg-[var(--cv-float-hover)] text-[var(--cv-label)]">{row.icon}</span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[12.5px] text-[var(--cv-ink)]">{row.label}</span>
+              <span className="block truncate text-[13px] text-[var(--cv-ink)]">{row.label}</span>
               <span className="block truncate text-[11px] text-[var(--cv-label)]">{row.kind}</span>
             </span>
           </button>
         ))}
       </div>
-      <div className="border-t !border-[var(--cv-float-line)] px-3.5 py-2 text-[11.5px] text-[var(--cv-label)]">{t('canvas.outline.count').replace('{n}', String(nodes.length))}</div>
+      <div className="border-t !border-[var(--cv-float-line)] px-3.5 py-2 text-[12px] text-[var(--cv-label)]">{t('canvas.outline.count').replace('{n}', String(nodes.length))}</div>
     </div>
   );
 }

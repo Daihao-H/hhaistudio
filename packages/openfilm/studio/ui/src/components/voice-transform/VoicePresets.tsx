@@ -30,13 +30,13 @@ export function VoicePresets({ presets, selected, onPick, onSave, onDelete, busy
 
   return (
     <div className="mt-3">
-      <div className="text-[11.5px] text-[var(--text-faint)]">{t('voiceTransform.presets')}</div>
+      <div className="text-[12px] text-[var(--text-faint)]">{t('voiceTransform.presets')}</div>
       <div className="mt-1.5 flex items-center gap-1.5">
         <select
           value={selected}
           disabled={busy}
           onChange={(e) => onPick(e.target.value)}
-          className="h-8 min-w-0 flex-1 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+          className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
         >
           <option value="">{presets.length ? t('voiceTransform.presetNone') : t('voiceTransform.presetEmpty')}</option>
           {presets.map((one) => (
@@ -51,7 +51,7 @@ export function VoicePresets({ presets, selected, onPick, onSave, onDelete, busy
           disabled={busy}
           onChange={(e) => setName(e.target.value)}
           placeholder={t('voiceTransform.presetName')}
-          className="h-8 min-w-0 flex-1 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+          className="h-8 min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
         />
         <CardButton disabled={busy || !name.trim()} onClick={() => { onSave(name.trim()); setName(''); }}>
           {t('voiceTransform.presetSave')}

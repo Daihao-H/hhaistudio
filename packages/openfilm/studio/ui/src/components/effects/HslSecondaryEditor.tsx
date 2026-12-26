@@ -100,7 +100,7 @@ export function HslSecondaryEditor({
             disabled={!ready}
             title={note}
             onClick={() => { setMode(kind); void pick(kind); }}
-            className={`flex h-[22px] min-w-0 items-center gap-1 rounded-[5px] border px-1.5 text-[10px] disabled:cursor-not-allowed disabled:opacity-50 ${mode === kind ? 'border-[var(--accent)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--text-muted)]'}`}>
+            className={`flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border px-1.5 text-[10px] disabled:cursor-not-allowed disabled:opacity-50 ${mode === kind ? 'border-[var(--accent)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--text-muted)]'}`}>
             <Pipette size={11} aria-hidden />
             <span className="truncate">{t(kind === 'add' ? 'effects.color.hsl.pickAdd' : 'effects.color.hsl.pickSubtract')}</span>
           </button>
@@ -110,14 +110,14 @@ export function HslSecondaryEditor({
           aria-pressed={maskOn}
           title={t('effects.color.hsl.maskNote')}
           onClick={() => setMaskOn((on) => !on)}
-          className="flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] border border-[var(--border)] px-1.5 text-[10px] text-[var(--text-muted)]">
+          className="flex h-[22px] shrink-0 items-center gap-1 rounded-[6px] border border-[var(--border)] px-1.5 text-[10px] text-[var(--text-muted)]">
           {maskOn ? <EyeOff size={11} aria-hidden /> : <Eye size={11} aria-hidden />}
           <span className="truncate">{t('effects.color.hsl.maskLabel')}</span>
         </button>
       </div>
       {maskOn ? (
         <div data-fx-hsl-mask-view="" data-capture-hide=""
-          className="relative h-[64px] w-full overflow-hidden rounded-[4px] border border-[var(--border)]"
+          className="relative h-[64px] w-full overflow-hidden rounded-[6px] border border-[var(--border)]"
           style={{ background: 'var(--bg-panel)' }}>
           {url ? (
             /* M3-5 fix (I-M3-5-05): the mask is a self-contained SVG that paints the black/white selection profile —
@@ -128,16 +128,16 @@ export function HslSecondaryEditor({
           ) : null}
         </div>
       ) : null}
-      <p data-fx-hsl-mask-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+      <p data-fx-hsl-mask-note="" className="text-[10px] leading-4 text-[var(--text-faint)]">
         {t('effects.color.hsl.maskNote')}
       </p>
-      <p data-fx-hsl-pick-note="" className="text-[9.5px] leading-4 text-[var(--text-muted)]">
+      <p data-fx-hsl-pick-note="" className="text-[10px] leading-4 text-[var(--text-muted)]">
         {note}{picks.length ? ` · ${picks.length}` : ''}
       </p>
-      <p data-fx-hsl-denoise-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+      <p data-fx-hsl-denoise-note="" className="text-[10px] leading-4 text-[var(--text-faint)]">
         {t('effects.color.hsl.denoisePreviewNote')}
       </p>
-      <p data-fx-hsl-secondary-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+      <p data-fx-hsl-secondary-note="" className="text-[10px] leading-4 text-[var(--text-faint)]">
         {t('effects.color.hslSecondaryMappingNote')}
       </p>
     </div>

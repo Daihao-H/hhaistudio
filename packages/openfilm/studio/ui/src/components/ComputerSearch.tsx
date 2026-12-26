@@ -107,9 +107,9 @@ export function ComputerSearch({ search, query, limit, onBack, onImport, onProbl
   return (
     <div data-computer-search="" className="flex flex-col gap-1.5 pb-3">
       {/* 这是哪：回到工程素材、以及三类各多少（默认全开） */}
-      <div className="flex min-h-7 flex-wrap items-center gap-1.5 pt-1 text-[12.5px]">
+      <div className="flex min-h-7 flex-wrap items-center gap-1.5 pt-1 text-[13px]">
         <button type="button" data-computer-search-back="" onClick={onBack}
-          className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+          className="inline-flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
           <ArrowLeft size={12} />{t('media.searchMachineBack')}
         </button>
         <span className="font-medium text-[var(--text)]">{t('media.searchMachineTitle')}</span>
@@ -122,7 +122,7 @@ export function ComputerSearch({ search, query, limit, onBack, onImport, onProbl
             return (
               <button key={kind} type="button" data-computer-kind={kind} aria-pressed={on}
                 onClick={() => setKinds((was) => toggleSearchKind(was, kind))}
-                className={`inline-flex h-6 items-center gap-1 rounded px-1.5 transition ${on ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
+                className={`inline-flex h-6 items-center gap-1 rounded-[6px] px-1.5 transition ${on ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)] hover:text-[var(--text-muted)]'}`}>
                 <Icon size={12} />{t(`media.filter_${kind}`)}
                 <span className="tabular-nums text-[var(--text-faint)]">{countOf(answer, kind)}</span>
               </button>
@@ -133,7 +133,7 @@ export function ComputerSearch({ search, query, limit, onBack, onImport, onProbl
 
       {/* 问不动的时候说清楚是哪一种，而不是一句「没有找到」 */}
       {note ? (
-        <div data-computer-note={note} className="flex items-start gap-2 rounded-md bg-[var(--bg-hover)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
+        <div data-computer-note={note} className="flex items-start gap-2 rounded-[6px] bg-[var(--bg-hover)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
           {busy && note === 'loading' ? <Loader2 size={13} className="mt-0.5 shrink-0 animate-spin" /> : null}
           <span className="min-w-0 flex-1">
             {t(`media.searchMachine${note.charAt(0).toUpperCase()}${note.slice(1)}`).replace('{q}', query.trim())}
@@ -142,7 +142,7 @@ export function ComputerSearch({ search, query, limit, onBack, onImport, onProbl
           {(note === 'notRunning' || note === 'noEverything') && search.setup ? (
             <button type="button" data-computer-fix={note} disabled={fixing}
               onClick={() => void fix(note)}
-              className="inline-flex h-6 shrink-0 items-center gap-1 rounded bg-[var(--bg-pressed)] px-2 text-[11.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
+              className="inline-flex h-6 shrink-0 items-center gap-1 rounded-[6px] bg-[var(--bg-pressed)] px-2 text-[12px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
               {fixing ? <Loader2 size={11} className="animate-spin" /> : null}
               {t(note === 'notRunning' ? 'media.searchMachineOpenEverything' : 'media.searchMachineInstallEverything')}
             </button>
@@ -159,17 +159,17 @@ export function ComputerSearch({ search, query, limit, onBack, onImport, onProbl
             const { name, where } = hitLines(hit);
             return (
               <div key={hit.path} data-computer-hit={hit.path}
-                className="group flex items-center gap-2 rounded-md px-1.5 py-1 transition hover:bg-[var(--bg-hover)]">
+                className="group flex items-center gap-2 rounded-[6px] px-1.5 py-1 transition hover:bg-[var(--bg-hover)]">
                 <Icon size={14} className="shrink-0 text-[var(--text-muted)]" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[12.5px] text-[var(--text)]" title={hit.path}>{name}</span>
+                  <span className="block truncate text-[13px] text-[var(--text)]" title={hit.path}>{name}</span>
                   <span className="block truncate text-[11px] text-[var(--text-faint)]" title={hit.path}>{where}</span>
                 </span>
                 <span className="shrink-0 tabular-nums text-[11px] text-[var(--text-faint)]">{sizeText(hit.size)}</span>
                 <Tooltip label={t('media.searchMachineAdd')} side="bottom">
                   <button type="button" data-computer-add={hit.path} disabled={state === 'busy' || state === 'done'}
                     onClick={() => void join(hit.path)}
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition ${state === 'done' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-pressed)] hover:text-[var(--text)]'}`}>
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] transition ${state === 'done' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-pressed)] hover:text-[var(--text)]'}`}>
                     {state === 'busy' ? <Loader2 size={12} className="animate-spin" /> : state === 'done' ? <span className="text-[11px]">✓</span> : <Plus size={13} />}
                   </button>
                 </Tooltip>

@@ -87,7 +87,7 @@ export function ReorderList<T extends { id: string }>({ items, onChange, onCommi
               finish(true);
             }}>
             <button type="button" disabled={disabled || fixed} draggable={!disabled && !fixed} aria-label={dragLabel(item)}
-              className="flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded text-[var(--text-faint)] outline-none active:cursor-grabbing focus-visible:ring-1 focus-visible:ring-[var(--border-strong)] disabled:cursor-default disabled:opacity-30"
+              className="flex h-7 w-5 shrink-0 cursor-grab items-center justify-center rounded-[6px] text-[var(--text-faint)] outline-none active:cursor-grabbing focus-visible:ring-1 focus-visible:ring-[var(--border-strong)] disabled:cursor-default disabled:opacity-30"
               onDragStart={(e) => {
                 drag.current = { id: item.id, before: [...latest.current] };
                 setDragged(item.id);

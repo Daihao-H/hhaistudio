@@ -54,7 +54,7 @@ export function CurveEditor({
             data-fx-curve-preset={name}
             aria-pressed={preset === name}
             onClick={() => { setDraft(null); onEasing({ ease: name }); }}
-            className={`rounded px-1 py-[1px] text-[9px] ${
+            className={`rounded-[6px] px-1 py-[1px] text-[10px] ${
               preset === name ? 'bg-[var(--accent)] text-[var(--accent-foreground)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
             } disabled:opacity-40`}>
             {t(`effects.curve.${name === 'ease-in' ? 'easeIn' : name === 'ease-out' ? 'easeOut' : name === 'ease-in-out' ? 'easeInOut' : 'linear'}`)}

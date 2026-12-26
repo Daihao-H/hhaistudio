@@ -112,7 +112,7 @@ export interface StagePictureActions {
 /** A picture's thumbnail in a menu, where its icon goes: wider than an icon, so the pictures read apart. */
 export function pictureThumb(url: string | undefined): React.ReactNode {
   return url
-    ? <img src={url} alt="" draggable={false} loading="lazy" className="h-[14px] w-[22px] shrink-0 rounded-[2px] object-cover" />
+    ? <img src={url} alt="" draggable={false} loading="lazy" className="h-[14px] w-[22px] shrink-0 rounded-[6px] object-cover" />
     : <ImageIcon size={14} />;
 }
 

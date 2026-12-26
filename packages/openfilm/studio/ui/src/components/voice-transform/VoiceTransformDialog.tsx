@@ -436,7 +436,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
           {targets.length > 1 ? (
             <ul className="mt-2 flex flex-wrap gap-1.5">
               {targets.map((one) => (
-                <li key={one.rel} className="max-w-full truncate rounded-md bg-[var(--bg-pressed)] px-2 py-1 text-[11.5px] text-[var(--text-muted)]">
+                <li key={one.rel} className="max-w-full truncate rounded-[6px] bg-[var(--bg-pressed)] px-2 py-1 text-[12px] text-[var(--text-muted)]">
                   {nameOf(one)}
                 </li>
               ))}
@@ -445,7 +445,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
 
           {/* 五档位 */}
           <div className="mt-3">
-            <div className="text-[11.5px] text-[var(--text-faint)]">{t('voiceTransform.ability')}</div>
+            <div className="text-[12px] text-[var(--text-faint)]">{t('voiceTransform.ability')}</div>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {VOICE_ABILITIES.map((one) => (
                 <button
@@ -453,7 +453,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
                   type="button"
                   disabled={busy}
                   onClick={() => setAbility(one)}
-                  className={`h-7 rounded-lg px-2.5 text-[12px] font-medium transition disabled:opacity-50 ${
+                  className={`h-7 rounded-[8px] px-2.5 text-[12px] font-medium transition disabled:opacity-50 ${
                     ability === one
                       ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                       : 'text-[var(--text-muted)] ring-1 ring-inset ring-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
@@ -468,13 +468,13 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
           {/* 结果放到哪：新增一轨，还是替换原片段 */}
           {ability !== 'loudness' ? (
             <div className="mt-3">
-              <label className="block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-placement">{t('voiceTransform.placement')}</label>
+              <label className="block text-[12px] text-[var(--text-faint)]" htmlFor="voice-transform-placement">{t('voiceTransform.placement')}</label>
               <select
                 id="voice-transform-placement"
                 value={placement}
                 disabled={busy}
                 onChange={(e) => setPlacement(e.target.value === 'replace' ? 'replace' : 'newTrack')}
-                className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                className="mt-1 h-8 w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
               >
                 <option value="newTrack">{t('voiceTransform.placementNewTrack')}</option>
                 <option value="replace">{t('voiceTransform.placementReplace')}</option>
@@ -496,12 +496,12 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
 
           {/* 每一档问自己的 */}
           {ability === 'isolate' ? (
-            <p className="mt-3 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.isolateNote')}</p>
+            <p className="mt-3 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.isolateNote')}</p>
           ) : null}
 
           {ability === 'pitch' ? (
             <div className="mt-3">
-              <div className="flex items-center justify-between text-[11.5px] text-[var(--text-faint)]">
+              <div className="flex items-center justify-between text-[12px] text-[var(--text-faint)]">
                 <span>{t('voiceTransform.pitchLabel')}</span>
                 <span className="tabular-nums text-[var(--text-muted)]">{t('voiceTransform.pitchValue').replace('{n}', num(semitones))}</span>
               </div>
@@ -519,7 +519,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
 
           {ability === 'loudness' ? (
             <div className="mt-3">
-              <div className="flex items-center justify-between text-[11.5px] text-[var(--text-faint)]">
+              <div className="flex items-center justify-between text-[12px] text-[var(--text-faint)]">
                 <span>{t('voiceTransform.loudnessLabel')}</span>
                 <span className="tabular-nums text-[var(--text-muted)]">{t('voiceTransform.loudnessValue').replace('{n}', num(targetDb))}</span>
               </div>
@@ -532,7 +532,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
 
           {ability === 'denoise' ? (
             <div className="mt-3">
-              <div className="flex items-center justify-between text-[11.5px] text-[var(--text-faint)]">
+              <div className="flex items-center justify-between text-[12px] text-[var(--text-faint)]">
                 <span>{t('voiceTransform.denoiseLabel')}</span>
                 <span className="tabular-nums text-[var(--text-muted)]">{t('voiceTransform.denoiseValue').replace('{name}', denoiseLabel(denoiseDb)).replace('{n}', num(denoiseDb))}</span>
               </div>
@@ -543,7 +543,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
                     type="button"
                     disabled={busy}
                     onClick={() => setDenoiseDb(db)}
-                    className={`h-7 rounded-lg px-2.5 text-[12px] font-medium transition disabled:opacity-50 ${
+                    className={`h-7 rounded-[8px] px-2.5 text-[12px] font-medium transition disabled:opacity-50 ${
                       denoiseDb === db
                         ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                         : 'text-[var(--text-muted)] ring-1 ring-inset ring-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
@@ -560,20 +560,20 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
 
           {ability === 'convert' ? (
             <div className="mt-3">
-              <label className="block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-convert-pick">{t('voiceTransform.convertPick')}</label>
+              <label className="block text-[12px] text-[var(--text-faint)]" htmlFor="voice-transform-convert-pick">{t('voiceTransform.convertPick')}</label>
               <select
                 id="voice-transform-convert-pick"
                 value={voiceId}
                 disabled={busy || !voices.length}
                 onChange={(e) => setVoiceId(e.target.value)}
-                className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                className="mt-1 h-8 w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
               >
                 {voices.length
                   ? voices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.seconds ? ` · ${num(v.seconds)}s` : ''}</option>)
                   : <option value="">{t('voiceTransform.voiceNone')}</option>}
               </select>
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.convertPickHint')}</p>
-              <div className="mt-3 flex items-center justify-between text-[11.5px] text-[var(--text-faint)]">
+              <div className="mt-3 flex items-center justify-between text-[12px] text-[var(--text-faint)]">
                 <span>{t('voiceTransform.convertStrength')}</span>
                 <span className="tabular-nums text-[var(--text-muted)]">{num(Math.round(strength * 100))}%</span>
               </div>
@@ -594,9 +594,9 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
                 return (
                   <div key={one.rel} className="mt-2 first:mt-0">
                     {targets.length > 1 ? (
-                      <div className="text-[11.5px] text-[var(--text-faint)]">{nameOf(one)}</div>
+                      <div className="text-[12px] text-[var(--text-faint)]">{nameOf(one)}</div>
                     ) : null}
-                    <label className="block text-[11.5px] text-[var(--text-faint)]" htmlFor={`voice-transform-text-${one.rel}`}>{t('voiceTransform.voiceText')}</label>
+                    <label className="block text-[12px] text-[var(--text-faint)]" htmlFor={`voice-transform-text-${one.rel}`}>{t('voiceTransform.voiceText')}</label>
                     <textarea
                       id={`voice-transform-text-${one.rel}`}
                       value={said}
@@ -607,7 +607,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
                       }}
                       rows={3}
                       placeholder={t('voiceTransform.voiceTextPlaceholder')}
-                      className="mt-1 w-full resize-y rounded-md border border-[var(--border)] bg-transparent px-2 py-1.5 text-[12.5px] leading-relaxed text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                      className="mt-1 w-full resize-y rounded-[6px] border border-[var(--border)] bg-transparent px-2 py-1.5 text-[13px] leading-relaxed text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
                     />
                     <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.textEditable')}</p>
                     {empty && miss ? (
@@ -624,7 +624,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
               ) : null}
               {/* 音色从哪来：样本（克隆）/ 一句描述（设计）/ Breeze 预设 */}
               <div className="mt-2">
-                <div className="text-[11.5px] text-[var(--text-faint)]">{t('voiceTransform.voiceSource')}</div>
+                <div className="text-[12px] text-[var(--text-faint)]">{t('voiceTransform.voiceSource')}</div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {(['library', 'design', 'preset'] as const).map((one) => (
                     <button
@@ -632,7 +632,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
                       type="button"
                       disabled={busy}
                       onClick={() => setVoiceKind(one)}
-                      className={`h-7 rounded-lg px-2.5 text-[12px] font-medium transition disabled:opacity-50 ${voiceKind === one ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'text-[var(--text-muted)] ring-1 ring-inset ring-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}
+                      className={`h-7 rounded-[8px] px-2.5 text-[12px] font-medium transition disabled:opacity-50 ${voiceKind === one ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'text-[var(--text-muted)] ring-1 ring-inset ring-[var(--border-strong)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}
                     >
                       {t(one === 'library' ? 'voiceTransform.voiceSourceLibrary' : one === 'design' ? 'voiceTransform.voiceSourceDesign' : 'voiceTransform.voiceSourcePreset')}
                     </button>
@@ -641,13 +641,13 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
               </div>
               {voiceKind === 'library' ? (
                 <>
-                  <label className="mt-2 block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-pick">{t('voiceTransform.voicePick')}</label>
+                  <label className="mt-2 block text-[12px] text-[var(--text-faint)]" htmlFor="voice-transform-pick">{t('voiceTransform.voicePick')}</label>
                   <select
                     id="voice-transform-pick"
                     value={voiceId}
                     disabled={busy || !voices.length}
                     onChange={(e) => setVoiceId(e.target.value)}
-                    className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                    className="mt-1 h-8 w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
                   >
                     {voices.length
                       ? voices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.seconds ? ` · ${num(v.seconds)}s` : ''}</option>)
@@ -658,7 +658,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
               ) : null}
               {voiceKind === 'design' ? (
                 <>
-                  <label className="mt-2 block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-design">{t('voiceTransform.voiceDesignPick')}</label>
+                  <label className="mt-2 block text-[12px] text-[var(--text-faint)]" htmlFor="voice-transform-design">{t('voiceTransform.voiceDesignPick')}</label>
                   <select
                     id="voice-transform-design"
                     value={designId}
@@ -670,12 +670,12 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
                       /* 挑一条内置设计，就把它的描述摆进下面的框里（可以接着改） */
                       if (one) setInstruction(one.instruction ?? '');
                     }}
-                    className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                    className="mt-1 h-8 w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
                   >
                     <option value="">{t('voiceTransform.voiceDesignOwn')}</option>
                     {designs.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
                   </select>
-                  <label className="mt-2 block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-instruction">{t('voiceTransform.voiceDesignLabel')}</label>
+                  <label className="mt-2 block text-[12px] text-[var(--text-faint)]" htmlFor="voice-transform-instruction">{t('voiceTransform.voiceDesignLabel')}</label>
                   <textarea
                     id="voice-transform-instruction"
                     value={instruction}
@@ -683,7 +683,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
                     onChange={(e) => setInstruction(e.target.value)}
                     rows={3}
                     placeholder={t('voiceTransform.voiceDesignPlaceholder')}
-                    className="mt-1 w-full resize-y rounded-md border border-[var(--border)] bg-transparent px-2 py-1.5 text-[12.5px] leading-relaxed text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                    className="mt-1 w-full resize-y rounded-[6px] border border-[var(--border)] bg-transparent px-2 py-1.5 text-[13px] leading-relaxed text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
                   />
                   <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">{t('voiceTransform.voiceDesignHint')}</p>
                   <p className="mt-1 text-[11px] leading-relaxed text-[var(--accent)]">{t('voiceTransform.voiceNeedBreeze')}</p>
@@ -691,13 +691,13 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
               ) : null}
               {voiceKind === 'preset' ? (
                 <>
-                  <label className="mt-2 block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-preset">{t('voiceTransform.voicePresetPick')}</label>
+                  <label className="mt-2 block text-[12px] text-[var(--text-faint)]" htmlFor="voice-transform-preset">{t('voiceTransform.voicePresetPick')}</label>
                   <select
                     id="voice-transform-preset"
                     value={breezePresetId}
                     disabled={busy || !breezePresets.length}
                     onChange={(e) => setBreezePresetId(e.target.value)}
-                    className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
+                    className="mt-1 h-8 w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50"
                   >
                     {breezePresets.length
                       ? breezePresets.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)
@@ -718,14 +718,14 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
               ) : null}
               <div className="mt-2 flex gap-2">
                 <div className="min-w-0 flex-1">
-                  <label className="block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-emotion">{t('voiceTransform.voiceEmotion')}</label>
+                  <label className="block text-[12px] text-[var(--text-faint)]" htmlFor="voice-transform-emotion">{t('voiceTransform.voiceEmotion')}</label>
                   <input id="voice-transform-emotion" value={emotion} disabled={busy} onChange={(e) => setEmotion(e.target.value)}
-                    className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50" />
+                    className="mt-1 h-8 w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50" />
                 </div>
                 <div className="w-[92px] shrink-0">
-                  <label className="block text-[11.5px] text-[var(--text-faint)]" htmlFor="voice-transform-seed">{t('voiceTransform.voiceSeed')}</label>
+                  <label className="block text-[12px] text-[var(--text-faint)]" htmlFor="voice-transform-seed">{t('voiceTransform.voiceSeed')}</label>
                   <input id="voice-transform-seed" value={seed} inputMode="numeric" disabled={busy} onChange={(e) => setSeed(e.target.value)}
-                    className="mt-1 h-8 w-full min-w-0 rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50" />
+                    className="mt-1 h-8 w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--primary)] disabled:opacity-50" />
                 </div>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">
@@ -745,7 +745,7 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
           ) : null}
 
           {ability === 'isolate' && !modelReady ? (
-            <p role="alert" className="mt-2 whitespace-pre-line break-words text-[11.5px] leading-relaxed text-[var(--err)]">
+            <p role="alert" className="mt-2 whitespace-pre-line break-words text-[12px] leading-relaxed text-[var(--err)]">
               {t('voiceTransform.modelMissing')}
             </p>
           ) : null}
@@ -765,18 +765,18 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
           {/* 结果：原多少秒 → 新多少秒，可以试听 */}
           {made && made.results.length ? (
             <div className="mt-3">
-              <div className="text-[11.5px] text-[var(--text-faint)]">{t('voiceTransform.results')}</div>
+              <div className="text-[12px] text-[var(--text-faint)]">{t('voiceTransform.results')}</div>
               <ul className="mt-1.5 flex flex-col gap-1.5">
                 {made.results.map((one, i) => {
                   const target = targets[i];
                   const was = target ? Math.max(0, (target.endMs - target.startMs) / 1000) : 0;
                   if (one.kind === 'gain') {
                     return (
-                      <li key={i} className="rounded-md border border-[var(--border)] px-2 py-1.5">
+                      <li key={i} className="rounded-[6px] border border-[var(--border)] px-2 py-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="min-w-0 truncate text-[12px] text-[var(--text)]">{target ? nameOf(target) : ''}</span>
                         </div>
-                        <p className="mt-0.5 text-[11.5px] tabular-nums text-[var(--text-muted)]">
+                        <p className="mt-0.5 text-[12px] tabular-nums text-[var(--text-muted)]">
                           {t('voiceTransform.gainResult')
                             .replace('{n}', `${one.gainDb > 0 ? '+' : '−'}${Math.abs(one.gainDb).toFixed(1)}`)
                             .replace('{m}', num(one.rmsDb))
@@ -788,10 +788,10 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
                   const rel = one.rel;
                   const on = preview.playing === rel;
                   return (
-                    <li key={i} className="rounded-md border border-[var(--border)] px-2 py-1.5">
+                    <li key={i} className="rounded-[6px] border border-[var(--border)] px-2 py-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="min-w-0 truncate text-[12px] text-[var(--text)]">{target ? nameOf(target) : rel}</span>
-                        <span className="shrink-0 tabular-nums text-[11.5px] text-[var(--text-muted)]">
+                        <span className="shrink-0 tabular-nums text-[12px] text-[var(--text-muted)]">
                           {t('voiceTransform.lengthChanged').replace('{n}', num(was)).replace('{m}', num(one.duration))}
                         </span>
                       </div>
@@ -810,8 +810,8 @@ export function VoiceTransformDialog({ project, folder, targets, onClose, onDone
             </div>
           ) : null}
 
-          {phase === 'cancelled' ? <p className="mt-2 text-[11.5px] text-[var(--text-muted)]">{t('voiceTransform.cancelled')}</p> : null}
-          {problem ? <p role="alert" className="mt-1.5 whitespace-pre-line break-words text-[11.5px] leading-relaxed text-[var(--err)]">{problem}</p> : null}
+          {phase === 'cancelled' ? <p className="mt-2 text-[12px] text-[var(--text-muted)]">{t('voiceTransform.cancelled')}</p> : null}
+          {problem ? <p role="alert" className="mt-1.5 whitespace-pre-line break-words text-[12px] leading-relaxed text-[var(--err)]">{problem}</p> : null}
 
           <CardActions>
             {phase === 'running' ? (

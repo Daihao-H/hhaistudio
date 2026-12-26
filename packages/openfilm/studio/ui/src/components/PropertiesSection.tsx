@@ -182,7 +182,7 @@ export function PropertiesSection({ host, commit }: {
             <SectionAction label={t('inspector.propsResetAll')} onClick={() => commit(withPropsReset(overrides, list))}><RotateCcw size={11} /></SectionAction>
           ) : null}
           {!isAdvanced ? <Tooltip label={t('inspector.propsAdd')}>
-            <button type="button" aria-label={t('inspector.propsAdd')} onClick={add} className="flex h-5 w-5 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            <button type="button" aria-label={t('inspector.propsAdd')} onClick={add} className="flex h-5 w-5 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
               <Plus size={12} />
             </button>
           </Tooltip> : null}
@@ -190,7 +190,7 @@ export function PropertiesSection({ host, commit }: {
       )}
     >
       {!list.length ? (
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.propsEmpty')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.propsEmpty')}</p>
       ) : list.map((prop) => (
         <div key={prop.name} {...pointing(prop)} onContextMenu={(e) => rowMenu(e, prop)}>
           <Line
@@ -212,7 +212,7 @@ export function PropertiesSection({ host, commit }: {
         </div>
       ))}
       {!controls && list.length ? (
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.templateOffPicture')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.templateOffPicture')}</p>
       ) : null}
     </Section>
   );
@@ -239,7 +239,7 @@ function NameInput({ value, onDone, onCancel }: { value: string; onDone: (next: 
         if (e.key === 'Enter' && !e.nativeEvent.isComposing) { done.current = true; onDone(raw); }
         if (e.key === 'Escape') { done.current = true; onCancel(); }
       }}
-      className="h-5 w-full min-w-0 rounded-[4px] bg-[var(--bg-panel)] px-1 text-[11px] text-[var(--text)] outline-none ring-1 ring-[var(--accent)]"
+      className="h-5 w-full min-w-0 rounded-[6px] bg-[var(--bg-panel)] px-1 text-[11px] text-[var(--text)] outline-none ring-1 ring-[var(--accent)]"
     />
   );
 }
@@ -291,7 +291,7 @@ export function PictureInput({ src, host, label, onPick, t }: {
         }}
         className={`${FIELD} gap-1.5 px-1 text-left ${over ? 'ring-[1.5px] ring-[var(--accent)]' : ''}`}
       >
-        <span className="flex h-[18px] w-[28px] shrink-0 items-center justify-center overflow-hidden rounded-[3px] bg-[var(--bg-hover)]">
+        <span className="flex h-[18px] w-[28px] shrink-0 items-center justify-center overflow-hidden rounded-[6px] bg-[var(--bg-hover)]">
           {src ? <img src={src} alt="" className="h-full w-full object-cover" draggable={false} /> : <ImageIcon size={12} />}
         </span>
         <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--text)]">{name}</span>
@@ -435,7 +435,7 @@ function WordsInput({ label, value, onCommit, onPreview }: {
           (e.target as HTMLTextAreaElement).blur();
         }
       }}
-      className="w-full resize-none rounded-[5px] bg-[var(--bg-field)] px-2 py-1 text-[11.5px] leading-[1.5] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent transition hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+      className="w-full resize-none rounded-[6px] bg-[var(--bg-field)] px-2 py-1 text-[12px] leading-[1.5] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent transition hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
     />
   );
 }

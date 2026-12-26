@@ -3713,17 +3713,17 @@ function CropOverlay({ session: s, viewScale: vs, moving, bounds, onAspect, onDo
             key={a}
             type="button"
             aria-pressed={s.aspect === a}
-            className={`rounded-[4px] px-1.5 py-0.5 ${s.aspect === a ? 'bg-white/20' : 'hover:bg-white/10'}`}
+            className={`rounded-[6px] px-1.5 py-0.5 ${s.aspect === a ? 'bg-white/20' : 'hover:bg-white/10'}`}
             onClick={() => onAspect(a)}
           >
             {ratioLabel(a)}
           </button>
         ))}
         <span aria-hidden className="mx-1 h-4 w-px bg-white/20" />
-        <button type="button" title={t('stageCrop.cancelHint')} className="rounded-[4px] px-2 py-0.5 hover:bg-white/10" onClick={onCancel}>
+        <button type="button" title={t('stageCrop.cancelHint')} className="rounded-[6px] px-2 py-0.5 hover:bg-white/10" onClick={onCancel}>
           {t('stageCrop.cancel')}
         </button>
-        <button type="button" title={t('stageCrop.doneHint')} className="rounded-[4px] px-2 py-0.5" style={{ background: FRAME_COLOR }} onClick={onDone}>
+        <button type="button" title={t('stageCrop.doneHint')} className="rounded-[6px] px-2 py-0.5" style={{ background: FRAME_COLOR }} onClick={onDone}>
           {t('stageCrop.done')}
         </button>
       </div>
@@ -3760,7 +3760,7 @@ function Measures({ lines, other, viewScale: vs }: { lines: readonly MeasureLine
             />
             {l.length != null ? (
               <div
-                className="pointer-events-none absolute z-[7] -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-[3px] px-1 text-[10px] font-medium leading-[14px] text-white tabular-nums"
+                className="pointer-events-none absolute z-[7] -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-[6px] px-1 text-[10px] font-medium leading-[14px] text-white tabular-nums"
                 style={{ left: ((l.x1 + l.x2) / 2) * vs, top: ((l.y1 + l.y2) / 2) * vs, background: MEASURE_RED }}
               >
                 {Math.round(l.length)}

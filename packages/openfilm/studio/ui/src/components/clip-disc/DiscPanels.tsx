@@ -74,7 +74,7 @@ function PanelShell({ title, value, children }: { title: string; value: string; 
     <div
       /* a press in here is the panel's: it must not read as a press outside the disc */
       onPointerDown={(e) => e.stopPropagation()}
-      className="flex w-[236px] flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-raised)]/95 p-3 shadow-[var(--shadow-lg)] backdrop-blur"
+      className="flex w-[236px] flex-col gap-2 rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)]/95 p-3 shadow-[var(--shadow-lg)] backdrop-blur"
     >
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-[11px] font-medium text-[var(--text)]">{title}</span>
@@ -104,7 +104,7 @@ export function SpeedPanel({ speed, lengthMs, onCommit }: { speed: number; lengt
         <button
           type="button"
           onClick={() => { setShown(1); onCommit(1); }}
-          className="rounded px-1 py-0.5 text-[10px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+          className="rounded-[6px] px-1 py-0.5 text-[10px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
         >
           {t('clipDisc.reset')}
         </button>
@@ -151,7 +151,7 @@ export function VolumePanel({ volume, curve, onCommit, onCurveCommit }: {
           <button
             type="button"
             onClick={() => onCurveCommit(null)}
-            className="rounded border border-[var(--border)] px-1 py-1 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+            className="rounded-[6px] border border-[var(--border)] px-1 py-1 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
           >
             {t('clipDisc.curveDelete')}
           </button>
@@ -172,7 +172,7 @@ export function VolumePanel({ volume, curve, onCommit, onCurveCommit }: {
         <button
           type="button"
           onClick={() => { setShown(1); onCommit(1); }}
-          className="rounded px-1 py-0.5 text-[10px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+          className="rounded-[6px] px-1 py-0.5 text-[10px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
         >
           {t('clipDisc.reset')}
         </button>

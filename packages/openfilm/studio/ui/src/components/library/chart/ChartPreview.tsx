@@ -26,7 +26,7 @@ const n = (v: number) => (Math.round(v * 100) / 100).toString();
 export function ChartStillPreview({ spec, w, h }: { spec: ChartSpec; w: number; h: number }) {
   const items = Array.from({ length: chartItemCount(spec) }, () => 1);
   return (
-    <div className="flex items-center justify-center overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg-field)]" style={{ height: h }}>
+    <div className="flex items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)]" style={{ height: h }}>
       <div style={{ width: w, height: h }}>
         <ChartRenderer spec={spec} progress={{ global: 1, items, phase: 'done' }} w={w} h={h} />
       </div>
@@ -57,7 +57,7 @@ export function ChartAnimationPreview({ spec, w, h }: { spec: ChartSpec; w: numb
   const ms = Math.round(progress.global * 100);
   return (
     <div className="flex flex-col gap-1">
-      <div className="relative flex items-center justify-center overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg-field)]" style={{ height: h }}>
+      <div className="relative flex items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)]" style={{ height: h }}>
         <div style={{ width: w, height: h }}>
           <ChartRenderer spec={spec} progress={progress} w={w} h={h} />
         </div>
@@ -66,12 +66,12 @@ export function ChartAnimationPreview({ spec, w, h }: { spec: ChartSpec; w: numb
         <button
           type="button"
           onClick={() => setRun((v) => v + 1)}
-          className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+          className="flex h-6 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
         >
           ▶ {t('chart.anim.replay')}
         </button>
-        <div className="relative h-1 min-w-0 flex-1 rounded bg-[var(--bg-field)]">
-          <div className="absolute inset-y-0 left-0 rounded bg-[var(--accent)]" style={{ width: `${ms}%` }} />
+        <div className="relative h-1 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)]">
+          <div className="absolute inset-y-0 left-0 rounded-[6px] bg-[var(--accent)]" style={{ width: `${ms}%` }} />
         </div>
         <span className="tabular-nums text-[10px] text-[var(--text-muted)]">{ms}%</span>
         <svg width={54} height={18} className="shrink-0 opacity-70">

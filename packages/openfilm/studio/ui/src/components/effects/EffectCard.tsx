@@ -252,15 +252,15 @@ export function EffectCard({
               if (event.key === 'Enter') { event.preventDefault(); commitRename(); }
               else if (event.key === 'Escape') { event.preventDefault(); setEditingLabel(false); }
             }}
-            className="h-5 min-w-0 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-panel)] px-1 text-[11px] text-[var(--text)] outline-none"
+            className="h-5 min-w-0 flex-1 rounded-[6px] border border-[var(--accent)] bg-[var(--bg-panel)] px-1 text-[11px] text-[var(--text)] outline-none"
           />
         ) : (
           <button type="button" aria-expanded={expanded} aria-label={title} onClick={onExpand}
-            className="flex min-w-0 flex-1 items-center gap-1 rounded px-0.5 text-left text-[11px] text-[var(--text)]">
+            className="flex min-w-0 flex-1 items-center gap-1 rounded-[6px] px-0.5 text-left text-[11px] text-[var(--text)]">
             <ChevronRight size={11} className={`shrink-0 text-[var(--text-faint)] transition-transform ${expanded ? 'rotate-90' : ''}`} />
             <span className="truncate">{title}</span>
-            {unknown ? <span className="shrink-0 text-[9px] text-[var(--text-faint)]">{t('effects.card.unknown')}</span> : null}
-            {fixedId ? <span className="shrink-0 text-[9px] text-[var(--text-faint)]">{t('effects.card.fixed')}</span> : null}
+            {unknown ? <span className="shrink-0 text-[10px] text-[var(--text-faint)]">{t('effects.card.unknown')}</span> : null}
+            {fixedId ? <span className="shrink-0 text-[10px] text-[var(--text-faint)]">{t('effects.card.fixed')}</span> : null}
             {/* E-10: a card whose effect the export cannot run says so here, before the export rather than in the result */}
             {!fixedId && !unknown && !def.export.supported ? (
               <Tooltip label={t('effects.card.notExported')}>
@@ -274,7 +274,7 @@ export function EffectCard({
           <Tooltip label={t('effects.card.rename')}>
             <button type="button" data-fx-rename="" aria-label={t('effects.card.rename')}
               title={t('effects.card.rename')} onClick={startRename}
-              className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)]"><Pencil size={10} /></button>
+              className="flex h-5 w-5 items-center justify-center rounded-[6px] text-[var(--text-muted)]"><Pencil size={10} /></button>
           </Tooltip>
         ) : null}
         {!fixedId && !disabled && onDragStart ? (
@@ -285,19 +285,19 @@ export function EffectCard({
         {!fixedId && !disabled && onToggle ? (
           <Tooltip label={t(active ? 'effects.card.disable' : 'effects.card.enable')}>
             <button type="button" aria-label={t(active ? 'effects.card.disable' : 'effects.card.enable')} aria-pressed={active}
-              onClick={onToggle} className={`flex h-5 w-5 items-center justify-center rounded ${active ? 'text-[var(--accent)]' : 'text-[var(--text-faint)]'}`}>
+              onClick={onToggle} className={`flex h-5 w-5 items-center justify-center rounded-[6px] ${active ? 'text-[var(--accent)]' : 'text-[var(--text-faint)]'}`}>
               <Power size={11} />
             </button>
           </Tooltip>
         ) : null}
         {!disabled && onReset ? (
           <Tooltip label={t('effects.card.reset')}>
-            <button type="button" aria-label={t('effects.card.reset')} onClick={onReset} className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)]"><RotateCcw size={11} /></button>
+            <button type="button" aria-label={t('effects.card.reset')} onClick={onReset} className="flex h-5 w-5 items-center justify-center rounded-[6px] text-[var(--text-muted)]"><RotateCcw size={11} /></button>
           </Tooltip>
         ) : null}
         {!fixedId && !disabled && onRemove ? (
           <Tooltip label={t('effects.card.remove')}>
-            <button type="button" aria-label={t('effects.card.remove')} onClick={onRemove} className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)]"><Trash2 size={11} /></button>
+            <button type="button" aria-label={t('effects.card.remove')} onClick={onRemove} className="flex h-5 w-5 items-center justify-center rounded-[6px] text-[var(--text-muted)]"><Trash2 size={11} /></button>
           </Tooltip>
         ) : null}
       </div>
@@ -319,7 +319,7 @@ export function EffectCard({
                       aria-label={t('effects.color.whiteBalance.pick')}
                       title={whiteBalanceReason}
                       onClick={() => { void pickWhiteBalance(); }}
-                      className="flex h-[22px] min-w-0 items-center gap-1 rounded-[5px] border border-[var(--border)] px-1.5 text-[10px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-50">
+                      className="flex h-[22px] min-w-0 items-center gap-1 rounded-[6px] border border-[var(--border)] px-1.5 text-[10px] text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-50">
                       <Pipette size={11} aria-hidden />
                       <span className="truncate">{t('effects.color.whiteBalance.pick')}</span>
                     </button>
@@ -327,18 +327,18 @@ export function EffectCard({
                   <Tooltip label={autoReason}>
                     <button type="button" disabled data-fx-auto-color=""
                       aria-label={autoReason} title={autoReason}
-                      className="flex h-[22px] shrink-0 cursor-not-allowed items-center rounded-[5px] border border-[var(--border)] px-1.5 text-[10px] text-[var(--text-faint)] opacity-50">
+                      className="flex h-[22px] shrink-0 cursor-not-allowed items-center rounded-[6px] border border-[var(--border)] px-1.5 text-[10px] text-[var(--text-faint)] opacity-50">
                       {t('effects.color.autoFix.label')}
                     </button>
                   </Tooltip>
                 </div>
-                <p data-fx-white-balance-note="" className="text-[9.5px] leading-4 text-[var(--text-muted)]">
+                <p data-fx-white-balance-note="" className="text-[10px] leading-4 text-[var(--text-muted)]">
                   {t('effects.color.whiteBalance.note')}
                 </p>
-                <p data-fx-auto-color-note="" className="text-[9.5px] leading-4 text-[var(--text-muted)]">
+                <p data-fx-auto-color-note="" className="text-[10px] leading-4 text-[var(--text-muted)]">
                   {autoReason}
                 </p>
-                <p data-fx-color-mapping-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                <p data-fx-color-mapping-note="" className="text-[10px] leading-4 text-[var(--text-faint)]">
                   {t('effects.color.mappingNote')}
                 </p>
               </div>
@@ -351,7 +351,7 @@ export function EffectCard({
                   onCommit={(key, value) => onParamCommit({ [key]: value })}
                   disabled={disabled || !active}
                 />
-                <p data-fx-curves-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                <p data-fx-curves-note="" className="text-[10px] leading-4 text-[var(--text-faint)]">
                   {t('effects.color.curves.approxNote')}
                 </p>
               </div>
@@ -364,7 +364,7 @@ export function EffectCard({
                   onCommit={onParamCommit}
                   disabled={disabled || !active}
                 />
-                <p data-fx-hsl-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                <p data-fx-hsl-note="" className="text-[10px] leading-4 text-[var(--text-faint)]">
                   {t('effects.color.hsl.mappingNote')}
                 </p>
                 <HslSecondaryEditor
@@ -390,7 +390,7 @@ export function EffectCard({
                     value={lookPreset}
                     disabled={disabled || !active || !lookPresets || !lookPresets.items.length}
                     onChange={(event) => setLookPreset(event.target.value)}
-                    className="h-6 min-w-0 flex-1 rounded bg-[var(--bg-field)] px-1 text-[10.5px] text-[var(--text)] outline-none ring-1 ring-[var(--border)] disabled:opacity-60"
+                    className="h-6 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-1 text-[11px] text-[var(--text)] outline-none ring-1 ring-[var(--border)] disabled:opacity-60"
                   >
                     {lookPresets?.items.length
                       ? lookPresets.items.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)
@@ -400,7 +400,7 @@ export function EffectCard({
                     <button type="button" data-fx-look-apply="" aria-label={t('effects.preset.apply')}
                       disabled={disabled || !active || !lookPresets || !lookPreset}
                       onClick={() => { if (lookPreset) lookPresets?.onApply(lookPreset); }}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:text-[var(--text-muted)]">
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:text-[var(--text-muted)]">
                       <Play size={11} />
                     </button>
                   </Tooltip>
@@ -408,7 +408,7 @@ export function EffectCard({
                     <button type="button" data-fx-look-save="" aria-label={t('effects.preset.save')}
                       disabled={disabled || !active || !lookPresets}
                       onClick={() => { setLookName(''); setLookNaming(true); }}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:text-[var(--text-muted)]">
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:text-[var(--text-muted)]">
                       <BookmarkPlus size={11} />
                     </button>
                   </Tooltip>
@@ -424,15 +424,15 @@ export function EffectCard({
                     <input autoFocus value={lookName} aria-label={t('effects.preset.savePrompt')} placeholder={t('effects.preset.savePrompt')}
                       onChange={(event) => setLookName(event.target.value)}
                       onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setLookNaming(false); } }}
-                      className="h-6 min-w-0 flex-1 rounded bg-[var(--bg-field)] px-1 text-[10.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] ring-1 ring-[var(--border)] focus:ring-[var(--accent)]" />
-                    <button type="submit" className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('effects.preset.confirm')}</button>
-                    <button type="button" onClick={() => setLookNaming(false)} className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('effects.preset.cancel')}</button>
+                      className="h-6 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-1 text-[11px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] ring-1 ring-[var(--border)] focus:ring-[var(--accent)]" />
+                    <button type="submit" className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('effects.preset.confirm')}</button>
+                    <button type="button" onClick={() => setLookNaming(false)} className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('effects.preset.cancel')}</button>
                   </form>
                 ) : null}
-                <p data-fx-look-vibrance-note="" className="text-[9.5px] leading-4 text-[var(--text-muted)]">
+                <p data-fx-look-vibrance-note="" className="text-[10px] leading-4 text-[var(--text-muted)]">
                   {t('effects.look.creative.vibranceNote')}
                 </p>
-                <p data-fx-look-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                <p data-fx-look-note="" className="text-[10px] leading-4 text-[var(--text-faint)]">
                   {t('effects.color.lookMappingNote')}
                 </p>
               </div>
@@ -445,10 +445,10 @@ export function EffectCard({
                * sentence existed in the code and nowhere on the screen.
                */
               <>
-                <p data-fx-vignette-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                <p data-fx-vignette-note="" className="text-[10px] leading-4 text-[var(--text-faint)]">
                   {t('effects.perspective.vignette.note')}
                 </p>
-                <p data-fx-vignette-mapping-note="" className="text-[9.5px] leading-4 text-[var(--text-faint)]">
+                <p data-fx-vignette-mapping-note="" className="text-[10px] leading-4 text-[var(--text-faint)]">
                   {t('effects.perspective.vignetteMappingNote')}
                 </p>
               </>

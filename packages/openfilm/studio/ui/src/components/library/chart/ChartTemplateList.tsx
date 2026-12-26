@@ -31,11 +31,11 @@ export function ChartTemplateCard({ templateId, name, kind, onPick, onAdd, onDra
       onClick={(e) => { if (e.detail < 2) onPick(); }}
       {...(onDoubleClick ? { onDoubleClick } : {})}
       title={name}
-      className="group flex min-w-0 cursor-grab flex-col items-stretch gap-1 rounded-lg p-1.5 transition hover:bg-[var(--bg-hover)]"
+      className="group flex min-w-0 cursor-grab flex-col items-stretch gap-1 rounded-[8px] p-1.5 transition hover:bg-[var(--bg-hover)]"
     >
-      <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg-field)]">
+      <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)]">
         {template ? <ChartStill spec={template.spec} w={200} h={200} /> : null}
-        <span className="absolute bottom-1 left-1 rounded bg-black/45 px-1 py-px text-[9px] font-medium text-white/90">{chartKindLabel(t, kind)}</span>
+        <span className="absolute bottom-1 left-1 rounded-[6px] bg-black/45 px-1 py-px text-[10px] font-medium text-white/90">{chartKindLabel(t, kind)}</span>
       </div>
       <div className="flex items-center justify-between gap-1">
         <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--text)]">{name}</span>
@@ -44,7 +44,7 @@ export function ChartTemplateCard({ templateId, name, kind, onPick, onAdd, onDra
           aria-label={t('chart.drawer.add')}
           title={t('chart.drawer.add')}
           onClick={(e) => { e.stopPropagation(); onAdd(); }}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[13px] leading-none text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--bg-picked)] hover:text-[var(--accent)] group-hover:opacity-100"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[13px] leading-none text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--bg-picked)] hover:text-[var(--accent)] group-hover:opacity-100"
         >
           +
         </button>
@@ -73,7 +73,7 @@ export function ChartTemplateList({ namesOf, onPick, onAdd, onDragStart, onDragE
     <div data-drag-home className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2">
       {groups.map((group) => (
         <div key={group.id}>
-          <div className="px-1 pb-1 text-[10.5px] font-medium uppercase tracking-wide text-[var(--text-muted)]">{t(group.key)}</div>
+          <div className="px-1 pb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">{t(group.key)}</div>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-1.5">
             {CHART_TEMPLATES.filter((one) => group.kinds.includes(one.kind)).map((one) => (
               <ChartTemplateCard

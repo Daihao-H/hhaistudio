@@ -116,11 +116,11 @@ export function AddMenu({ menu, files, templates, onKind, onUpload, onFile, onTe
   /* the first part's title heads the menu, and typed into searches */
   const head = sections[0]?.title ?? t('canvas.menu.nodes');
   return (
-    <div ref={ref} className="cv-pop fixed z-[200] overflow-hidden rounded-[12px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]" style={{ ...place, width: MENU_WIDTH }}>
+    <div ref={ref} className="cv-pop fixed z-[200] overflow-hidden rounded-[16px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]" style={{ ...place, width: MENU_WIDTH }}>
       <label className="flex h-7 items-center gap-1.5 px-2">
         {view === 'kinds' ? null : (
           <button type="button" aria-label={t('canvas.menu.back')} onClick={() => { setView('kinds'); setActive(0); }}
-            className="-ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--cv-ink-3)] hover:text-[var(--cv-ink)]">
+            className="-ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--cv-ink-3)] hover:text-[var(--cv-ink)]">
             <ChevronRight size={13} className="rotate-180" />
           </button>
         )}
@@ -151,12 +151,12 @@ export function AddMenu({ menu, files, templates, onKind, onUpload, onFile, onTe
                   className={`flex h-8 w-full min-w-0 items-center gap-2 rounded-[8px] px-2 text-left text-[13px] text-[var(--cv-ink)] ${i === active ? 'bg-[var(--cv-float-hover)]' : ''}`}>
                   <span className="shrink-0">{row.icon}</span>
                   <span className="min-w-0 flex-1 truncate">{row.label}</span>
-                  {row.badge ? <span className="shrink-0 rounded bg-[var(--cv-chip)] px-1.5 text-[10.5px] text-[var(--cv-ink-2)]">{row.badge}</span> : null}
+                  {row.badge ? <span className="shrink-0 rounded-[6px] bg-[var(--cv-chip)] px-1.5 text-[11px] text-[var(--cv-ink-2)]">{row.badge}</span> : null}
                   {row.more ? <ChevronRight size={14} className="shrink-0 text-[var(--cv-ink-3)]" /> : null}
                   {row.remove && i === active ? (
                     <span role="button" tabIndex={-1} aria-label={t('canvas.removeTemplate')} title={t('canvas.removeTemplate')}
                       onClick={(event) => { event.stopPropagation(); row.remove!(); }}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--cv-ink-3)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]">
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--cv-ink-3)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]">
                       <X size={12} />
                     </span>
                   ) : null}
@@ -165,7 +165,7 @@ export function AddMenu({ menu, files, templates, onKind, onUpload, onFile, onTe
             })}
           </div>
         ))}
-        {flat.length ? null : <div className="flex h-8 items-center px-2 text-[12.5px] text-[var(--cv-ink-3)]">{t('canvas.nothing')}</div>}
+        {flat.length ? null : <div className="flex h-8 items-center px-2 text-[13px] text-[var(--cv-ink-3)]">{t('canvas.nothing')}</div>}
       </div>
     </div>
   );

@@ -113,7 +113,7 @@ export function OperationHistory({
       ref={panel}
       role="dialog"
       aria-label={t('history.opsTitle')}
-      className="fixed z-[120] flex flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
+      className="fixed z-[120] flex flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
       style={{
         left,
         top: anchor.bottom + 6,
@@ -167,7 +167,7 @@ function OpRow({
       <button
         type="button"
         onClick={onPick}
-        className={`flex w-full items-center gap-1.5 rounded-md px-2 py-[3px] text-left text-[12px] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] ${tone}`}
+        className={`flex w-full items-center gap-1.5 rounded-[6px] px-2 py-[3px] text-left text-[12px] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] ${tone}`}
       >
         <User size={12} className="shrink-0 text-[var(--text-faint)]" />
         <span className={`min-w-0 flex-1 truncate ${undone ? 'line-through' : ''}`}>

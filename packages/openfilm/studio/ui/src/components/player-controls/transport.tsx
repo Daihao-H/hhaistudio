@@ -182,7 +182,7 @@ export function TransportSeekBar({
               bottom: 20,
               transform: 'translateX(-50%)',
               padding: '3px 8px',
-              borderRadius: 4,
+              borderRadius: 6,
               background: 'rgba(0,0,0,.82)',
               color: '#fff',
               fontSize: 12,

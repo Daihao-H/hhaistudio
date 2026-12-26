@@ -35,10 +35,10 @@ export const KIND_ICON: Partial<Record<ProviderVerb, React.ComponentType<{ size?
   tts: Mic, music: Music, sfx: AudioWaveform, asr: Captions, cutout: Scissors, image: Image, 'image-search': ScanSearch, video: Clapperboard, 'video-search': VideoSearch, 'seed-audio': Sparkles,
 };
 
-const chipClass = 'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[14px] transition hover:border-[var(--border-strong)] hover:text-[var(--text)]';
+const chipClass = 'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px] transition hover:border-[var(--border-strong)] hover:text-[var(--text)]';
 
 /** A service just added in this version: marked NEW wherever the person can find it. */
-const NewBadge = () => <span className="rounded bg-[var(--accent)]/15 px-1.5 py-px text-[9px] font-bold tracking-wide text-[var(--accent)]">NEW</span>;
+const NewBadge = () => <span className="rounded-[6px] bg-[var(--accent)]/15 px-1.5 py-px text-[10px] font-bold tracking-wide text-[var(--accent)]">NEW</span>;
 
 /**
  * Every service as a chip: OpenFilm's own first, then the connected ones (with a dot), the recommended ones, and the
@@ -77,7 +77,7 @@ export function ServicesBar({ hook, onOpen, local }: { hook: ProvidersHook; onOp
           </button>
         ) : null}
         <button type="button" aria-expanded={all} onClick={() => setAll(!all)}
-          className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-[14px] text-[var(--text-faint)] transition hover:text-[var(--text)]">
+          className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-[13px] text-[var(--text-faint)] transition hover:text-[var(--text)]">
           {all ? t('settings.providers.fewer') : t('settings.providers.moreCount').replaceAll('{n}', String(order.more.length))}
           <ChevronRight size={14} className={`transition-transform ${all ? 'rotate-180' : ''}`} aria-hidden />
         </button>
@@ -155,11 +155,11 @@ export function ProviderDialog({ provider, hook, onClose }: { provider: OwnProvi
         <DialogIdentity name={provider.name} mark={<ProviderMark id={provider.id} size={24} />}
           website={site ? { href: `https://${site}`, label: site } : undefined} actions={action} status={status} />
       )} />
-      <p className="mt-5 text-[14.5px] leading-relaxed text-[var(--text-muted)]">{t(`settings.providers.about.${provider.id}`)}</p>
+      <p className="mt-5 text-[15px] leading-relaxed text-[var(--text-muted)]">{t(`settings.providers.about.${provider.id}`)}</p>
       {provider.id === 'doubao-ark' ? (
-        <div className="mt-2 flex items-center gap-2 text-[12.5px] text-[var(--text-faint)]">
+        <div className="mt-2 flex items-center gap-2 text-[13px] text-[var(--text-faint)]">
           <NewBadge />
-          <code className="font-mono text-[11.5px]">{provider.id}</code>
+          <code className="font-mono text-[12px]">{provider.id}</code>
           <span>{t('settings.providers.envName').replace('{env}', provider.env)}</span>
         </div>
       ) : null}
@@ -172,12 +172,12 @@ export function ProviderDialog({ provider, hook, onClose }: { provider: OwnProvi
           return (
             <div key={verb} className="flex items-start gap-3 py-3">
               <Icon size={16} strokeWidth={1.75} className={`mt-[3px] shrink-0 ${makes ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)] opacity-60'}`} />
-              <span className={`w-[132px] shrink-0 text-[14.5px] ${makes ? 'text-[var(--text)]' : 'text-[var(--text-faint)]'}`}>{t(`settings.providers.verbs.${verb}`)}</span>
+              <span className={`w-[132px] shrink-0 text-[15px] ${makes ? 'text-[var(--text)]' : 'text-[var(--text-faint)]'}`}>{t(`settings.providers.verbs.${verb}`)}</span>
               {models.length ? (
                 <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                  {models.map((m) => <span key={m.id} className="rounded-[6px] bg-[var(--bg-field)] px-2 py-0.5 text-[13.5px] text-[var(--text-muted)]">{m.name}</span>)}
+                  {models.map((m) => <span key={m.id} className="rounded-[6px] bg-[var(--bg-field)] px-2 py-0.5 text-[13px] text-[var(--text-muted)]">{m.name}</span>)}
                 </div>
-              ) : <span className="text-[14px] text-[var(--text-faint)]">{makes ? t('settings.providers.included') : '—'}</span>}
+              ) : <span className="text-[13px] text-[var(--text-faint)]">{makes ? t('settings.providers.included') : '—'}</span>}
             </div>
           );
         })}
@@ -246,7 +246,7 @@ function Connection({ provider, hook, header }: {
     <>
       {header(status, action)}
       {adding && keyWanted ? (
-        <form className="mt-5 flex flex-col gap-3 rounded-[12px] border border-[var(--border)] p-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <form className="mt-5 flex flex-col gap-3 rounded-[16px] border border-[var(--border)] p-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <div className="flex items-center gap-2">
             <SettingsField type="password" autoFocus autoComplete="off" spellCheck={false} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={escape}
               placeholder={pasteLabel} aria-label={pasteLabel} className="flex-1 font-mono placeholder:font-sans" />
@@ -255,13 +255,13 @@ function Connection({ provider, hook, header }: {
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {keysUrl ? (
-              <a href={keysUrl} target="_blank" rel="noreferrer" className={`${settingsLink} text-[14px]`}>
+              <a href={keysUrl} target="_blank" rel="noreferrer" className={`${settingsLink} text-[13px]`}>
                 {t('settings.providers.getKey').replaceAll('{name}', provider.name)}<ExternalLink size={12} />
               </a>
             ) : null}
             {/* the environment has a key for it: connect with that one, nothing to paste */}
             {provider.envKey ? (
-              <button type="button" disabled={busy} onClick={() => void hook.useEnvKey(provider.id).then((ok) => { if (ok) close(); })} className={`${settingsLink} text-[14px]`}>
+              <button type="button" disabled={busy} onClick={() => void hook.useEnvKey(provider.id).then((ok) => { if (ok) close(); })} className={`${settingsLink} text-[13px]`}>
                 {t('settings.providers.useEnv').replaceAll('{env}', provider.env)}
               </button>
             ) : null}
@@ -279,17 +279,17 @@ export function AddProviderDialog({ onCustom, onClose }: { onCustom: () => void;
   return (
     <Card label={t('settings.providers.addTitle')} onClose={onClose}>
       <div className="flex items-start gap-4 pr-8">
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] border border-dashed border-[var(--border-strong)] text-[var(--text-muted)]"><Plus size={22} strokeWidth={1.75} /></span>
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] border border-dashed border-[var(--border-strong)] text-[var(--text-muted)]"><Plus size={22} strokeWidth={1.75} /></span>
         <div className="min-w-0 flex-1">
           <h2 className="text-[20px] font-semibold leading-tight tracking-[-0.01em] text-[var(--text)]">{t('settings.providers.addTitle')}</h2>
-          <p className="mt-1.5 text-[14.5px] leading-relaxed text-[var(--text-muted)]">{t('settings.providers.addIntro')}</p>
+          <p className="mt-1.5 text-[15px] leading-relaxed text-[var(--text-muted)]">{t('settings.providers.addIntro')}</p>
         </div>
       </div>
       <ol className="mt-6 flex flex-col divide-y divide-[var(--border)] border-y border-[var(--border)]">
         {(['addKnown', 'addOther', 'addCustom'] as const).map((key, i) => (
           <li key={key} className="flex gap-4 py-4">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--bg-field)] text-[12.5px] font-medium text-[var(--text-muted)]">{i + 1}</span>
-            <span className="text-[14.5px] leading-relaxed text-[var(--text)]">{t(`settings.providers.${key}`)}</span>
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--bg-field)] text-[13px] font-medium text-[var(--text-muted)]">{i + 1}</span>
+            <span className="text-[15px] leading-relaxed text-[var(--text)]">{t(`settings.providers.${key}`)}</span>
           </li>
         ))}
       </ol>
@@ -297,7 +297,7 @@ export function AddProviderDialog({ onCustom, onClose }: { onCustom: () => void;
         <SettingsButton variant="primary" onClick={onCustom}>{t('settings.providers.addCustomAction')}</SettingsButton>
         {/* how a new built-in provider is proposed: only when we have an address of our own for it (brand-links) */}
         {BRAND.contributingUrl ? (
-          <a href={BRAND.contributingUrl} target="_blank" rel="noreferrer" className={`${settingsLink} text-[14.5px]`}>
+          <a href={BRAND.contributingUrl} target="_blank" rel="noreferrer" className={`${settingsLink} text-[15px]`}>
             {t('settings.providers.addHow')}<ExternalLink size={12} />
           </a>
         ) : null}

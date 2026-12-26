@@ -48,12 +48,12 @@ export function CustomFrame({ value, disabled, onPick, className = '', chip = fa
   const apply = () => { if (id) onPick(id); };
   const field = chip
     ? 'h-6 w-9 rounded-full bg-[var(--bg-field)] text-center text-[12px] font-medium tabular-nums text-[var(--text)] outline-none ring-[var(--text-faint)] focus:ring-1'
-    : 'h-6 w-12 rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 text-center text-[12px] tabular-nums text-[var(--text)] outline-none focus:border-[var(--accent)]';
+    : 'h-6 w-12 rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 text-center text-[12px] tabular-nums text-[var(--text)] outline-none focus:border-[var(--accent)]';
   return (
     <div className={chip
-      ? `flex items-center gap-1 rounded-lg border border-[var(--border)] py-[4px] pl-2.5 pr-[4px] ${className}`
+      ? `flex items-center gap-1 rounded-[8px] border border-[var(--border)] py-[4px] pl-2.5 pr-[4px] ${className}`
       : `flex items-center gap-1.5 px-2 py-1 ${className}`}>
-      <span className={chip ? 'mr-1 text-[12px] font-medium text-[var(--text-muted)]' : 'mr-auto text-[11.5px] text-[var(--text-muted)]'}>{t('viewer.frameCustom')}</span>
+      <span className={chip ? 'mr-1 text-[12px] font-medium text-[var(--text-muted)]' : 'mr-auto text-[12px] text-[var(--text-muted)]'}>{t('viewer.frameCustom')}</span>
       <input aria-label={t('viewer.frameCustomW')} inputMode="decimal" value={w} disabled={disabled}
         onChange={(e) => setW(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') apply(); }} className={field} />
       <span className="text-[12px] text-[var(--text-faint)]">:</span>
@@ -61,7 +61,7 @@ export function CustomFrame({ value, disabled, onPick, className = '', chip = fa
         onChange={(e) => setH(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') apply(); }} className={field} />
       <button type="button" disabled={disabled || !id} onClick={apply} aria-label={t('viewer.frameCustomApply')}
         title={id ? undefined : t('viewer.frameCustomRange')}
-        className={`flex h-6 w-6 items-center justify-center ${chip ? 'rounded-full' : 'rounded-[5px]'} text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-30`}>
+        className={`flex h-6 w-6 items-center justify-center ${chip ? 'rounded-full' : 'rounded-[6px]'} text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-30`}>
         <Check size={13} />
       </button>
     </div>

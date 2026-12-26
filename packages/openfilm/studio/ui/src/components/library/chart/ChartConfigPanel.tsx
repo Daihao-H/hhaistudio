@@ -14,7 +14,7 @@ export function ChartConfigPanel({ spec, onChange, disabled }: { spec: ChartSpec
       <Row>
         <SubLabel>{t('chart.config.title')}</SubLabel>
         <input
-          className="h-[26px] min-w-0 flex-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
+          className="h-[26px] min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
           value={spec.title}
           disabled={disabled}
           onChange={(e) => set({ title: e.target.value })}
@@ -28,13 +28,13 @@ export function ChartConfigPanel({ spec, onChange, disabled }: { spec: ChartSpec
               type="button"
               disabled={disabled}
               onClick={() => set({ axes: { ...spec.axes, x: { ...spec.axes.x, visible: !spec.axes.x.visible } } })}
-              className="h-[26px] flex-none rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text-muted)]"
+              className="h-[26px] flex-none rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text-muted)]"
               title={t('chart.config.showX')}
             >
               X {toggle(spec.axes.x.visible)}
             </button>
             <input
-              className="h-[26px] min-w-0 flex-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
+              className="h-[26px] min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
               placeholder={t('chart.config.xLabel')}
               value={spec.axes.x.label ?? ''}
               disabled={disabled}
@@ -46,13 +46,13 @@ export function ChartConfigPanel({ spec, onChange, disabled }: { spec: ChartSpec
               type="button"
               disabled={disabled}
               onClick={() => set({ axes: { ...spec.axes, y: { ...spec.axes.y, visible: !spec.axes.y.visible } } })}
-              className="h-[26px] flex-none rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text-muted)]"
+              className="h-[26px] flex-none rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text-muted)]"
               title={t('chart.config.showY')}
             >
               Y {toggle(spec.axes.y.visible)}
             </button>
             <input
-              className="h-[26px] min-w-0 flex-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
+              className="h-[26px] min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
               placeholder={t('chart.config.yLabel')}
               value={spec.axes.y.label ?? ''}
               disabled={disabled}
@@ -120,7 +120,7 @@ export function ChartConfigPanel({ spec, onChange, disabled }: { spec: ChartSpec
           onCommit={(num) => set({ format: { ...spec.format, decimals: Math.round(num) } })}
         />
         <input
-          className="h-[26px] min-w-0 flex-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
+          className="h-[26px] min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
           placeholder={t('chart.config.unit')}
           value={spec.format.unit ?? ''}
           disabled={disabled}
@@ -129,14 +129,14 @@ export function ChartConfigPanel({ spec, onChange, disabled }: { spec: ChartSpec
       </Row>
       <Row>
         <input
-          className="h-[26px] min-w-0 flex-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
+          className="h-[26px] min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
           placeholder={t('chart.config.prefix')}
           value={spec.format.prefix ?? ''}
           disabled={disabled}
           onChange={(e) => set({ format: { ...spec.format, prefix: e.target.value } })}
         />
         <input
-          className="h-[26px] min-w-0 flex-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
+          className="h-[26px] min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none"
           placeholder={t('chart.config.suffix')}
           value={spec.format.suffix ?? ''}
           disabled={disabled}

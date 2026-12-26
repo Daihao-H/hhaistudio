@@ -97,7 +97,7 @@ export function ClipMotionSection({ host }: { host: ClipMotionHost }) {
 }
 
 const ring = (lit: boolean) => (lit ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-[var(--border)] hover:ring-[var(--text-faint)]');
-const label = (lit: boolean) => `mt-1 block truncate text-center text-[10.5px] ${lit ? 'font-medium text-[var(--accent)]' : 'text-[var(--text-muted)]'}`;
+const label = (lit: boolean) => `mt-1 block truncate text-center text-[11px] ${lit ? 'font-medium text-[var(--accent)]' : 'text-[var(--text-muted)]'}`;
 
 /** One motion's card: the clip's picture standing in the middle of the move, playing it from the start under the pointer. */
 function Card({ item, preset, slot, host, lit, name, onPick }: {
@@ -124,7 +124,7 @@ function Card({ item, preset, slot, host, lit, name, onPick }: {
             style={{ backgroundImage: `url(${JSON.stringify(host.picture)})`, backgroundSize: host.cover ? 'cover' : 'contain', animation }} />
         ) : (
           /* nothing to show: a plain card moves */
-          <span key={round} className="absolute inset-[22%] rounded-[4px] bg-[var(--text-faint)]" style={{ animation }} />
+          <span key={round} className="absolute inset-[22%] rounded-[6px] bg-[var(--text-faint)]" style={{ animation }} />
         )}
       </span>
       <span className={label(lit)}>{name}</span>

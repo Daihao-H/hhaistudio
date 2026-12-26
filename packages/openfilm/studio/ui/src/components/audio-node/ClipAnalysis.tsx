@@ -132,23 +132,23 @@ export default function ClipAnalysis({source,drawer,onClose}:{source?:AnalysisSo
   return <aside role="dialog" aria-label={title} data-audio-node-drawer-panel=""
     className="flex h-full w-[360px] max-w-[90vw] flex-col gap-3 border-l border-[var(--border)] bg-[var(--bg-raised)] p-4 text-xs text-[var(--text)]"
     onPointerDown={e=>e.stopPropagation()}>
-    <header className="flex items-center justify-between"><strong>{title}</strong><button onClick={onClose} aria-label={t('audioNode.close')} className="h-7 w-7 rounded hover:bg-[var(--bg-hover)]">×</button></header>
+    <header className="flex items-center justify-between"><strong>{title}</strong><button onClick={onClose} aria-label={t('audioNode.close')} className="h-7 w-7 rounded-[6px] hover:bg-[var(--bg-hover)]">×</button></header>
     <div className="truncate" title={src}>{src}</div>
     {supported && src && projectId && <SpectralEditor key={JSON.stringify([projectId,src,start,duration])} {...{projectId,src,start,duration,zh}}/>}
     <div className="flex gap-1">{modes.map(m=><button key={m} aria-pressed={mode===m} onClick={()=>setMode(m)}
-      className="rounded px-2 py-1 hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--bg-pressed)] aria-pressed:text-[var(--accent)]">{w[['shots','breaths','beats','bars'].indexOf(m)]}</button>)}</div>
+      className="rounded-[6px] px-2 py-1 hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--bg-pressed)] aria-pressed:text-[var(--accent)]">{w[['shots','breaths','beats','bars'].indexOf(m)]}</button>)}</div>
     {!supported?<p>{w[6]}</p>:error?<div role="alert">{error}<button className="block text-[var(--accent)]" onClick={retry}>{w[5]}</button></div>:!result?<p role="status">{w[4]}</p>:<>
       <div className="text-[var(--text-muted)]">{frames?w[8]:w[12]} · {rows.length} {w[11]} {result.bpm?Math.round(result.bpm)+' BPM':''}</div>
       {result.truncated && <div>{w[7]}</div>}
       {!!result.speech?.length && !!query.trim() && <div>
-        <button data-dialogue-search="" className="rounded bg-[var(--bg-pressed)] px-3 py-2 text-[var(--accent)]"
+        <button data-dialogue-search="" className="rounded-[6px] bg-[var(--bg-pressed)] px-3 py-2 text-[var(--accent)]"
           onClick={()=>ranking ? (searchJob.current?.abort(),setRanking(false)) : order ? setOrder(undefined) : void semantic()}>
           {ranking?(zh?'取消语义排序':'Cancel ranking'):order?(zh?'返回关键词匹配':'Use keywords'):(zh?'本机语义排序':'Rank by meaning locally')}
         </button>
         {rankFailed && <p role="alert">{zh?'本机模型不可用，已保留关键词结果。':'Local model unavailable. Keyword results retained.'}</p>}
       </div>}
       {!result.speech?.length && <div className="space-y-2">
-        <button data-local-transcription="" className="rounded bg-[var(--bg-pressed)] px-3 py-2 text-[var(--accent)]"
+        <button data-local-transcription="" className="rounded-[6px] bg-[var(--bg-pressed)] px-3 py-2 text-[var(--accent)]"
           onClick={()=>job ? job.abort() : void transcribe()}>
           {job ? (zh?'取消转写':'Cancel transcription')+(pct==null?'':' · '+Math.round(pct)+'%') : zh?'本机转写整个素材':'Transcribe full source locally'}
         </button>
@@ -159,16 +159,16 @@ export default function ClipAnalysis({source,drawer,onClose}:{source?:AnalysisSo
       {result.speech?.length ? <label className="flex items-center gap-2">
         <input type="search" maxLength={256} value={query} onChange={e=>{searchJob.current?.abort();setOrder(undefined);setQuery(e.target.value)}}
           placeholder={zh?'搜索台词':'Search dialogue'} aria-label={zh?'搜索台词':'Search dialogue'}
-          className="min-w-0 flex-1 rounded bg-[var(--bg-field)] p-2"/>
+          className="min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] p-2"/>
         <span>{matches.length} / {rows.length}</span>
       </label> : <p className="text-[var(--text-muted)]">{zh?'当前片段没有可用的同名 VTT 台词。':'No matching VTT dialogue in this clip.'}</p>}
       <div className="min-h-0 flex-1 overflow-y-auto">{matches.map(({at,to,ms,text,index})=>
-        <button key={at} data-analysis-segment={ms} className="flex w-full items-center gap-2 rounded p-2 text-left tabular-nums hover:bg-[var(--bg-hover)]" onClick={()=>source?.seek(ms)}>
+        <button key={at} data-analysis-segment={ms} className="flex w-full items-center gap-2 rounded-[6px] p-2 text-left tabular-nums hover:bg-[var(--bg-hover)]" onClick={()=>source?.seek(ms)}>
           {frames && <Frame url={url} at={(at+to)/2}/>}
           <span className="min-w-0 break-words">#{index}　{at.toFixed(2)} – {to.toFixed(2)} s
             {text && <span className="mt-1 block text-[var(--text-muted)]">{text}</span>}</span>
         </button>)}</div>
-      <button onClick={save} className="rounded bg-[var(--bg-pressed)] p-2 hover:text-[var(--accent)]">{w[9]}</button>
+      <button onClick={save} className="rounded-[6px] bg-[var(--bg-pressed)] p-2 hover:text-[var(--accent)]">{w[9]}</button>
     </>}
   </aside>;
 }

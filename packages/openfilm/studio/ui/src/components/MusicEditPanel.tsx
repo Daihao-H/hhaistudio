@@ -256,13 +256,13 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
         </SectionAction>
       ) : null}
     >
-      <p className="text-[10.5px] leading-[1.45] text-[var(--text-muted)]">{t('musicEdit.hint')}</p>
+      <p className="text-[11px] leading-[1.45] text-[var(--text-muted)]">{t('musicEdit.hint')}</p>
 
-      {error ? <p role="alert" data-music-edit-error className="rounded-[5px] bg-red-500/10 px-2 py-1.5 text-[10.5px] text-red-600 dark:text-red-300">{error}</p> : null}
+      {error ? <p role="alert" data-music-edit-error className="rounded-[6px] bg-red-500/10 px-2 py-1.5 text-[11px] text-red-600 dark:text-red-300">{error}</p> : null}
 
       {running ? (
-        <div data-music-edit-progress className="flex flex-col gap-1.5 rounded-[5px] bg-[var(--bg-field)] px-2 py-2">
-          <div className="flex items-center gap-2 text-[10.5px] text-[var(--text-muted)]">
+        <div data-music-edit-progress className="flex flex-col gap-1.5 rounded-[6px] bg-[var(--bg-field)] px-2 py-2">
+          <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
             <RefreshCw size={11} className="animate-spin" />
             <span className="min-w-0 flex-1 truncate">{task?.message ?? (task?.phase === 'analyze' ? t('musicEdit.analyzing') : t('musicEdit.planning'))}</span>
             <span className="tabular-nums">{progress}%</span>
@@ -300,7 +300,7 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
           <button
             type="button"
             data-music-edit-generate
-            className="flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 rounded-[5px] bg-[var(--accent)] px-2 text-[10.5px] font-medium text-[var(--on-accent)] transition disabled:opacity-40"
+            className="flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 rounded-[6px] bg-[var(--accent)] px-2 text-[11px] font-medium text-[var(--on-accent)] transition disabled:opacity-40"
             disabled={!canAsk || running}
             onClick={() => { void startPlan(); }}
           >
@@ -308,7 +308,7 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
           </button>
           {!shown ? (
             <button type="button" title={t('musicEdit.detect')} aria-label={t('musicEdit.detect')}
-              className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[5px] bg-[var(--bg-field)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
+              className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] bg-[var(--bg-field)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-40"
               disabled={!canAsk || running} onClick={() => { void startAnalyze(); }}>
               <Music2 size={12} />
             </button>
@@ -317,8 +317,8 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
       </Row>
 
       {/* Live Trim: the length is dragged, and the plan follows when the hand lets go */}
-      <div className="flex flex-col gap-1 rounded-[5px] bg-[var(--bg-field)] px-2 py-1.5" data-music-edit-live={liveTrim ? 'on' : 'off'}>
-        <label className="flex cursor-pointer items-center gap-1.5 text-[10.5px] text-[var(--text)]">
+      <div className="flex flex-col gap-1 rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5" data-music-edit-live={liveTrim ? 'on' : 'off'}>
+        <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--text)]">
           <input type="checkbox" checked={liveTrim} disabled={!editable || running}
             onChange={(e) => setLiveTrim(e.target.checked)} className="h-3 w-3 accent-[var(--accent)]" />
           <span>{t('musicEdit.liveTrim')}</span>
@@ -340,7 +340,7 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
       </div>
 
       {/* SCNet is optional: on a slower machine the editor still works without it, and the switch decides before analysis */}
-      <label className="flex cursor-pointer items-center gap-1.5 rounded-[5px] bg-[var(--bg-field)] px-2 py-1.5 text-[10.5px] text-[var(--text)]">
+      <label className="flex cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5 text-[11px] text-[var(--text)]">
         <input
           type="checkbox"
           data-music-edit-vocal
@@ -355,7 +355,7 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
       </label>
 
       {/* Exact fill is optional: bar alignment is DaVinci's default, and only a small gap can be filled with the source tail */}
-      <label className="flex cursor-pointer items-center gap-1.5 rounded-[5px] bg-[var(--bg-field)] px-2 py-1.5 text-[10.5px] text-[var(--text)]">
+      <label className="flex cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5 text-[11px] text-[var(--text)]">
         <input
           type="checkbox"
           data-music-edit-exact
@@ -370,7 +370,7 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
       </label>
 
       {summary && !shown ? (
-        <p className="text-[10.5px] text-[var(--text-muted)]">
+        <p className="text-[11px] text-[var(--text-muted)]">
           {t('musicEdit.detected')
             .replace('{bpm}', String(Math.round(Number(summary.bpm) || 0)))
             .replace('{meter}', String(summary.meter ?? 4))
@@ -408,7 +408,7 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
                   <button type="button" role="radio" aria-checked={on} disabled={!editable || running}
                     className="block w-full text-left disabled:opacity-50"
                     onClick={() => { void selectVersion(i, false); }}>
-                    <span className="flex items-center gap-1 text-[10.5px] font-medium text-[var(--text)]">
+                    <span className="flex items-center gap-1 text-[11px] font-medium text-[var(--text)]">
                       {on ? <Check size={11} className="shrink-0 text-[var(--accent)]" /> : <span className="w-[11px] shrink-0" />}
                       {t(`musicEdit.profile.${v.profile}`)}
                     </span>
@@ -417,7 +417,7 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
                     </span>
                   </button>
                   <button type="button" aria-label={t('musicEdit.audition')} title={t('musicEdit.audition')}
-                    className="absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-[4px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
+                    className="absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
                     disabled={!editable || running}
                     onClick={() => { void selectVersion(i, true); }}>
                     <Play size={11} />
@@ -427,11 +427,11 @@ export function MusicEditPanel({ project, rel, block, musicEdit, disabled = fals
             })}
           </div>
           <div className="flex items-center gap-1.5">
-            <button type="button" className="flex h-[24px] flex-1 items-center justify-center gap-1 rounded-[5px] bg-[var(--bg-field)] text-[10px] text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            <button type="button" className="flex h-[24px] flex-1 items-center justify-center gap-1 rounded-[6px] bg-[var(--bg-field)] text-[10px] text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
               disabled={!editable || running} onClick={() => { if (current) onAudition?.(block, current.actualMs); }}>
               <Play size={10} />{t('musicEdit.audition')}
             </button>
-            <span className="text-[9.5px] text-[var(--text-faint)]">{t('musicEdit.applied')}</span>
+            <span className="text-[10px] text-[var(--text-faint)]">{t('musicEdit.applied')}</span>
           </div>
           {shown.warnings?.length ? (
             <p className="text-[10px] leading-[1.4] text-amber-600 dark:text-amber-300">{shown.warnings.slice(0, 3).join(' · ')}</p>

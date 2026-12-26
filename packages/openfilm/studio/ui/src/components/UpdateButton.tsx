@@ -23,7 +23,7 @@ export function UpdateButton() {
   const words = (key: string) => t(key).replace('{version}', update.version);
   if (update.status === 'installing') {
     return (
-      <span role="status" className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-[var(--text-muted)]">
+      <span role="status" className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[12px] text-[var(--text-muted)]">
         <Loader2 size={13} className="animate-spin" />
         {t('update.installing')}
       </span>
@@ -34,7 +34,7 @@ export function UpdateButton() {
     <>
       <Tooltip label={waiting ?? words('update.ready')} side="bottom">
         <button type="button" onClick={() => void restart()}
-          className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-md bg-[var(--accent-soft)] px-2 text-[12px] font-medium text-[var(--accent)] transition hover:brightness-110">
+          className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] bg-[var(--accent-soft)] px-2 text-[12px] font-medium text-[var(--accent)] transition hover:brightness-110">
           <CircleArrowDown size={14} />
           {t('update.restart')}
         </button>
@@ -81,7 +81,7 @@ export function WebUpdateButton() {
   const words = (key: string) => t(key).replace('{version}', update.version);
   if (update.status === 'updating') {
     return (
-      <span role="status" className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] text-[var(--text-muted)]">
+      <span role="status" className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[12px] text-[var(--text-muted)]">
         <Loader2 size={13} className="animate-spin" />
         {t('update.webUpdating')}
       </span>
@@ -93,7 +93,7 @@ export function WebUpdateButton() {
     <>
       <Tooltip label={said ?? words('update.webAvailable')} side="bottom">
         <button type="button" onClick={start}
-          className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-md bg-[var(--accent-soft)] px-2 text-[12px] font-medium text-[var(--accent)] transition hover:brightness-110">
+          className="flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] bg-[var(--accent-soft)] px-2 text-[12px] font-medium text-[var(--accent)] transition hover:brightness-110">
           <CircleArrowDown size={14} />
           {t('update.webUpdate')}
         </button>

@@ -19,8 +19,8 @@ import { AudioDropZone } from './AudioDropZone';
 import { useMediaPresence } from '../../ai/media-presence';
 import { PromptOptimizeButton } from '../../PromptOptimizeButton';
 
-const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
-const LABEL = 'block text-[11.5px] font-medium text-[var(--text-faint)]';
+const FIELD = 'w-full rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
+const LABEL = 'block text-[12px] font-medium text-[var(--text-faint)]';
 
 /** 「翻新已有音频」带来的东西：一段项目里的音频，和预设风格在后台填好的提示词（面板里不显示）。 */
 export interface OnlineMusicRefresh {
@@ -210,7 +210,7 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+14px)] pt-3">
       <div className="flex items-center gap-2">
-        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[var(--bg-field)] text-[var(--text)]">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[8px] bg-[var(--bg-field)] text-[var(--text)]">
           <Music size={15} strokeWidth={1.75} />
         </span>
         <div className="min-w-0 flex-1">
@@ -220,18 +220,18 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
       </div>
 
       {!state ? (
-        <p className="mt-3 text-[11.5px] text-[var(--text-faint)]">…</p>
+        <p className="mt-3 text-[12px] text-[var(--text-faint)]">…</p>
       ) : online.length === 0 ? (
-        <p className="mt-3 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+        <p className="mt-3 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
           {t('audioWork.online.noProvider')}
         </p>
       ) : (
         <>
-          <div className="mt-3 flex items-center gap-0.5 rounded-lg bg-[var(--bg-field)] p-0.5" role="tablist">
+          <div className="mt-3 flex items-center gap-0.5 rounded-[8px] bg-[var(--bg-field)] p-0.5" role="tablist">
             {(['song', 'cover'] as const).map((one) => (
               <button key={one} type="button" role="tab" aria-selected={mode === one}
                 onClick={() => { setMode(one); setError(null); setMade(null); if (one === 'cover') setInstrumental(true); else setHidden(''); }}
-                className={`h-6 flex-1 rounded-md px-2.5 text-[12px] font-medium transition ${mode === one ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                className={`h-6 flex-1 rounded-[6px] px-2.5 text-[12px] font-medium transition ${mode === one ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
                 {t(`audioWork.online.${one}`)}
               </button>
             ))}
@@ -281,7 +281,7 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
           <textarea id="online-music-prompt" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)}
             placeholder={t('audioWork.online.promptHint')} className={`${FIELD} mt-1 min-h-[84px] resize-none leading-relaxed`} />
 
-          <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+          <label className="mt-2 flex cursor-pointer items-center gap-2 text-[12px] text-[var(--text-muted)]">
             <input type="checkbox" checked={instrumental} onChange={(e) => setInstrumental(e.target.checked)}
               className="size-3.5 accent-[var(--accent)]" />
             {t('audioWork.online.instrumental')}
@@ -299,14 +299,14 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
           <input id="online-music-title" value={title} onChange={(e) => setTitle(e.target.value)}
             placeholder={t('audioWork.online.title')} className={`${FIELD} mt-1`} />
 
-          {root ? null : <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--err)]">{t('aiAudio.noFolder')}</p>}
+          {root ? null : <p className="mt-2 text-[12px] leading-relaxed text-[var(--err)]">{t('aiAudio.noFolder')}</p>}
           {error ? (
-            <div className="mt-2 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed">
+            <div className="mt-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed">
               <div className="text-[var(--err)]">{error.balance ? t('asks.balanceTitle').replace('{provider}', provider?.name ?? '') : t('aiAudio.error')}</div>
               <div className="mt-0.5 whitespace-pre-wrap text-[var(--text-muted)]">{error.balance ? t('asks.balanceBody').replace('{provider}', provider?.name ?? '') : error.why}</div>
               {error.balance && providerId ? (
                 <button type="button" onClick={() => void api.openBilling(providerId)}
-                  className="mt-1.5 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]">
+                  className="mt-1.5 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)]">
                   {t('asks.manage')}
                 </button>
               ) : null}
@@ -316,12 +316,12 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {busy ? (
               <button type="button" onClick={cancel}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--border)] px-3 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
                 <Square size={11} fill="currentColor" />{t('audioWork.result.cancel')}
               </button>
             ) : (
               <button type="button" onClick={() => void generate()} disabled={!ready}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
+                className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
                 <Sparkles size={13} />{t('audioWork.online.generate')}
               </button>
             )}
@@ -331,7 +331,7 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
           </div>
 
           {made ? (
-            <div className="mt-2.5 rounded-lg bg-[var(--bg-field)] px-2.5 py-2 text-[11.5px] leading-relaxed">
+            <div className="mt-2.5 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed">
               <div className="flex items-center gap-1.5 font-medium text-[var(--ok)]"><Check size={12} />{t('audioWork.online.done')}</div>
               {/* 一次请求的两首都在这里，各自可以放到片子上 */}
               {made.takes.map((take) => (
@@ -343,7 +343,7 @@ export function OnlineMusicPanel({ folder, projectId, onAdd, onGenerated, initia
                       disabled={present[take.path] === false}
                       title={present[take.path] === false ? t('ai.addTimeline.gone') : t('audioWork.sfxLib.addToTimeline')}
                       data-ai-add-timeline=""
-                      className="mt-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
+                      className="mt-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-40">
                       {t('audioWork.sfxLib.addToTimeline')}
                     </button>
                   ) : null}

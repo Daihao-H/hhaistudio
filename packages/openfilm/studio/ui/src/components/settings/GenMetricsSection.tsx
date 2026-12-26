@@ -51,7 +51,7 @@ export function GenMetricsSection() {
 
   const table = (list: Run[]) => (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[720px] border-collapse text-[12.5px]">
+      <table className="w-full min-w-[720px] border-collapse text-[13px]">
         <thead>
           <tr className="text-left text-[var(--text-faint)]">
             <th className="py-1.5 pr-3 font-normal">{t('settings.performance.metrics.when')}</th>
@@ -117,7 +117,7 @@ export function GenMetricsSection() {
       </span>
     );
     return (
-      <div className="mb-3 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[12.5px] text-[var(--text-muted)]">
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[13px] text-[var(--text-muted)]">
         {item(t('settings.performance.metrics.lastCold'), o.cold ? msFormat(o.cold.total) : '—')}
         {o.cold && o.cold.load !== null ? item(t('settings.performance.metrics.modelLoad'), msFormat(o.cold.load)) : null}
         {item(t('settings.performance.metrics.lastWarm'), o.warm ? msFormat(o.warm.total) : '—')}
@@ -142,7 +142,7 @@ export function GenMetricsSection() {
         {!problem && !runs.length ? (
           <p className="text-[13px] text-[var(--text-muted)]">{t('settings.performance.metrics.empty')}</p>
         ) : null}
-        {missing ? <p className="mb-2 text-[12.5px] text-[var(--text-faint)]">{t('settings.performance.metrics.pending')}</p> : null}
+        {missing ? <p className="mb-2 text-[13px] text-[var(--text-faint)]">{t('settings.performance.metrics.pending')}</p> : null}
         {images.length ? (
           <div className="mb-4">
             <div className="mb-1.5 text-[13px] font-medium text-[var(--text)]">{t('settings.performance.metrics.image')}</div>
@@ -158,7 +158,7 @@ export function GenMetricsSection() {
             <p className="mt-1.5 text-[12px] text-[var(--text-faint)]">{t('settings.performance.metrics.videoNote')}</p>
           </div>
         ) : null}
-        <p className="mt-3 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('settings.performance.metrics.modelLoadHint')}</p>
+        <p className="mt-3 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('settings.performance.metrics.modelLoadHint')}</p>
       </SettingsItem>
     </SettingsGroup>
   );

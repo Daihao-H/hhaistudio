@@ -5,7 +5,7 @@ import { CHART_LIMITS } from '../../../../../../src/chart-spec.mjs';
 import { readCsvFile, downloadCsv } from '@/lib/chart/csv';
 import { useT } from '@/i18n';
 
-const small = 'h-[26px] min-w-0 flex-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none';
+const small = 'h-[26px] min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none';
 
 export function ChartDataTable({ spec, onChange, disabled }: { spec: ChartSpec; onChange: (next: ChartSpec) => void; disabled?: boolean }) {
   const t = useT();
@@ -72,7 +72,7 @@ export function ChartDataTable({ spec, onChange, disabled }: { spec: ChartSpec; 
                 </th>
               ))}
               {series.length < CHART_LIMITS.series && !disabled
-                ? <th className="w-7"><button type="button" title={t('chart.data.addSeries')} onClick={addSeries} className="h-5 w-5 rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">+</button></th>
+                ? <th className="w-7"><button type="button" title={t('chart.data.addSeries')} onClick={addSeries} className="h-5 w-5 rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">+</button></th>
                 : <th className="w-7" />}
             </tr>
           </thead>
@@ -107,9 +107,9 @@ export function ChartDataTable({ spec, onChange, disabled }: { spec: ChartSpec; 
       </div>
       {!disabled ? (
         <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={addRow} className="h-6 rounded-md px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('chart.data.addRow')}</button>
-          <button type="button" onClick={() => file.current?.click()} className="h-6 rounded-md px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('chart.data.importCsv')}</button>
-          <button type="button" onClick={() => downloadCsv(spec.dataset)} className="h-6 rounded-md px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('chart.data.exportCsv')}</button>
+          <button type="button" onClick={addRow} className="h-6 rounded-[6px] px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('chart.data.addRow')}</button>
+          <button type="button" onClick={() => file.current?.click()} className="h-6 rounded-[6px] px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('chart.data.importCsv')}</button>
+          <button type="button" onClick={() => downloadCsv(spec.dataset)} className="h-6 rounded-[6px] px-2 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">{t('chart.data.exportCsv')}</button>
           <input
             ref={file}
             type="file"
@@ -122,7 +122,7 @@ export function ChartDataTable({ spec, onChange, disabled }: { spec: ChartSpec; 
       ) : null}
       {seg && !disabled ? <div className="text-[10px] text-[var(--text-muted)]">{t('chart.data.roundHint')}</div> : null}
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[10.5px] text-[var(--text-muted)]">{t('chart.data.seriesColors')}</span>
+        <span className="text-[11px] text-[var(--text-muted)]">{t('chart.data.seriesColors')}</span>
         {series.map((s, si) => (
           <label key={s.id} className="flex items-center gap-1">
             <input
@@ -130,7 +130,7 @@ export function ChartDataTable({ spec, onChange, disabled }: { spec: ChartSpec; 
               value={/^#[0-9a-fA-F]{6}/.test(s.color ?? '') ? (s.color as string).slice(0, 7) : seriesColorOf(spec, si)}
               disabled={disabled}
               onChange={(e) => setSeriesColor(si, e.target.value)}
-              className="h-5 w-5 cursor-pointer rounded border border-[var(--border)] bg-transparent p-0"
+              className="h-5 w-5 cursor-pointer rounded-[6px] border border-[var(--border)] bg-transparent p-0"
               aria-label={`${s.name} ${t('chart.data.seriesColors')}`}
             />
           </label>

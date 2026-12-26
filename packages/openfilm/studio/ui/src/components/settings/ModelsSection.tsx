@@ -177,12 +177,12 @@ function ModelPicker({ label, connected, waiting, choicesOf, current, busy, empt
   const pick = (choice: Choice | null) => { setOpen(false); if (choice?.value !== current?.value) onPick(choice); };
   const connect = (id: string) => { setOpen(false); onConnect(id); };
 
-  const rowClass = 'flex w-full items-center gap-2.5 rounded-[7px] px-2.5 text-left outline-none hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]';
+  const rowClass = 'flex w-full items-center gap-2.5 rounded-[8px] px-2.5 text-left outline-none hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]';
   const option = (choice: Choice | null, text: string) => {
     const selected = (choice?.value ?? '') === (current?.value ?? '');
     return (
       <button key={choice?.value ?? ''} type="button" role="option" aria-selected={selected} onClick={() => pick(choice)}
-        className={`${rowClass} h-9 pl-[38px] text-[14px] ${choice ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>
+        className={`${rowClass} h-9 pl-[38px] text-[13px] ${choice ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>
         <span className="min-w-0 flex-1 truncate">{text}</span>
         {selected ? <Check size={16} className="shrink-0" /> : null}
       </button>
@@ -194,7 +194,7 @@ function ModelPicker({ label, connected, waiting, choicesOf, current, busy, empt
       <>
         <span className="flex w-4 justify-center"><ProviderMark id={p.id} size={15} /></span>
         <span className="min-w-0 flex-1 truncate">{p.name}</span>
-        {connectable ? <span className="shrink-0 text-[12.5px] font-normal text-[var(--text-faint)] group-hover:text-[var(--text)]">{t('settings.providers.connect')}</span> : null}
+        {connectable ? <span className="shrink-0 text-[13px] font-normal text-[var(--text-faint)] group-hover:text-[var(--text)]">{t('settings.providers.connect')}</span> : null}
       </>
     );
     return connectable ? (
@@ -205,7 +205,7 @@ function ModelPicker({ label, connected, waiting, choicesOf, current, busy, empt
 
   const trigger = (
     <button type="button" aria-label={label} aria-haspopup="listbox" aria-expanded={open} disabled={busy}
-      className={`flex h-10 w-[300px] items-center gap-2.5 rounded-[9px] border px-3 text-left text-[14.5px] text-[var(--text)] transition disabled:opacity-60 ${open ? 'border-[var(--text-muted)]' : 'border-[var(--border)] hover:border-[var(--border-strong)]'}`}>
+      className={`flex h-10 w-[300px] items-center gap-2.5 rounded-[8px] border px-3 text-left text-[15px] text-[var(--text)] transition disabled:opacity-60 ${open ? 'border-[var(--text-muted)]' : 'border-[var(--border)] hover:border-[var(--border-strong)]'}`}>
       {current ? <ProviderMark id={current.provider} size={15} /> : null}
       <span className={`min-w-0 flex-1 truncate ${current ? '' : 'text-[var(--text-muted)]'}`}>
         {current ? current.name : empty ?? t('settings.models.choose')}
@@ -218,7 +218,7 @@ function ModelPicker({ label, connected, waiting, choicesOf, current, busy, empt
     <div className="shrink-0">
       <Popover open={open} onOpenChange={setOpen} placement="auto" align="end" layer={10060} trigger={trigger}>
         <div ref={list} role="listbox" aria-label={label} onKeyDown={onKeyDown}
-          className="max-h-[min(480px,var(--popover-max-h))] w-[340px] overflow-y-auto rounded-[12px] border border-[var(--border)] bg-[var(--bg-raised)] p-1.5 shadow-[var(--shadow-lg)]">
+          className="max-h-[min(480px,var(--popover-max-h))] w-[340px] overflow-y-auto rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] p-1.5 shadow-[var(--shadow-lg)]">
           {connected.map((p) => (
             <div key={p.id} role="group" aria-label={p.name} className="pb-1">
               {heading(p, false)}
@@ -234,7 +234,7 @@ function ModelPicker({ label, connected, waiting, choicesOf, current, busy, empt
                   {heading(p, true)}
                   {choicesOf(p).map((c) => (
                     <button key={c.value} type="button" tabIndex={-1} onClick={() => connect(p.id)}
-                      className={`${rowClass} h-8 pl-[38px] text-[13.5px] text-[var(--text-faint)] hover:text-[var(--text-muted)]`}>
+                      className={`${rowClass} h-8 pl-[38px] text-[13px] text-[var(--text-faint)] hover:text-[var(--text-muted)]`}>
                       <span className="min-w-0 flex-1 truncate">{c.name}</span>
                     </button>
                   ))}

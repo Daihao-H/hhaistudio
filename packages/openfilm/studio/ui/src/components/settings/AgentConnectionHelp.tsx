@@ -48,7 +48,7 @@ export function AgentConnectionHelp({ agent, status, report, checking, hint, err
 
   return createPortal(
     <dialog ref={dialog} aria-label={words('helpTitle')} aria-modal="true"
-      className="m-auto max-h-[85vh] overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-raised)] p-0 text-[var(--text)] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)] backdrop:bg-black/50 open:flex open:flex-col"
+      className="m-auto max-h-[85vh] overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] p-0 text-[var(--text)] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)] backdrop:bg-black/50 open:flex open:flex-col"
       style={{ width: 'min(640px, calc(100vw - 32px))' }}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); } }}
@@ -61,7 +61,7 @@ export function AgentConnectionHelp({ agent, status, report, checking, hint, err
       <div className="shrink-0 px-7 pt-7">
         <DialogIdentity name={agent.name} mark={<ProviderMark id={agentMark(agent.id)} size={24} />} website={website} actions={actions} status={connectionStatus} />
       </div>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-7 py-5 text-[14px] leading-relaxed text-[var(--text-muted)]">
+      <div className="min-h-0 overflow-y-auto overscroll-contain px-7 py-5 text-[13px] leading-relaxed text-[var(--text-muted)]">
         <section>
           <h4 className="mb-2 font-medium text-[var(--text)]">{words('helpConnect')}</h4>
           <ol className="ml-5 list-decimal space-y-2">

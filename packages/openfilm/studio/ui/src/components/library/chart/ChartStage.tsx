@@ -20,7 +20,7 @@ export function ChartStage({ spec, editable }: { spec: ChartSpec; editable: bool
             key={one}
             type="button"
             onClick={() => setMode(one)}
-            className={`h-6 rounded-md px-2 text-[11px] font-medium transition ${mode === one ? 'bg-[var(--bg-picked)] text-[var(--accent)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}
+            className={`h-6 rounded-[6px] px-2 text-[11px] font-medium transition ${mode === one ? 'bg-[var(--bg-picked)] text-[var(--accent)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}
           >
             {one === 'still' ? t('chart.stage.still') : t('chart.stage.run')}
           </button>

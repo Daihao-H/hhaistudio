@@ -543,7 +543,7 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
               type="button"
               onClick={() => show(id)}
               aria-pressed={cat === id}
-              className={`relative flex shrink-0 flex-col items-center justify-center gap-px whitespace-nowrap rounded-md px-1.5 text-[10.5px] leading-[12px] ${cat === id ? 'font-semibold text-[var(--accent)]' : 'font-medium text-[var(--text)] hover:text-[var(--accent)]'}`}
+              className={`relative flex shrink-0 flex-col items-center justify-center gap-px whitespace-nowrap rounded-[6px] px-1.5 text-[11px] leading-[12px] ${cat === id ? 'font-semibold text-[var(--accent)]' : 'font-medium text-[var(--text)] hover:text-[var(--accent)]'}`}
             >
               {/* the one shown: its icon and name in the accent, nothing else */}
               <CategoryIcon id={id} on={cat === id} size={16} />
@@ -643,13 +643,13 @@ export function LibraryDrawer({ media, mediaScope, onMediaScope, mediaRequest, a
             <>
               {/* a skill's page has its own way back instead */}
               <div className="flex gap-2 px-3 pb-2 pt-2.5" hidden={cat === 'skill' && skillOpen != null}>
-                <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md bg-[var(--bg-field)] px-2.5 text-[var(--text-faint)] focus-within:ring-1 focus-within:ring-[var(--accent)]">
+                <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-[6px] bg-[var(--bg-field)] px-2.5 text-[var(--text-faint)] focus-within:ring-1 focus-within:ring-[var(--accent)]">
                   <Search size={14} />
                   <input
                     value={query}
                     onChange={(e) => { stopHover(); setQuery(e.target.value); }}
                     placeholder={t('assetDrawer.search').replace('{what}', t(`assetDrawer.cat_${cat}`))}
-                    className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
+                    className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
                   />
                 </label>
                 {/* the person's own skills come in here, the app's way (a link or a folder) */}
@@ -806,7 +806,7 @@ function SideBox({ on, holds = false, open, onClick, children }: {
       aria-expanded={open}
       title={typeof children === 'string' ? children : undefined}
       /* each a box on its own grey; the one shown, or the heading whose line is, in the accent */
-      className={`flex h-8 shrink-0 items-center justify-between gap-1 rounded-md bg-[var(--bg-field)] px-2.5 text-left text-[12px] font-semibold hover:bg-[var(--bg-pressed)] ${on || holds ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}
+      className={`flex h-8 shrink-0 items-center justify-between gap-1 rounded-[6px] bg-[var(--bg-field)] px-2.5 text-left text-[12px] font-semibold hover:bg-[var(--bg-pressed)] ${on || holds ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}
     >
       <span className="truncate whitespace-nowrap">{children}</span>
       {open === undefined ? null : <ChevronDown size={13} className={`shrink-0 transition-transform ${on || holds ? 'text-[var(--accent)]' : 'text-[var(--text)]'} ${open ? 'rotate-180' : ''}`} />}
@@ -823,7 +823,7 @@ function SideLine({ on, onClick, children }: { on: boolean; onClick: () => void;
       aria-pressed={on}
       title={typeof children === 'string' ? children : undefined}
       /* the one shown in the accent, no fill */
-      className={`truncate whitespace-nowrap rounded-md px-2.5 py-1.5 text-left text-[12px] ${on ? 'font-semibold text-[var(--accent)]' : 'font-medium text-[var(--text)] hover:text-[var(--accent)]'}`}
+      className={`truncate whitespace-nowrap rounded-[6px] px-2.5 py-1.5 text-left text-[12px] ${on ? 'font-semibold text-[var(--accent)]' : 'font-medium text-[var(--text)] hover:text-[var(--accent)]'}`}
     >
       {children}
     </button>
@@ -858,7 +858,7 @@ function PresetCard({ item, lang, picked, onPick, onAdd, onDrop }: {
     <div className="group relative min-w-0 cursor-default select-none" aria-label={name} data-library-card={item.id} draggable={Boolean(drag)}
       onDragStart={drag ? (e) => { setResourceDragData(e.dataTransfer, { ...drag, vars }); dragPicture(e); e.dataTransfer.effectAllowed = 'copyMove'; } : undefined}
       onDragEnd={() => clearResourceDrag()} onClick={(e) => { if (e.detail < 2) onPick(); }}>
-      <div className={`relative aspect-square overflow-hidden rounded-md ${picked ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-transparent group-hover:ring-[var(--text-faint)]'}`}>
+      <div className={`relative aspect-square overflow-hidden rounded-[6px] ${picked ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-transparent group-hover:ring-[var(--text-faint)]'}`}>
         <TextStyleSample vars={vars} lang={lang} />
         <span className="absolute bottom-1 right-1 flex items-center gap-1">
           <button type="button" aria-label={t('assetDrawer.textDropPreset')} onClick={(e) => { e.stopPropagation(); onDrop(); }}
@@ -866,7 +866,7 @@ function PresetCard({ item, lang, picked, onPick, onAdd, onDrop }: {
           <AddButton item={item} onAdd={onAdd} className={`${ROUND} ${ADD_COLOR} ${picked ? 'grid' : 'hidden group-hover:grid'}`} />
         </span>
       </div>
-      <div className="mt-1.5 truncate px-0.5 text-[11.5px] text-[var(--text-muted)] group-hover:text-[var(--text)]">{name}</div>
+      <div className="mt-1.5 truncate px-0.5 text-[12px] text-[var(--text-muted)] group-hover:text-[var(--text)]">{name}</div>
     </div>
   );
 }
@@ -906,7 +906,7 @@ function TemplateBadge({ item }: { item: LibraryItem }) {
   const t = useT();
   const secs = Math.round((item.durationMs ?? 0) / 1000);
   return (
-    <span className="pointer-events-none absolute bottom-1 left-1 rounded-[4px] bg-black/55 px-1.5 py-[1px] text-[10px] font-medium tabular-nums text-white">
+    <span className="pointer-events-none absolute bottom-1 left-1 rounded-[6px] bg-black/55 px-1.5 py-[1px] text-[10px] font-medium tabular-nums text-white">
       {item.slots ? `${t('assetDrawer.slots').replace('{n}', String(item.slots))} · ` : ''}{secs}s
     </span>
   );
@@ -964,7 +964,7 @@ function Card({ item, lang, picked, kept, square, here, hover, previewing, onPic
       onClick={(e) => { if (e.detail < 2) onPick(); }}
       aria-label={name}
     >
-      <div className={`relative overflow-hidden rounded-md bg-[var(--bg-field)] ${square ? 'aspect-square' : 'aspect-video'} ${picked ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-transparent group-hover:ring-[var(--text-faint)]'}`}>
+      <div className={`relative overflow-hidden rounded-[6px] bg-[var(--bg-field)] ${square ? 'aspect-square' : 'aspect-video'} ${picked ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-transparent group-hover:ring-[var(--text-faint)]'}`}>
         {item.kind === 'look'
           ? <img src={item.sample ? libraryUrl(item.sample) : PLAIN} alt="" draggable={false} className="absolute inset-0 h-full w-full object-cover"
               style={{ filter: item.filter }}
@@ -990,7 +990,7 @@ function Card({ item, lang, picked, kept, square, here, hover, previewing, onPic
         <SourceBadge source={sourceOf(item)} />
       </div>
       {/* the new line's card says its name itself */}
-      {item.id === TEXT_COMPONENT ? null : <div className={`mt-1.5 truncate px-0.5 text-[11.5px] ${picked ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] group-hover:text-[var(--text)]'}`}>{name}</div>}
+      {item.id === TEXT_COMPONENT ? null : <div className={`mt-1.5 truncate px-0.5 text-[12px] ${picked ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] group-hover:text-[var(--text)]'}`}>{name}</div>}
     </div>
   );
 }

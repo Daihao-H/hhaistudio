@@ -92,7 +92,7 @@ export function AudioFxChain({ block, commit, disabled: unavailable = false }: {
               <>
                 {item.params.bands.map((band, bandIndex) => (
                   <div key={bandIndex} data-audio-fx-band={bandIndex}
-                    className="flex flex-col gap-1 rounded border border-[var(--border)] bg-[var(--bg-panel)] p-1.5">
+                    className="flex flex-col gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] p-1.5">
                     <div className="flex h-6 items-center gap-1">
                       <span className="min-w-0 flex-1 text-[10px] text-[var(--text-muted)]">EQ {bandIndex + 1}</span>
                       <button type="button" className={ACTION} disabled={disabled}

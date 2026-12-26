@@ -6,7 +6,7 @@
 import { STEM_TIERS, stemCheck, type StemTier } from '../../../lib/audio-node/audio-node-actions.ts';
 import { useT } from '@/i18n';
 
-const LABEL = 'mb-1 block text-[11.5px] font-medium text-[var(--text-faint)]';
+const LABEL = 'mb-1 block text-[12px] font-medium text-[var(--text-faint)]';
 
 export type StemOutput = 'newTrack' | 'replace' | 'keepSelected';
 
@@ -48,7 +48,7 @@ export function StemPopover({
         {STEM_TIERS.map((one) => {
           const state = stemCheck(one, { vramChecked, vramFreeGb });
           return (
-            <label key={one.id} className={`mt-1 flex items-start gap-2 text-[11.5px] ${state.allowed ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)]'}`}>
+            <label key={one.id} className={`mt-1 flex items-start gap-2 text-[12px] ${state.allowed ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)]'}`}>
               <input
                 type="radio"
                 name="audio-stem-tier"
@@ -63,7 +63,7 @@ export function StemPopover({
       </fieldset>
 
       {!check.allowed ? (
-        <p role="alert" className="mt-2 rounded-md bg-[var(--err)]/10 px-2 py-1.5 text-[11.5px] text-[var(--err)]">
+        <p role="alert" className="mt-2 rounded-[6px] bg-[var(--err)]/10 px-2 py-1.5 text-[12px] text-[var(--err)]">
           {check.reason}
         </p>
       ) : null}
@@ -71,7 +71,7 @@ export function StemPopover({
       <fieldset className="mt-3">
         <legend className={LABEL}>{t('audioNode.stem.outputLabel')}</legend>
         {(['newTrack', 'replace', 'keepSelected'] as const).map((one) => (
-          <label key={one} className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+          <label key={one} className="mt-1 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
             <input
               type="radio"
               name="audio-stem-output"
@@ -84,23 +84,23 @@ export function StemPopover({
         ))}
       </fieldset>
 
-      <label className="mt-3 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+      <label className="mt-3 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
         <input type="checkbox" checked={alignLoudness} onChange={(e) => onChange({ alignLoudness: e.target.checked })} className="accent-[var(--accent)]" />
         <span>{t('audioNode.stem.alignLoudness')}</span>
       </label>
-      <label className="mt-1 flex items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+      <label className="mt-1 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
         <input type="checkbox" checked={muteOriginal} onChange={(e) => onChange({ muteOriginal: e.target.checked })} className="accent-[var(--accent)]" />
         <span>{t('audioNode.stem.muteOriginal')}</span>
       </label>
 
       {notWired ? (
-        <p role="status" className="mt-3 rounded-md bg-[var(--warn)]/10 px-2 py-1.5 text-[11.5px] text-[var(--warn)]">
+        <p role="status" className="mt-3 rounded-[6px] bg-[var(--warn)]/10 px-2 py-1.5 text-[12px] text-[var(--warn)]">
           {notWired}
         </p>
       ) : null}
 
       <div className="mt-3 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="rounded-md px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
+        <button type="button" onClick={onCancel} className="rounded-[6px] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
           {t('audioNode.cancel')}
         </button>
         <button
@@ -109,7 +109,7 @@ export function StemPopover({
           disabled={busy || !check.allowed}
           aria-disabled={notWired ? true : undefined}
           title={notWired}
-          className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          className="rounded-[6px] bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         >
           {t('audioNode.stem.start')}
         </button>

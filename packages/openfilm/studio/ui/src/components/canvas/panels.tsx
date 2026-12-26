@@ -34,19 +34,19 @@ import { WRITING_ATTACHMENT_ACCEPT, WRITING_ATTACHMENT_LIMIT, writingAttachmentK
 const MOD = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
 /** the lengths offered for each kind, in seconds */
 const MAKE_LENGTHS: Partial<Record<MakeData['make'], number[]>> = { video: [5, 10, 15], sfx: [1, 2, 3, 5, 10], music: [15, 30, 60, 120] };
-const CARD = 'cv-pop rounded-[12px] bg-[var(--cv-float)] shadow-[var(--cv-float-shadow)]';
+const CARD = 'cv-pop rounded-[16px] bg-[var(--cv-float)] shadow-[var(--cv-float-shadow)]';
 const CHIP = 'flex h-6 items-center gap-1 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12px] text-[var(--cv-ink-2)] transition hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]';
 /** a choice in a settings popover: a soft cell, the one in use lit with a hairline round it */
 const OPTION = 'rounded-[8px] text-[12px] transition';
 const OPTION_ON = 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--cv-ink)_28%,transparent)]';
 const OPTION_OFF = 'bg-[var(--cv-chip)] text-[var(--cv-ink-2)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]';
-const OPTION_TITLE = 'mb-1.5 text-[11.5px] text-[var(--cv-ink-3)]';
+const OPTION_TITLE = 'mb-1.5 text-[12px] text-[var(--cv-ink-3)]';
 const PICK = 'flex h-8 min-w-0 items-center gap-1.5 rounded-[8px] px-2 text-[13px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-float-hover)]';
 /** the panel under a selected node: wider and rounder than the menus, a hairline round it */
-const PANEL = 'cv-pop relative rounded-[20px] border-[0.5px] !border-[var(--cv-float-line)] bg-[var(--cv-float)] shadow-[var(--cv-float-shadow)]';
-const PROMPT = 'mt-2.5 block max-h-[42vh] w-full resize-none bg-transparent px-1 text-[14px] leading-relaxed text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-ink-3)]';
+const PANEL = 'cv-pop relative rounded-[16px] border-[0.5px] !border-[var(--cv-float-line)] bg-[var(--cv-float)] shadow-[var(--cv-float-shadow)]';
+const PROMPT = 'mt-2.5 block max-h-[42vh] w-full resize-none bg-transparent px-1 text-[13px] leading-relaxed text-[var(--cv-ink)] outline-none placeholder:text-[var(--cv-ink-3)]';
 const COMPOSER_FOOTER = 'mt-1 flex min-w-0 items-center gap-0.5';
-const SEND = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-[12px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)] transition hover:opacity-90 disabled:bg-[var(--cv-chip)] disabled:text-[var(--cv-ink-3)]';
+const SEND = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-[16px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)] transition hover:opacity-90 disabled:bg-[var(--cv-chip)] disabled:text-[var(--cv-ink-3)]';
 
 function Composer({ id, shown, expanded, setExpanded, children }: {
   id: string; shown: boolean; expanded: boolean; setExpanded: (expanded: boolean) => void; children: React.ReactNode;
@@ -77,7 +77,7 @@ function RatioIcon({ ratio, size = 16 }: { ratio: string; size?: number }) {
   const scale = size / Math.max(w, h);
   return (
     <span className="flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
-      <span className="block rounded-[2px] border-[1.5px] border-current" style={{ width: Math.max(5, w * scale), height: Math.max(5, h * scale) }} />
+      <span className="block rounded-[6px] border-[1.5px] border-current" style={{ width: Math.max(5, w * scale), height: Math.max(5, h * scale) }} />
     </span>
   );
 }
@@ -150,7 +150,7 @@ function ReverseImageAction({ id, file, projectId }: { id: string; file: Workspa
           </div>
         ) : reverse.result ? (
           <>
-            <div data-reverse-result="" className="mt-1.5 max-h-[160px] overflow-y-auto whitespace-pre-wrap text-[12.5px] leading-relaxed text-[var(--cv-ink)]">{reverse.result}</div>
+            <div data-reverse-result="" className="mt-1.5 max-h-[160px] overflow-y-auto whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--cv-ink)]">{reverse.result}</div>
             {reverse.via ? <div className="mt-1 truncate text-[11px] text-[var(--cv-ink-3)]">{reverse.via}</div> : null}
             <div className="mt-2.5 flex items-center justify-end gap-1.5">
               <button type="button" data-reverse-rerun="" onClick={() => void reverse.run(file.path, projectId)} className={CHIP}>{t('canvas.actions.reverseRetry')}</button>
@@ -264,15 +264,15 @@ function Listing<T>({ rows, picked, onPick, empty }: {
     <div className={`max-h-[320px] w-[280px] overflow-y-auto p-1 ${CARD}`}>
       {rows.length ? rows.map((row) => (
         <button key={row.key} type="button" onClick={() => onPick(row.value)}
-          className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-[var(--cv-ink)] hover:bg-[var(--cv-float-hover)]">
+          className="flex w-full min-w-0 items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left text-[13px] text-[var(--cv-ink)] hover:bg-[var(--cv-float-hover)]">
           {row.icon ? <span className="shrink-0 text-[var(--cv-label)]">{row.icon}</span> : null}
           <span className="min-w-0 flex-1">
             <span className="block truncate">{row.label}</span>
-            {row.note ? <span className="block truncate text-[11.5px] text-[var(--cv-label)]">{row.note}</span> : null}
+            {row.note ? <span className="block truncate text-[12px] text-[var(--cv-label)]">{row.note}</span> : null}
           </span>
           {picked === row.key ? <Check size={14} className="shrink-0 text-[var(--cv-label)]" /> : null}
         </button>
-      )) : <div className="px-2 py-2 text-[12.5px] text-[var(--cv-label)]">{empty}</div>}
+      )) : <div className="px-2 py-2 text-[13px] text-[var(--cv-label)]">{empty}</div>}
     </div>
   );
 }
@@ -302,7 +302,7 @@ function Slider({ label, value, min, max, step, shown, hint, mark, onChange }: {
             style={{ left: `${pct}%` }}>{mark.label}</span>
         </div>
       ) : null}
-      {hint ? <p className="mt-1 text-[10.5px] leading-snug text-[var(--cv-ink-2)]">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-[11px] leading-snug text-[var(--cv-ink-2)]">{hint}</p> : null}
     </div>
   );
 }
@@ -346,7 +346,7 @@ function ModelPicker({ choices, picked, fallback, onPick, onConnect }: {
         <span className="min-w-0 flex-1 truncate leading-5">{c.name}</span>
         {took !== null ? <span className="shrink-0 rounded-[6px] bg-[var(--cv-chip)] px-1.5 text-[11px] leading-[18px] text-[var(--cv-ink-2)]" title={t('canvas.panel.models.took')}>{timeLabel(took)}</span> : null}
         {on ? <Check size={14} className="shrink-0 text-[var(--cv-label)]" />
-          : !c.connected ? <span className="shrink-0 rounded-md border !border-[var(--cv-float-line)] px-1.5 text-[11px] leading-[18px] text-[var(--cv-label)]">{t('canvas.panel.models.connect')}</span> : null}
+          : !c.connected ? <span className="shrink-0 rounded-[6px] border !border-[var(--cv-float-line)] px-1.5 text-[11px] leading-[18px] text-[var(--cv-label)]">{t('canvas.panel.models.connect')}</span> : null}
       </button>
     );
   };
@@ -362,10 +362,10 @@ function ModelPicker({ choices, picked, fallback, onPick, onConnect }: {
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {!q ? (
           <button type="button" onClick={() => onPick(null)}
-            className="flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-[var(--cv-ink)] hover:bg-[var(--cv-float-hover)]">
+            className="flex w-full min-w-0 items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left text-[13px] text-[var(--cv-ink)] hover:bg-[var(--cv-float-hover)]">
             <span className="min-w-0 flex-1">
               <span className="block truncate">{t('canvas.panel.followSettings')}</span>
-              {fallback ? <span className="block truncate text-[11.5px] text-[var(--cv-label)]">{fallback.name} · {fallback.provider}</span> : null}
+              {fallback ? <span className="block truncate text-[12px] text-[var(--cv-label)]">{fallback.name} · {fallback.provider}</span> : null}
             </span>
             {!picked ? <Check size={14} className="shrink-0 text-[var(--cv-label)]" /> : null}
           </button>
@@ -374,7 +374,7 @@ function ModelPicker({ choices, picked, fallback, onPick, onConnect }: {
         {mine.map(row)}
         {others.length ? <div className="px-2 pb-1 pt-2.5 text-[11px] font-medium text-[var(--cv-label)]">{t('canvas.panel.models.others')}</div> : null}
         {others.map(row)}
-        {!shown.length ? <div className="px-2 py-2 text-[12.5px] text-[var(--cv-label)]">{t('canvas.panel.models.none')}</div> : null}
+        {!shown.length ? <div className="px-2 py-2 text-[13px] text-[var(--cv-label)]">{t('canvas.panel.models.none')}</div> : null}
       </div>
     </div>
   );
@@ -388,7 +388,7 @@ function ModelPicker({ choices, picked, fallback, onPick, onConnect }: {
 function Chip({ label, on, onClick, disabled }: { label: string; on: boolean; onClick: () => void; disabled?: boolean }) {
   return (
     <button type="button" onClick={onClick} disabled={disabled} aria-pressed={on}
-      className={`flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2.5 text-[12.5px] transition ${on ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--cv-ink)_28%,transparent)]' : 'bg-[var(--cv-chip)] text-[var(--cv-ink-2)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]'} disabled:opacity-40`}>
+      className={`flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2.5 text-[13px] transition ${on ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--cv-ink)_28%,transparent)]' : 'bg-[var(--cv-chip)] text-[var(--cv-ink-2)] hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]'} disabled:opacity-40`}>
       {label}
     </button>
   );
@@ -419,7 +419,7 @@ export function ToolPanel({ id, data }: { id: string; data: ToolData }) {
   return (
     <Composer id={id} shown={shown} expanded={expanded} setExpanded={setExpanded}>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="mr-0.5 min-w-0 max-w-[280px] truncate text-[12.5px] text-[var(--cv-ink-2)]" title={taking.map((i) => i.path).join('\n')}>
+        <span className="mr-0.5 min-w-0 max-w-[280px] truncate text-[13px] text-[var(--cv-ink-2)]" title={taking.map((i) => i.path).join('\n')}>
           {taking.length ? t('canvas.tool.worksOn').replace('{name}', taking.map((i) => board.fileOf(i.path!)?.name ?? i.path!).join(' · ')) : t('canvas.tool.needs').replace('{what}', want)}
         </span>
         <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--cv-line)]" />
@@ -456,7 +456,7 @@ export function ToolPanel({ id, data }: { id: string; data: ToolData }) {
         {run ? (
           <Tooltip label={t('canvas.make.stop')}>
             <button type="button" aria-label={t('canvas.make.stop')} onClick={() => board.stop(id)}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[12px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)]"><Square size={11} fill="currentColor" /></button>
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[16px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)]"><Square size={11} fill="currentColor" /></button>
           </Tooltip>
         ) : (
           <Tooltip label={`${data.versions?.length ? t('canvas.make.again') : t('canvas.tool.run')} · ${MOD}↵`}>
@@ -571,13 +571,13 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
     seedable && seed !== undefined ? t('canvas.make.seedShown').replace('{n}', String(seed)) : null,
     t(data.make === 'image' ? 'canvas.make.countPictures' : 'canvas.make.countOthers').replace('{n}', String(count))].filter(Boolean).join(' · ');
   const assetRows = board.files.filter((f) => (f.kind === 'image' || (data.make === 'video' && f.kind === 'video')) && !inputs.some((i) => i.path === f.path))
-    .map((f) => { const src = thumb(f); return { key: f.path, value: f.path, label: f.name, note: f.dir || undefined, icon: src ? <img src={src} alt="" className="h-8 w-11 rounded object-cover" /> : <Images size={15} /> }; });
+    .map((f) => { const src = thumb(f); return { key: f.path, value: f.path, label: f.name, note: f.dir || undefined, icon: src ? <img src={src} alt="" className="h-8 w-11 rounded-[6px] object-cover" /> : <Images size={15} /> }; });
   return (
     <Composer id={id} shown={shown} expanded={expanded} setExpanded={setExpanded}>
         {!takesPictures ? (
           /* a sound is a voice-over, music or a sound effect: each made by its own models */
           <div className="flex items-center gap-1 pr-9">
-            <div className="flex items-center gap-0.5 rounded-[10px] bg-[var(--cv-chip)] p-0.5">
+            <div className="flex items-center gap-0.5 rounded-[8px] bg-[var(--cv-chip)] p-0.5">
               {(['tts', 'music', 'sfx'] as const).map((k) => (
                 <button key={k} type="button" onClick={() => { if (k !== data.make) set({ make: k, via: undefined, model: undefined }); }}
                   className={`flex h-6 items-center gap-1 rounded-[8px] px-2.5 text-[12px] transition ${k === data.make ? 'bg-[var(--cv-float-hover)] text-[var(--cv-ink)] shadow-sm' : 'text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)]'}`}>
@@ -613,7 +613,7 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
                   {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : <span className="flex h-full w-full items-center justify-center text-[var(--cv-label)]"><Images size={16} /></span>}
                   <span className="absolute inset-x-0 top-0 bg-black/60 py-px text-center text-[10px] font-medium text-white">{t(`canvas.slots.${slot.label}`)}</span>
                   <button type="button" aria-label={t('canvas.removeWire')} onClick={() => board.unwire(input.edge)}
-                    className="absolute bottom-0.5 right-0.5 hidden h-4 w-4 items-center justify-center rounded bg-black/70 text-white group-hover/input:flex"><X size={10} /></button>
+                    className="absolute bottom-0.5 right-0.5 hidden h-4 w-4 items-center justify-center rounded-[6px] bg-black/70 text-white group-hover/input:flex"><X size={10} /></button>
                 </div>
               ) : (
                 <Popover key={`slot-${i}`} open={open === `slot-${i}`} onOpenChange={(v) => setOpen(v ? `slot-${i}` : null)} placement="auto"
@@ -641,9 +641,9 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
                   {src ? <img src={src} alt="" className="h-full w-full object-cover" />
                     : input.text != null ? <span className="flex h-full w-full items-center justify-center text-[var(--cv-ink-2)]"><AlignLeft size={16} /></span>
                       : <span className="flex h-full w-full items-center justify-center text-[var(--cv-label)]">{file?.kind === 'audio' ? <Music size={16} /> : <Video size={16} />}</span>}
-                  <span className="absolute left-0.5 top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-black/75 px-1 text-[9.5px] font-medium text-white">{i + 1}</span>
+                  <span className="absolute left-0.5 top-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-black/75 px-1 text-[10px] font-medium text-white">{i + 1}</span>
                   <button type="button" aria-label={t('canvas.removeWire')} onClick={() => board.unwire(input.edge)}
-                    className="absolute right-0.5 top-0.5 hidden h-4 w-4 items-center justify-center rounded bg-black/70 text-white group-hover/input:flex"><X size={10} /></button>
+                    className="absolute right-0.5 top-0.5 hidden h-4 w-4 items-center justify-center rounded-[6px] bg-black/70 text-white group-hover/input:flex"><X size={10} /></button>
                 </div>
               );
             })}
@@ -652,18 +652,18 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
         {data.make === 'image' && (data.opts?.mask || data.opts?.markup) ? (
           <div className="mt-2.5 flex items-center gap-1">
             {/* what of the first picture is redrawn: a mask or the changes drawn on it, kept with the node */}
-            <span className="group/redraw flex h-6 items-center gap-1 rounded-[8px] bg-[color-mix(in_srgb,var(--cv-edge-lit)_18%,transparent)] px-2 text-[12.5px] text-[var(--cv-ink)]">
+            <span className="group/redraw flex h-6 items-center gap-1 rounded-[8px] bg-[color-mix(in_srgb,var(--cv-edge-lit)_18%,transparent)] px-2 text-[13px] text-[var(--cv-ink)]">
               <button type="button" aria-label={t('canvas.redraw.remove')} onClick={() => setOpts({ mask: undefined, markup: undefined })}
-                className="-ml-0.5 hidden h-4 w-4 items-center justify-center rounded text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)] group-hover/redraw:flex"><X size={12} /></button>
+                className="-ml-0.5 hidden h-4 w-4 items-center justify-center rounded-[6px] text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)] group-hover/redraw:flex"><X size={12} /></button>
               <Brush size={13} className="group-hover/redraw:hidden" />{t(data.opts?.mask ? 'canvas.redraw.withMask' : 'canvas.redraw.withMarkup')}
             </span>
           </div>
         ) : null}
         {preset ? (
           <div className="mt-2.5 flex items-center gap-1">
-            <span className="group/preset flex h-6 items-center gap-1 rounded-[8px] bg-[color-mix(in_srgb,var(--cv-edge-lit)_18%,transparent)] px-2 text-[12.5px] text-[var(--cv-ink)]">
+            <span className="group/preset flex h-6 items-center gap-1 rounded-[8px] bg-[color-mix(in_srgb,var(--cv-edge-lit)_18%,transparent)] px-2 text-[13px] text-[var(--cv-ink)]">
               <button type="button" aria-label={t('canvas.presets.remove')} onClick={() => set({ preset: undefined })}
-                className="-ml-0.5 hidden h-4 w-4 items-center justify-center rounded text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)] group-hover/preset:flex"><X size={12} /></button>
+                className="-ml-0.5 hidden h-4 w-4 items-center justify-center rounded-[6px] text-[var(--cv-ink-2)] hover:text-[var(--cv-ink)] group-hover/preset:flex"><X size={12} /></button>
               <LayoutDashboard size={13} className="group-hover/preset:hidden" />{t(`canvas.presets.names.${preset.id}`)}
             </span>
           </div>
@@ -748,7 +748,7 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
                       className={`flex w-full items-start gap-2 rounded-[8px] px-2 py-1.5 text-left ${off ? 'text-[var(--cv-ink-3)]' : 'text-[var(--cv-ink)] hover:bg-[var(--cv-float-hover)]'} ${m === mode ? 'bg-[var(--cv-float-hover)]' : ''}`}>
                       <span className="min-w-0 flex-1">
                         <span className="block text-[13px] leading-5">{t(`canvas.modes.${m}`)}</span>
-                        <span className="block text-[11.5px] leading-snug text-[var(--cv-ink-3)]">{t(off ? 'canvas.modes.notThisModel' : `canvas.modes.about.${m}`)}</span>
+                        <span className="block text-[12px] leading-snug text-[var(--cv-ink-3)]">{t(off ? 'canvas.modes.notThisModel' : `canvas.modes.about.${m}`)}</span>
                       </span>
                       {m === mode ? <Check size={14} className="mt-0.5 shrink-0 text-[var(--cv-ink-2)]" /> : null}
                     </button>
@@ -834,7 +834,7 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
                         {comparing ? t('canvas.make.compareHide') : t('canvas.make.compareShow')}
                       </button>
                       {comparing ? (
-                        <div className="relative mt-1.5 h-[240px] overflow-hidden rounded-[10px] bg-[var(--cv-chip)] ring-1 ring-[var(--cv-float-line)]">
+                        <div className="relative mt-1.5 h-[240px] overflow-hidden rounded-[8px] bg-[var(--cv-chip)] ring-1 ring-[var(--cv-float-line)]">
                           <CompareSlider before={urlOfPicture(pictureInputs[0].path)!} after={urlOfPicture(data.path)!}
                             beforeLabel={t('canvas.make.compareBefore')} afterLabel={t('canvas.make.compareAfter')} />
                         </div>
@@ -920,15 +920,15 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
                             const n = Number(raw);
                             setOpts({ seed: Number.isFinite(n) ? Math.max(0, Math.min(2147483647, Math.trunc(n))) : undefined });
                           }}
-                          className="h-8 w-32 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12.5px] tabular-nums text-[var(--cv-ink)] outline-none"
+                          className="h-8 w-32 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[13px] tabular-nums text-[var(--cv-ink)] outline-none"
                         />
                         <button type="button" onClick={() => setOpts({ seed: Math.floor(Math.random() * 2147483648) })} className={PICK}>{t('canvas.make.seedRoll')}</button>
                         {seed !== undefined ? <button type="button" onClick={() => setOpts({ seed: undefined })} className={PICK}>{t('canvas.make.seedClear')}</button> : null}
                       </div>
-                      <p className="mt-1.5 text-[11.5px] leading-snug text-[var(--cv-ink-3)]">{t('canvas.make.seedHint')}</p>
+                      <p className="mt-1.5 text-[12px] leading-snug text-[var(--cv-ink-3)]">{t('canvas.make.seedHint')}</p>
                       {/* 固定了种子又要一次做多张：同一个种子、同一条提示词，引擎多半给同一份 —— 说清楚，别让人以为会得到几张不同的 */}
                       {seed !== undefined && count > 1 ? (
-                        <p className="mt-1 text-[11.5px] leading-snug text-amber-500">{t('canvas.make.seedWithCount')}</p>
+                        <p className="mt-1 text-[12px] leading-snug text-amber-500">{t('canvas.make.seedWithCount')}</p>
                       ) : null}
                     </div>
                   ) : null}
@@ -967,11 +967,11 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
             </Popover>
           ) : null}
           <span className="flex-1" />
-          {unused ? <span className="mr-1 truncate text-[11.5px] text-[var(--cv-label)]">{t('canvas.make.unused').replace('{n}', String(unused))}</span> : null}
+          {unused ? <span className="mr-1 truncate text-[12px] text-[var(--cv-label)]">{t('canvas.make.unused').replace('{n}', String(unused))}</span> : null}
           {run ? (
             <Tooltip label={t('canvas.make.stop')}>
               <button type="button" aria-label={t('canvas.make.stop')} onClick={() => board.stop(id)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[12px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)]"><Square size={11} fill="currentColor" /></button>
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[16px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)]"><Square size={11} fill="currentColor" /></button>
             </Tooltip>
           ) : (
             <Tooltip label={`${(data.versions?.length ? t('canvas.make.again') : t('canvas.make.run'))} · ${MOD}↵`}>
@@ -1078,7 +1078,7 @@ export function NotePanel({ id }: { id: string }) {
         {attachments.length ? <div className="mt-2.5 flex max-h-24 flex-wrap gap-1 overflow-y-auto">
           {attachments.map((path) => {
             const name = path.split('/').pop() ?? path;
-            return <span key={path} className="inline-flex max-w-full items-center gap-1 rounded-md bg-[var(--cv-chip)] px-2 py-1 text-xs text-[var(--cv-ink-2)]">
+            return <span key={path} className="inline-flex max-w-full items-center gap-1 rounded-[6px] bg-[var(--cv-chip)] px-2 py-1 text-xs text-[var(--cv-ink-2)]">
               <span className="truncate" title={name}>{name}</span>
               <button type="button" disabled={busy || uploading} aria-label={`${t('canvas.remove')} ${name}`} onClick={() => setAttachments((current) => current.filter((item) => item !== path))}>
                 <X size={12} />
@@ -1103,9 +1103,9 @@ export function NotePanel({ id }: { id: string }) {
           {Picker ? <Picker triggerClassName={PICK} /> : <span className={PICK}>
             <Sparkles size={14} className="shrink-0" /><span className="truncate">{t('canvas.write.by')}</span>
           </span>}
-          {busy ? <span role="status" className="truncate text-[11.5px] text-[var(--cv-label)]">{t('canvas.write.busy')}</span> : null}
+          {busy ? <span role="status" className="truncate text-[12px] text-[var(--cv-label)]">{t('canvas.write.busy')}</span> : null}
           <span className="flex-1" />
-          {wired ? <span className="mr-1 truncate text-[11.5px] text-[var(--cv-label)]">{t('canvas.write.wired').replace('{n}', String(wired))}</span> : null}
+          {wired ? <span className="mr-1 truncate text-[12px] text-[var(--cv-label)]">{t('canvas.write.wired').replace('{n}', String(wired))}</span> : null}
           <Tooltip label={`${t('canvas.write.run')} · ${MOD}↵`}>
             <button type="button" aria-label={t('canvas.write.run')} disabled={!canSend} onClick={send}
               className={SEND}>
@@ -1125,7 +1125,7 @@ export function CutPanel({ id, count }: { id: string; count: number }) {
   return (
     <NodeToolbar nodeId={id} isVisible={board.single === id && !board.readOnly} position={Position.Bottom} offset={14}>
       <div className={`nodrag nopan flex w-[min(420px,80vw)] items-center gap-3 p-3 ${CARD}`}>
-        <span className="min-w-0 flex-1 text-[12.5px] leading-snug text-[var(--cv-label)]">{count ? t('canvas.cut.how') : t('canvas.cut.waiting')}</span>
+        <span className="min-w-0 flex-1 text-[13px] leading-snug text-[var(--cv-label)]">{count ? t('canvas.cut.how') : t('canvas.cut.waiting')}</span>
         <button type="button" disabled={!count} onClick={() => board.sendToFilm(id)}
           className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[var(--primary)] px-4 text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)] disabled:opacity-30">
           <Clapperboard size={14} />{t('canvas.cut.send')}

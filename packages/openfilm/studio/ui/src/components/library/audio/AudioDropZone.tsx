@@ -31,7 +31,7 @@ interface Refused { name: string; check: AudioCheck }
 
 /** The wave of a file, drawn small: one bar per stretch of it. */
 function Wave({ peaks }: { peaks: number[] }) {
-  if (!peaks.length) return <span className="text-[10.5px] text-[var(--text-faint)]">—</span>;
+  if (!peaks.length) return <span className="text-[11px] text-[var(--text-faint)]">—</span>;
   return (
     <span className="flex h-6 w-24 shrink-0 items-center gap-px" aria-hidden>
       {peaks.map((peak, i) => (
@@ -141,10 +141,10 @@ export function AudioDropZone({ purpose, purposes = PURPOSES, onPurpose, value, 
       {/* what the files are for: the mode says it, the person may say it otherwise */}
       {onPurpose && purposes.length > 1 ? (
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-          <span className="text-[11.5px] font-medium text-[var(--text-faint)]">{t('audioWork.purpose.label')}</span>
+          <span className="text-[12px] font-medium text-[var(--text-faint)]">{t('audioWork.purpose.label')}</span>
           {purposes.map((one) => (
             <button key={one} type="button" aria-pressed={purpose === one} onClick={() => onPurpose(one)}
-              className={`inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] transition ${purpose === one ? 'bg-[var(--bg-pressed)] font-medium text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
+              className={`inline-flex h-6 items-center gap-1 rounded-full px-2 text-[12px] transition ${purpose === one ? 'bg-[var(--bg-pressed)] font-medium text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
               {PURPOSE_ICON[one]}{t(`audioWork.purpose.${one}`)}
             </button>
           ))}
@@ -155,20 +155,20 @@ export function AudioDropZone({ purpose, purposes = PURPOSES, onPurpose, value, 
         onDragOver={(e) => { e.preventDefault(); if (!disabled) setOver(true); }}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => void onDrop(e)}
-        className={`rounded-xl border border-dashed px-3 py-3 transition ${over ? 'border-[var(--accent)] bg-[var(--bg-field)]' : 'border-[var(--border)] bg-[var(--bg-field)]'} ${disabled ? 'opacity-50' : ''}`}
+        className={`rounded-[16px] border border-dashed px-3 py-3 transition ${over ? 'border-[var(--accent)] bg-[var(--bg-field)]' : 'border-[var(--border)] bg-[var(--bg-field)]'} ${disabled ? 'opacity-50' : ''}`}
       >
         <div className="flex items-center gap-2">
           <FileAudio size={15} className="shrink-0 text-[var(--text-muted)]" />
           <span className="min-w-0 flex-1 text-[12px] leading-snug text-[var(--text-muted)]">{t('audioWork.drop.hint')}</span>
           <button type="button" disabled={disabled} onClick={() => picker.current?.click()}
-            className="h-7 shrink-0 rounded-md bg-[var(--bg-pressed)] px-2.5 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50">
+            className="h-7 shrink-0 rounded-[6px] bg-[var(--bg-pressed)] px-2.5 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50">
             {t('audioWork.drop.choose')}
           </button>
           <input ref={picker} type="file" accept={accept} multiple hidden
             onChange={(e) => { void fromComputer(e.target.files); e.target.value = ''; }} />
         </div>
         {/* what this purpose holds a file to, before one is picked */}
-        <div className="mt-1 tabular-nums text-[10.5px] text-[var(--text-faint)]">
+        <div className="mt-1 tabular-nums text-[11px] text-[var(--text-faint)]">
           {limits.minSeconds}–{limits.maxSeconds} s · {sizeText(limits.maxBytes)}
         </div>
 
@@ -176,7 +176,7 @@ export function AudioDropZone({ purpose, purposes = PURPOSES, onPurpose, value, 
         {value.length ? (
           <div className="mt-2.5 flex flex-col gap-1">
             {value.map((file) => (
-              <div key={`${file.name}-${file.path ?? ''}`} className="flex items-center gap-2 rounded-lg bg-[var(--bg-panel)] px-2 py-1.5">
+              <div key={`${file.name}-${file.path ?? ''}`} className="flex items-center gap-2 rounded-[8px] bg-[var(--bg-panel)] px-2 py-1.5">
                 <Wave peaks={file.peaks} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[12px] text-[var(--text)]">{file.name}</span>
@@ -188,7 +188,7 @@ export function AudioDropZone({ purpose, purposes = PURPOSES, onPurpose, value, 
                   </span>
                 </span>
                 <button type="button" onClick={() => remove(file.name)} aria-label={t('audioWork.drop.remove')}
-                  className="shrink-0 rounded-md p-1 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                  className="shrink-0 rounded-[6px] p-1 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                   <X size={13} />
                 </button>
               </div>
@@ -200,7 +200,7 @@ export function AudioDropZone({ purpose, purposes = PURPOSES, onPurpose, value, 
         {refused.length ? (
           <div className="mt-2 flex flex-col gap-1">
             {refused.map((one) => (
-              <div key={one.name} className="text-[11.5px] leading-relaxed text-[var(--err)]">
+              <div key={one.name} className="text-[12px] leading-relaxed text-[var(--err)]">
                 {one.name}: {reasonText(t, one, purpose)}
               </div>
             ))}

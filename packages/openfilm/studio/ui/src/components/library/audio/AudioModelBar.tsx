@@ -202,7 +202,7 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
       <span className="shrink-0 text-[var(--text-faint)]">{t('audioWork.model.label')}</span>
       <button type="button" onClick={() => { setOpen((was) => !was); setQuery(''); }}
         aria-expanded={open} aria-haspopup="dialog" aria-label={t('audioWork.model.choose')} title={t('audioWork.model.choose')}
-        className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-0.5 text-left font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
+        className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-[6px] px-1 py-0.5 text-left font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
         <span className="truncate">{reading ? '…' : (view.name || t('audioWork.model.choose'))}</span>
         <ChevronDown size={12} className="shrink-0 text-[var(--text-faint)]" />
       </button>
@@ -227,7 +227,7 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
       ) : null}
       {reading || ready || !onOpenSettings ? null : (
         <button type="button" onClick={onOpenSettings}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-[var(--accent)] transition hover:bg-[var(--bg-hover)]">
+          className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium text-[var(--accent)] transition hover:bg-[var(--bg-hover)]">
           <Settings2 size={12} />{t('audioWork.model.goSettings')}
         </button>
       )}
@@ -239,10 +239,10 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
         /* At most the bar's own width (a 220px drawer gives about 196px here), and never more than 320px: rows
            truncate instead of pushing the drawer wide. */
         <div role="dialog" aria-label={t('audioWork.model.choose')}
-          className="absolute left-0 top-full z-40 mt-1 w-[320px] max-w-full overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] shadow-lg">
+          className="absolute left-0 top-full z-40 mt-1 w-[320px] max-w-full overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-lg">
           {candidates.length > 5 ? (
             <div className="border-b border-[var(--border)] p-1.5">
-              <div className="flex items-center gap-1.5 rounded-md bg-[var(--bg-field)] px-2">
+              <div className="flex items-center gap-1.5 rounded-[6px] bg-[var(--bg-field)] px-2">
                 <Search size={12} className="shrink-0 text-[var(--text-faint)]" />
                 <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)}
                   placeholder={t('audioWork.model.search')} aria-label={t('audioWork.model.search')}
@@ -253,7 +253,7 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
           <div className="max-h-[240px] overflow-y-auto p-1">
             {shown.length ? shown.map((one) => (
               <button key={one.id} type="button" disabled={saving !== null} onClick={() => void pick(one)}
-                className="flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-[12px] transition hover:bg-[var(--bg-hover)] disabled:cursor-default">
+                className="flex w-full min-w-0 items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-left text-[12px] transition hover:bg-[var(--bg-hover)] disabled:cursor-default">
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ok)]" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[var(--text)]">{one.name}</span>
@@ -263,7 +263,7 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
                   : view.id === one.id ? <Check size={12} className="shrink-0 text-[var(--ok)]" /> : null}
               </button>
             )            ) : (
-              <p className="px-2 py-2 text-[11.5px] leading-relaxed text-[var(--text-faint)]">
+              <p className="px-2 py-2 text-[12px] leading-relaxed text-[var(--text-faint)]">
                 {candidates.length ? t('audioWork.model.empty') : t('audioWork.model.none')}
               </p>
             )}
@@ -275,7 +275,7 @@ export function AudioModelBar({ kind, onOpenSettings }: { kind: LocalKind; onOpe
               <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-faint)]">{t('audioWork.model.aceNeedFolder')}</p>
               {aceMusic.reason ? <p data-ace-folder-reason="" className="mt-0.5 text-[11px] leading-snug text-[var(--text-faint)]">{aceMusic.reason}</p> : null}
               <button type="button" data-ace-folder="" disabled={folderBusy} onClick={() => void chooseAceFolder()}
-                className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1.5 text-[11.5px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:text-[var(--text-faint)]">
+                className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1.5 text-[12px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:text-[var(--text-faint)]">
                 {folderBusy ? '…' : t('audioWork.model.aceFolder')}
               </button>
             </div>

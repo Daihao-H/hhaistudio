@@ -120,7 +120,7 @@ export function PerformanceSection() {
           control={<span className="text-[13px] text-[var(--text-muted)]">{hw?.modelDisk ? `${hw.modelDisk.type} · ${gb(hw.modelDisk.freeGb)} free` : '—'}</span>}
         />
         {hw?.unknown?.length ? (
-          <p className="pt-1 text-[12.5px] leading-relaxed text-[var(--text-faint)]">
+          <p className="pt-1 text-[13px] leading-relaxed text-[var(--text-faint)]">
             {t('settings.performance.unknown')}{hw.unknown.join(', ')}
           </p>
         ) : null}
@@ -183,7 +183,7 @@ export function PerformanceSection() {
                   type="number"
                   value={value}
                   onChange={(e) => setDraft((one) => ({ ...one, [key]: Number(e.target.value) }))}
-                  className="h-8 w-24 rounded-[7px] bg-[var(--bg-field)] px-2 text-[13px] text-[var(--text)] outline-none"
+                  className="h-8 w-24 rounded-[8px] bg-[var(--bg-field)] px-2 text-[13px] text-[var(--text)] outline-none"
                 />
               </label>
             ))}
@@ -193,7 +193,7 @@ export function PerformanceSection() {
         <div className="flex items-center justify-between py-4">
           <div className="min-w-0 flex-1 pr-4">
             {profile?.reasons?.length ? (
-              <ul className="list-disc pl-4 text-[12.5px] leading-relaxed text-[var(--text-faint)]">
+              <ul className="list-disc pl-4 text-[13px] leading-relaxed text-[var(--text-faint)]">
                 {profile.reasons.map((one) => <li key={one.key}>{one.text}</li>)}
               </ul>
             ) : null}
@@ -218,7 +218,7 @@ export function PerformanceSection() {
             )}
           />
           <div className="flex items-center justify-between py-4">
-            <p className="min-w-0 flex-1 pr-4 text-[12.5px] leading-relaxed text-[var(--text-faint)]">
+            <p className="min-w-0 flex-1 pr-4 text-[13px] leading-relaxed text-[var(--text-faint)]">
               {t('settings.performance.previewRestoreHint')}
             </p>
             <SettingsButton variant="quiet" onClick={() => void saveAutoDegrade(!autoDegrade)}>

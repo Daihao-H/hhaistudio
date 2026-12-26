@@ -27,12 +27,12 @@ export function ChartEditorPanel({ spec, problems, editable, onChange }: {
         <ChartStage spec={spec} editable={editable} />
       </Section>
       {!editable ? (
-        <div className="mx-3 rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
+        <div className="mx-3 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
           {t('chart.panel.fixed')}
         </div>
       ) : null}
       {problems.length ? (
-        <div className="mx-3 flex flex-col gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
+        <div className="mx-3 flex flex-col gap-0.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
           <span className="font-medium text-[var(--text)]">{t('chart.panel.problems')}</span>
           {problems.slice(0, 6).map((p, i) => <span key={i} className="min-w-0 break-words opacity-80">{p}</span>)}
         </div>

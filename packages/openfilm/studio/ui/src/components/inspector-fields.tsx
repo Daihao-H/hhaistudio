@@ -28,11 +28,11 @@ import { InspectorEditable, InspectorWorkspaceContext, requestInspectorSection }
 /* ───────────────────────────── skin ───────────────────────────── */
 
 /** A field: light fill, no border; a thin edge on hover, the accent ring on focus. */
-export const FIELD = 'group/field @container relative flex h-[26px] min-w-0 w-full items-center overflow-hidden rounded-[5px] bg-[var(--bg-field)] ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] hover:ring-[var(--border)] focus-within:bg-[var(--bg-panel)] focus-within:ring-[1.5px] focus-within:ring-[var(--accent)]';
+export const FIELD = 'group/field @container relative flex h-[26px] min-w-0 w-full items-center overflow-hidden rounded-[6px] bg-[var(--bg-field)] ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] hover:ring-[var(--border)] focus-within:bg-[var(--bg-panel)] focus-within:ring-[1.5px] focus-within:ring-[var(--accent)]';
 export const INPUT = 'h-[26px] min-w-0 flex-1 border-0 bg-transparent pr-2 text-[11px] text-[var(--text)] outline-none tabular-nums placeholder:text-[var(--text-faint)]';
-const PREFIX = 'flex h-[26px] w-[22px] shrink-0 select-none items-center justify-center text-[10.5px] text-[var(--text-faint)]';
+const PREFIX = 'flex h-[26px] w-[22px] shrink-0 select-none items-center justify-center text-[11px] text-[var(--text-faint)]';
 /** A one-icon button in a header or beside a section title. */
-export const HEAD_BTN = 'flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-40';
+export const HEAD_BTN = 'flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-40';
 export const ICON = 13;
 
 export { MIXED, type Mixed };
@@ -125,7 +125,7 @@ export function Section({
           type="button"
           aria-expanded={expanded}
           onClick={() => setClosed(!closed)}
-          className={`-ml-1 flex h-6 min-w-0 flex-1 items-center gap-0.5 rounded-[4px] pl-0.5 text-left text-[11px] font-semibold transition hover:text-[var(--text)] ${!expanded ? 'text-[var(--text-muted)]' : 'text-[var(--text)]'}`}
+          className={`-ml-1 flex h-6 min-w-0 flex-1 items-center gap-0.5 rounded-[6px] pl-0.5 text-left text-[11px] font-semibold transition hover:text-[var(--text)] ${!expanded ? 'text-[var(--text-muted)]' : 'text-[var(--text)]'}`}
         >
           <ChevronRight size={11} className={`shrink-0 text-[var(--text-faint)] transition-transform ${expanded ? 'rotate-90' : ''}`} />
           <span className="truncate">{title}</span>
@@ -157,7 +157,7 @@ export function Row({ children, cols = 2 }: { children: React.ReactNode; cols?: 
 /** A small heading inside a section, over the fields it names, with its own actions on the right. */
 export function SubLabel({ children, aside }: { children: React.ReactNode; aside?: React.ReactNode }) {
   return (
-    <div className="flex h-5 items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+    <div className="flex h-5 items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
       <span className="truncate">{children}</span>
       {aside ? <span className="flex shrink-0 items-center gap-0.5">{aside}</span> : null}
     </div>
@@ -553,7 +553,7 @@ export function NumField({
           className={`${INPUT} min-w-[56px] pl-0`}
         />
         {unit && raw !== '' && !/[a-z%°×:]$/i.test(raw) ? (
-          <span className={`pointer-events-none ${trailing ? 'pr-0.5' : 'pr-[15px]'} text-[10.5px] text-[var(--text-faint)] @max-[110px]:hidden`}>{unit}</span>
+          <span className={`pointer-events-none ${trailing ? 'pr-0.5' : 'pr-[15px]'} text-[11px] text-[var(--text-faint)] @max-[110px]:hidden`}>{unit}</span>
         ) : null}
         {trailing}
         <span className="absolute right-0 top-0 flex h-full w-[13px] flex-col border-l border-[var(--border)] bg-inherit opacity-0 transition-opacity group-hover/field:opacity-100 group-focus-within/field:opacity-100">
@@ -887,7 +887,7 @@ export function Segmented({
   small?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex h-[26px] w-full items-center gap-0.5 rounded-[5px] bg-[var(--bg-field)] p-px">
+    <div role="radiogroup" aria-label={label} className="flex h-[26px] w-full items-center gap-0.5 rounded-[6px] bg-[var(--bg-field)] p-px">
       {options.map((opt) => {
         const on = opt.value === value;
         const button = (
@@ -898,7 +898,7 @@ export function Segmented({
             aria-checked={on}
             aria-label={opt.title}
             onClick={() => { if (!on) onChange(opt.value); }}
-            className={`flex h-6 min-w-0 flex-1 items-center justify-center truncate rounded-[4px] px-1 font-medium transition ${small ? 'text-[10.5px]' : 'text-[11px]'} ${
+            className={`flex h-6 min-w-0 flex-1 items-center justify-center truncate rounded-[6px] px-1 font-medium transition ${small ? 'text-[11px]' : 'text-[11px]'} ${
               on
                 ? 'bg-[var(--bg-picked)] font-semibold text-[var(--accent)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -1031,7 +1031,7 @@ export function ColorField({
           trigger={(
             <button type="button" aria-label={label} disabled={disabled} className="flex h-[26px] w-[24px] shrink-0 cursor-pointer items-center justify-center disabled:cursor-not-allowed disabled:opacity-40">
               <span
-                className="block h-3.5 w-3.5 rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.12)]"
+                className="block h-3.5 w-3.5 rounded-[6px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.12)]"
                 style={pickerColor
                   ? { background: `linear-gradient(${pickerColor}, ${pickerColor}), repeating-conic-gradient(#d5d5d5 0 25%, #fff 0 50%) 0 0 / 6px 6px` }
                   : { backgroundImage: 'repeating-conic-gradient(#d5d5d5 0 25%, #fff 0 50%)', backgroundSize: '6px 6px' }}
@@ -1071,7 +1071,7 @@ export function ColorField({
           }}
           className={`${INPUT} font-mono text-[11px] uppercase disabled:cursor-not-allowed disabled:opacity-40`}
         />
-        {alpha != null ? <span className="pointer-events-none pr-2 text-[10.5px] tabular-nums text-[var(--text-muted)]">{alpha}%</span> : null}
+        {alpha != null ? <span className="pointer-events-none pr-2 text-[11px] tabular-nums text-[var(--text-muted)]">{alpha}%</span> : null}
       </div>
     </Tooltip>
   );

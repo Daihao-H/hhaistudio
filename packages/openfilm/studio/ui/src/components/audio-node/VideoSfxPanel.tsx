@@ -24,7 +24,7 @@ const PANEL_Z = 10057;
 const PANEL_W = 320;
 
 const FIELD = 'w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:border-[var(--accent)]';
-const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] px-2 text-[11.5px] text-[var(--text)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40';
+const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] px-2 text-[12px] text-[var(--text)] transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40';
 
 export interface VideoSfxPanelProps {
   anchor: VideoSfxAnchor | null;
@@ -120,18 +120,18 @@ export function VideoSfxPanel(props: VideoSfxPanelProps) {
       aria-label={t('videoSfx.title')}
       data-video-sfx-panel=""
       style={{ left: place.left, top: place.top, width: PANEL_W, zIndex: PANEL_Z }}
-      className="fixed flex max-h-[80vh] flex-col overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-raised)]/95 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-[20px]"
+      className="fixed flex max-h-[80vh] flex-col overflow-hidden rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)]/95 shadow-[0_10px_30px_rgba(0,0,0,0.45)] backdrop-blur-[20px]"
     >
       <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2">
         <AudioWaveform size={14} className="text-[var(--accent)]" aria-hidden />
         <span className="text-[12px] font-medium text-[var(--text)]">{t('videoSfx.title')}</span>
-        <span className="ml-auto rounded-full bg-[var(--bg-field)] px-1.5 py-[1px] text-[10.5px] text-[var(--text-muted)]">{phaseWord}</span>
+        <span className="ml-auto rounded-full bg-[var(--bg-field)] px-1.5 py-[1px] text-[11px] text-[var(--text-muted)]">{phaseWord}</span>
         <button
           type="button"
           onClick={onClose}
           aria-label={t('videoSfx.close')}
           title={t('videoSfx.close')}
-          className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+          className="flex h-5 w-5 items-center justify-center rounded-[6px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
         >
           <X size={13} />
         </button>
@@ -139,7 +139,7 @@ export function VideoSfxPanel(props: VideoSfxPanelProps) {
 
       <div className="flex flex-col gap-2.5 overflow-y-auto px-3 py-2.5">
         {!ok ? (
-          <p className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+          <p className="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
             <TriangleAlert size={12} className="text-[var(--warn)]" aria-hidden />
             {t('videoSfx.noPicture')}
           </p>
@@ -153,8 +153,8 @@ export function VideoSfxPanel(props: VideoSfxPanelProps) {
                 ) : null}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[11.5px] text-[var(--text)]">{pictureTitle || t('videoSfx.range')}</div>
-                <div className="mt-0.5 font-mono text-[11.5px] text-[var(--text-muted)]">
+                <div className="truncate text-[12px] text-[var(--text)]">{pictureTitle || t('videoSfx.range')}</div>
+                <div className="mt-0.5 font-mono text-[12px] text-[var(--text-muted)]">
                   {formatTimecode(ok.fromMs)} → {formatTimecode(ok.toMs)}
                 </div>
                 <div className="text-[11px] text-[var(--text-faint)]">
@@ -165,7 +165,7 @@ export function VideoSfxPanel(props: VideoSfxPanelProps) {
 
             {/* 这一段是怎么来的：入出点 / 选中的画面 / 播放头所在画面 */}
             <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-              <span className="rounded-[4px] bg-[var(--bg-field)] px-1.5 py-[1px]">{t('videoSfx.source.' + ok.source)}</span>
+              <span className="rounded-[6px] bg-[var(--bg-field)] px-1.5 py-[1px]">{t('videoSfx.source.' + ok.source)}</span>
               {ok.proposed ? <span className="text-[var(--warn)]">{t('videoSfx.proposed')}</span> : null}
             </div>
 
@@ -180,7 +180,7 @@ export function VideoSfxPanel(props: VideoSfxPanelProps) {
                   value={Math.round(ok.fromMs / 100) / 10}
                   onChange={onStart('from')}
                   aria-label={t('videoSfx.from')}
-                  className="w-[70px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-field)] px-1 py-[2px] font-mono text-[11px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                  className="w-[70px] rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-1 py-[2px] font-mono text-[11px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
                 />
               </label>
               <label className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
@@ -192,7 +192,7 @@ export function VideoSfxPanel(props: VideoSfxPanelProps) {
                   value={Math.round(ok.toMs / 100) / 10}
                   onChange={onStart('to')}
                   aria-label={t('videoSfx.to')}
-                  className="w-[70px] rounded-[5px] border border-[var(--border)] bg-[var(--bg-field)] px-1 py-[2px] font-mono text-[11px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                  className="w-[70px] rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-1 py-[2px] font-mono text-[11px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
                 />
               </label>
             </div>
@@ -211,7 +211,7 @@ export function VideoSfxPanel(props: VideoSfxPanelProps) {
             </label>
 
             {/* 送到哪里、要花钱：说在前面 */}
-            <p className="flex items-start gap-1.5 rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5 text-[10.5px] leading-[1.5] text-[var(--text-muted)]">
+            <p className="flex items-start gap-1.5 rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5 text-[11px] leading-[1.5] text-[var(--text-muted)]">
               <TriangleAlert size={11} className="mt-[2px] shrink-0 text-[var(--warn)]" aria-hidden />
               {t('videoSfx.cost')}
             </p>
@@ -258,19 +258,19 @@ export function VideoSfxPanel(props: VideoSfxPanelProps) {
         ) : null}
 
         {result ? (
-          <p className="text-[10.5px] text-[var(--text-faint)]">
+          <p className="text-[11px] text-[var(--text-faint)]">
             {t('videoSfx.model')} {result.model} · {result.path}
           </p>
         ) : null}
 
         {requestId ? (
-          <p className="break-all text-[10.5px] text-[var(--text-faint)]">
+          <p className="break-all text-[11px] text-[var(--text-faint)]">
             {t('videoSfx.requestId')} {requestId}
           </p>
         ) : null}
 
         {staleCount > 0 ? (
-          <p className="flex items-start gap-1.5 text-[10.5px] text-[var(--warn)]">
+          <p className="flex items-start gap-1.5 text-[11px] text-[var(--warn)]">
             <TriangleAlert size={11} className="mt-[1px] shrink-0" aria-hidden />
             {t('videoSfx.stale').replace('{n}', String(staleCount))}
           </p>

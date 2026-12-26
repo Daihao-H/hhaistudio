@@ -55,7 +55,7 @@ export function VersionVideoPreview({ projectId, commit }: { projectId: string; 
         <button
           type="button"
           onClick={() => setAttempt((n) => n + 1)}
-          className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-[12px]"
+          className="rounded-[8px] border border-[var(--border)] px-3 py-1.5 text-[12px]"
         >
           {t('versions.retry')}
         </button>
@@ -154,7 +154,7 @@ function SnapshotPlayer({ snapshot }: { snapshot: VersionPreview }) {
           disabled={!duration || !!error}
           onClick={toggle}
           aria-label={t(playing ? 'versions.pause' : 'versions.play')}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-40"
         >
           {playing ? <Pause size={16} /> : <Play size={16} />}
         </button>
@@ -179,7 +179,7 @@ function SnapshotPlayer({ snapshot }: { snapshot: VersionPreview }) {
             player.setMuted(!muted);
             setMuted(!muted);
           }}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
         >
           {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
         </button>

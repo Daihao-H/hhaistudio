@@ -51,8 +51,8 @@ export function ScreencastZoomDialog({ open, rows, durationS, onApply, onCancel 
     <div data-screencast-zoom-backdrop className="fixed inset-0 z-[330] flex items-center justify-center bg-black/40"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
       <div role="dialog" aria-modal="true" aria-label={t('timeline.zoomDialog.title')} data-screencast-zoom-dialog
-        className="w-[min(680px,calc(100vw-32px))] rounded-[10px] border border-[var(--border)] bg-[var(--bg-panel)] p-4 shadow-2xl">
-        <h2 className="text-[14px] font-semibold text-[var(--text)]">{t('timeline.zoomDialog.title')}</h2>
+        className="w-[min(680px,calc(100vw-32px))] rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] p-4 shadow-2xl">
+        <h2 className="text-[13px] font-semibold text-[var(--text)]">{t('timeline.zoomDialog.title')}</h2>
         <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--text-muted)]">{t('timeline.zoomDialog.hint')}</p>
 
         <div className="mt-3 max-h-[min(46vh,360px)] overflow-auto">
@@ -93,7 +93,7 @@ export function ScreencastZoomDialog({ open, rows, durationS, onApply, onCancel 
                     </td>
                     <td>
                       <button type="button" onClick={() => remove(index)} data-screencast-zoom-remove={index}
-                        className="rounded-[6px] px-2 py-1 text-[11.5px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                        className="rounded-[6px] px-2 py-1 text-[12px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
                         {t('timeline.zoomDialog.remove')}
                       </button>
                     </td>
@@ -110,16 +110,16 @@ export function ScreencastZoomDialog({ open, rows, durationS, onApply, onCancel 
 
         <div className="mt-3 flex items-center justify-between">
           <button type="button" onClick={add} data-screencast-zoom-add
-            className="rounded-[7px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 py-1.5 text-[12px] text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+            className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 py-1.5 text-[12px] text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
             {t('timeline.zoomDialog.add')}
           </button>
           <div className="flex items-center gap-2">
             <button type="button" onClick={onCancel} data-screencast-zoom-cancel
-              className="rounded-[7px] px-3 py-1.5 text-[12.5px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+              className="rounded-[8px] px-3 py-1.5 text-[13px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
               {t('timeline.zoomDialog.cancel')}
             </button>
             <button type="button" onClick={() => onApply(draft)} data-screencast-zoom-apply
-              className="rounded-[7px] bg-[var(--accent)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-text,white)] outline-none transition hover:brightness-110 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+              className="rounded-[8px] bg-[var(--accent)] px-3 py-1.5 text-[13px] font-medium text-[var(--accent-text,white)] outline-none transition hover:brightness-110 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
               {t('timeline.zoomDialog.apply')}
             </button>
           </div>

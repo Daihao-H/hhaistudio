@@ -300,7 +300,7 @@ function MenuPanel({
               {entry.note ? (
                 <span className="flex min-w-0 max-w-[260px] flex-1 flex-col">
                   <span className="truncate">{entry.label}</span>
-                  <span className="mt-0.5 whitespace-normal text-[11.5px] leading-snug text-[var(--text-faint)]">{entry.note}</span>
+                  <span className="mt-0.5 whitespace-normal text-[12px] leading-snug text-[var(--text-faint)]">{entry.note}</span>
                 </span>
               ) : (
                 <span className="min-w-0 flex-1 truncate">{entry.label}</span>

@@ -179,7 +179,7 @@ export function FontFamilyPicker({
           {current ? <Check size={12} className="text-[var(--accent)]" aria-hidden /> : null}
         </span>
         <span
-          className={`min-w-0 flex-1 truncate text-[14px] ${row.elsewhere ? 'text-[var(--text-muted)]' : 'text-[var(--text)]'}`}
+          className={`min-w-0 flex-1 truncate text-[13px] ${row.elsewhere ? 'text-[var(--text-muted)]' : 'text-[var(--text)]'}`}
           style={{ fontFamily: rowFontFamily(row) }}
         >
           {row.family}
@@ -262,7 +262,7 @@ export function FontFamilyPicker({
               ) : null}
               {sections.map((s) => (
                 <div key={s.id} role="group" aria-label={t(SECTION_LABEL[s.id])}>
-                  <div className="px-2.5 pb-0.5 pt-1.5 text-[10.5px] font-medium text-[var(--text-faint)]">{t(SECTION_LABEL[s.id])}</div>
+                  <div className="px-2.5 pb-0.5 pt-1.5 text-[11px] font-medium text-[var(--text-faint)]">{t(SECTION_LABEL[s.id])}</div>
                   {s.rows.map((row) => rowOf(row, s.id))}
                 </div>
               ))}

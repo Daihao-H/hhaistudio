@@ -38,7 +38,7 @@ export function ProjectTitle({ name, editing, draft, onDraft, onRename, onCommit
       }
     }}
     style={tab ? undefined : { width: 'calc(100% - 20px)' }}
-    className={tab ? tabStyles.rename : `${TITLE} absolute left-0 top-0 rounded bg-transparent py-[3px] outline-none selection:bg-[var(--text-selection)]`} /> : null;
+    className={tab ? tabStyles.rename : `${TITLE} absolute left-0 top-0 rounded-[6px] bg-transparent py-[3px] outline-none selection:bg-[var(--text-selection)]`} /> : null;
 
   if (tab) return <div data-project-title className="relative flex min-w-0 flex-1 self-stretch">
     <button data-project-title-name type="button" role="tab" aria-selected="true" aria-label={label} aria-hidden={editing || undefined} tabIndex={editing ? -1 : 0}
@@ -53,12 +53,12 @@ export function ProjectTitle({ name, editing, draft, onDraft, onRename, onCommit
 
   return <div data-project-title className="relative inline-flex min-w-0 max-w-[28ch]">
     <ProjectCard name={name} facts={facts} actions={actions} onAll={onAll} disabled={editing}
-      trigger={(popup, activity) => <div aria-hidden={editing || undefined} className={`flex h-[26px] min-w-0 max-w-[28ch] items-center rounded-md transition-colors hover:bg-[var(--bg-hover)] ${editing ? 'invisible' : ''}`}>
+      trigger={(popup, activity) => <div aria-hidden={editing || undefined} className={`flex h-[26px] min-w-0 max-w-[28ch] items-center rounded-[6px] transition-colors hover:bg-[var(--bg-hover)] ${editing ? 'invisible' : ''}`}>
         <button data-project-title-name type="button" aria-label={t('switcher.label')} title={label} aria-haspopup="dialog" aria-expanded={popup.open && !editing} tabIndex={editing ? -1 : undefined}
           onClick={event => { event.stopPropagation(); popup.toggle(); }}
           onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); popup.dismiss(); onRename(); }}
           onKeyDown={event => { if (event.key === 'F2') { event.preventDefault(); popup.dismiss(); onRename(); } }}
-          className={`${TITLE} flex min-w-0 items-center gap-1.5 rounded py-[3px] outline-none hover:text-[var(--text)] focus-visible:shadow-[inset_0_0_0_1px_var(--accent)]`}>
+          className={`${TITLE} flex min-w-0 items-center gap-1.5 rounded-[6px] py-[3px] outline-none hover:text-[var(--text)] focus-visible:shadow-[inset_0_0_0_1px_var(--accent)]`}>
           <span className="min-w-0 truncate">{label}</span><span data-project-title-arrow className="flex shrink-0 items-center text-[var(--text-faint)]"><ChevronDown size={13} /></span>
         </button>
         {activity ? <span aria-label={t(`switcher.${activity}`)} className={`pointer-events-none absolute left-full top-1/2 ml-1 h-1.5 w-1.5 -translate-y-1/2 rounded-full ${activity === 'asking' ? 'bg-[#e8a23a]' : 'status-breathe bg-[var(--text-muted)]'}`} /> : null}

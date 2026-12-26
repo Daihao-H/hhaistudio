@@ -577,7 +577,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
             <button type="button" data-screen-record="" data-screen-record-state="unavailable"
               aria-label={t('screenRecord.unavailable')} aria-haspopup="dialog" aria-expanded={whyOpen}
               onClick={() => setWhyOpen((was) => !was)}
-              className="flex h-[26px] w-[26px] shrink-0 cursor-help items-center justify-center rounded-md text-[12px] font-medium text-[var(--text-faint)] outline-none min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2"
+              className="flex h-[26px] w-[26px] shrink-0 cursor-help items-center justify-center rounded-[6px] text-[12px] font-medium text-[var(--text-faint)] outline-none min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2"
               style={{ color: 'var(--text-faint)' }}>
               <Video size={13} />
               <span className="hidden min-[1100px]:inline">{t('screenRecord.unavailable')}</span>
@@ -588,12 +588,12 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
           <>
             <div className="fixed inset-0 z-[10190]" onMouseDown={() => setWhyOpen(false)} />
             <div data-screen-record-why="" role="dialog" aria-label={t('screenRecord.unavailable')}
-              className="fixed left-1/2 top-1/2 z-[10200] w-[340px] max-w-[calc(100vw-16px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)]">
+              className="fixed left-1/2 top-1/2 z-[10200] w-[340px] max-w-[calc(100vw-16px)] -translate-x-1/2 -translate-y-1/2 rounded-[16px] border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)]">
               <p className="font-semibold text-[var(--text)]">{t('screenRecord.unavailable')}</p>
               <p data-screen-record-why-text="" className="mt-1.5 leading-relaxed text-[var(--text-muted)]">{t(screenRecordWhyKey(why))}</p>
               <p className="mt-1.5 leading-relaxed text-[var(--text-faint)]">{t('screenRecord.whyWhatToDo')}</p>
               <button type="button" data-screen-record-why-close="" onClick={() => setWhyOpen(false)}
-                className="mt-2.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)]">
+                className="mt-2.5 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)]">
                 {t('screenRecord.close')}
               </button>
             </div>
@@ -607,7 +607,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
   if (phase === 'recording') {
     return (
       <div data-screen-record="" data-screen-record-state="recording" data-screen-record-paused={paused ? '' : undefined}
-        className={`flex h-[26px] shrink-0 items-center gap-1.5 rounded-md pl-2 pr-1 ${paused
+        className={`flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] pl-2 pr-1 ${paused
           ? 'bg-[color-mix(in_srgb,var(--warn)_16%,transparent)]'
           : 'bg-[color-mix(in_srgb,var(--err)_14%,transparent)]'}`}>
         <span className={`h-2 w-2 shrink-0 rounded-full ${paused ? 'bg-[var(--warn)]' : 'animate-pulse bg-[var(--err)]'}`} aria-hidden />
@@ -617,7 +617,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
           <Tooltip side="bottom" label={t(paused ? 'screenRecord.resume' : 'screenRecord.pause')}>
             <button type="button" data-screen-record-pause="" onClick={() => void togglePause()} onMouseDown={(e) => e.preventDefault()}
               aria-label={t(paused ? 'screenRecord.resume' : 'screenRecord.pause')} aria-pressed={paused}
-              className={`flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-semibold outline-none hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10 ${paused ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}>
+              className={`flex h-[22px] shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[11px] font-semibold outline-none hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10 ${paused ? 'text-[var(--warn)]' : 'text-[var(--text-muted)]'}`}>
               {paused ? <Play size={9} fill="currentColor" /> : <Pause size={9} fill="currentColor" />}
               <span className="hidden min-[1240px]:inline">{t(paused ? 'screenRecord.resume' : 'screenRecord.pause')}</span>
             </button>
@@ -626,7 +626,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
         <Tooltip side="bottom" label={t('screenRecord.stop')}>
           <button type="button" data-screen-record-stop="" onClick={() => void stop()} onMouseDown={(e) => e.preventDefault()}
             aria-label={t('screenRecord.stop')}
-            className="flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-semibold text-[var(--err)] outline-none hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10">
+            className="flex h-[22px] shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[11px] font-semibold text-[var(--err)] outline-none hover:bg-black/5 focus-visible:ring-1 focus-visible:ring-[var(--accent)] dark:hover:bg-white/10">
             <Square size={9} fill="currentColor" />
             <span className="hidden min-[1100px]:inline">{t('screenRecord.stop')}</span>
           </button>
@@ -657,7 +657,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
           <button type="button" data-screen-record="" data-screen-record-state={phase} aria-disabled={busy || undefined}
             aria-haspopup="dialog" aria-expanded={open}
             aria-label={label} onClick={() => { if (!busy) { if (open) closePanel(); else openPanel(); } }} onMouseDown={(e) => e.preventDefault()}
-            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[12px] font-medium text-[var(--text-muted)] outline-none transition focus-visible:ring-1 focus-visible:ring-[var(--accent)] min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2 ${busy ? 'cursor-default' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
+            className={`flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] text-[12px] font-medium text-[var(--text-muted)] outline-none transition focus-visible:ring-1 focus-visible:ring-[var(--accent)] min-[1100px]:w-auto min-[1100px]:justify-start min-[1100px]:gap-1.5 min-[1100px]:px-2 ${busy ? 'cursor-default' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
             {busy ? <Loader2 size={13} className="animate-spin" /> : <Video size={13} />}
             <span className="hidden min-[1100px]:inline">{label}</span>
           </button>
@@ -667,43 +667,43 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
         <>
           <div className="fixed inset-0 z-[10190]" onMouseDown={closePanel} />
           <div ref={panelRef} data-screen-record-panel="" role="dialog" aria-label={t('screenRecord.options')}
-            className="fixed z-[10200] w-[320px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)]"
+            className="fixed z-[10200] w-[320px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-[16px] border border-[var(--border-strong)] bg-[var(--bg-topbar-popover)] p-3 text-[12px] shadow-[0_18px_48px_rgba(0,0,0,0.35)]"
             style={{ left: shown.left, top: shown.top, maxHeight: shown.maxHeight }}>
             <div className="mb-2 flex items-center justify-between">
               <span className="font-semibold text-[var(--text)]">{t('screenRecord.options')}</span>
             </div>
             {/* 录完的下一步：已进素材夹，这一支可以直接落条，镜头跟随与聚光灯一起写进去（一次撤销就全退） */}
             {pending ? (
-              <div data-record-pending="" className="mb-2 rounded-lg border border-[var(--border)] bg-[var(--bg-field)] p-2">
-                <p className="truncate text-[11.5px] font-medium text-[var(--text)]" title={pending.path}>
+              <div data-record-pending="" className="mb-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] p-2">
+                <p className="truncate text-[12px] font-medium text-[var(--text)]" title={pending.path}>
                   {t('screenRecord.afterSaved')} · {pending.path.split(/[\\/]/).pop()}
                 </p>
                 {onPlace ? (
                   <div className="mt-1.5 flex gap-1">
                     <button type="button" data-record-place="" onClick={() => void place()} disabled={placing}
-                      className="flex-1 rounded-md bg-[var(--accent)] px-2 py-1 text-[11.5px] font-semibold text-white outline-none transition hover:opacity-90 disabled:opacity-60">
+                      className="flex-1 rounded-[6px] bg-[var(--accent)] px-2 py-1 text-[12px] font-semibold text-white outline-none transition hover:opacity-90 disabled:opacity-60">
                       {placing ? t('screenRecord.placing') : t('screenRecord.place')}
                     </button>
                     <button type="button" data-record-pending-close="" onClick={() => setPending(null)}
-                      className="rounded-md border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-1 text-[11.5px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)]">
+                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-1 text-[12px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)]">
                       {t('screenRecord.close')}
                     </button>
                   </div>
                 ) : null}
               </div>
             ) : null}
-            <div className="flex gap-1 rounded-lg bg-[var(--bg-field)] p-0.5" role="group" aria-label={t('screenRecord.options')}>
+            <div className="flex gap-1 rounded-[8px] bg-[var(--bg-field)] p-0.5" role="group" aria-label={t('screenRecord.options')}>
               {([['screen', 'modeScreen'], ['area', 'modeArea'], ['window', 'modeWindow']] as const).map(([id, word]) => (
                 <button key={id} type="button" data-record-mode={id} aria-pressed={mode === id}
                   onClick={() => { setMode(id); setPanelNote(''); }}
-                  className={`flex-1 rounded-[6px] px-2 py-1 text-[11.5px] font-medium outline-none transition ${mode === id ? 'bg-[var(--bg-raised)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+                  className={`flex-1 rounded-[6px] px-2 py-1 text-[12px] font-medium outline-none transition ${mode === id ? 'bg-[var(--bg-raised)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
                   {t(`screenRecord.${word}`)}
                 </button>
               ))}
             </div>
 
             {mode === 'screen' ? (
-              <div data-record-scope-box="" className="mt-2.5 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-field)] p-1.5">
+              <div data-record-scope-box="" className="mt-2.5 space-y-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] p-1.5">
                 {/* 屏幕模式录的是"所有屏的并集"（不给 region，Worker 录整块虚拟桌面——实测两块 2560×1440 出 5120×1440）。
                     这块说明就是它的全部 UI：录多大、几块屏，超上限就直说。 */}
                 <p className="text-[11px] text-[var(--text-muted)]">{t('screenRecord.scopeTitle')}</p>
@@ -717,7 +717,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
                 {scope?.over ? (
                   <p data-record-scope-over="" className="text-[11px] leading-snug text-[var(--err)]">{t('screenRecord.scopeOver')}</p>
                 ) : (
-                  <p className="text-[10.5px] leading-snug text-[var(--text-faint)]">{t('screenRecord.scopeHint')}</p>
+                  <p className="text-[11px] leading-snug text-[var(--text-faint)]">{t('screenRecord.scopeHint')}</p>
                 )}
               </div>
             ) : null}
@@ -728,16 +728,16 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
                 {bridge?.pickRegion ? (
                   <div className="space-y-1">
                     <button type="button" data-record-pick-desktop="" onClick={() => void pickOnDesktop()}
-                      className="w-full rounded-md bg-[var(--accent)] px-2 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90">
+                      className="w-full rounded-[6px] bg-[var(--accent)] px-2 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90">
                       {region ? t('screenRecord.pickDesktopAgain') : t('screenRecord.pickDesktop')}
                     </button>
-                    <p className="text-[10.5px] leading-snug text-[var(--text-faint)]">{t('screenRecord.pickDesktopHint')}</p>
+                    <p className="text-[11px] leading-snug text-[var(--text-faint)]">{t('screenRecord.pickDesktopHint')}</p>
                   </div>
                 ) : null}
                 <label className="block text-[11px] text-[var(--text-muted)]">
                   {t('screenRecord.display')}
                   <select data-record-display="" value={displayId} onChange={(e) => chooseDisplay(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] text-[var(--text)] outline-none">
+                    className="mt-1 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] text-[var(--text)] outline-none">
                     {(displays ?? []).map((display) => (
                       <option key={display.id} value={display.id}>
                         {display.label ? `${display.label} · ${display.width} × ${display.height}` : `${t('screenRecord.display')} ${display.index} · ${display.width} × ${display.height}`}
@@ -746,39 +746,39 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
                   </select>
                 </label>
                 <button type="button" data-record-pick="" onClick={() => void pickArea()} disabled={!displayId}
-                  className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1.5 text-[12px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:text-[var(--text-faint)]">
+                  className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1.5 text-[12px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:text-[var(--text-faint)]">
                   {region ? t('screenRecord.pickAgain') : t('screenRecord.pickArea')}
                 </button>
                 {/* why the drag is not the way here (no picture of the screen, no screen listed): said once, and the
                     typed size below still records exactly the area asked for */}
                 {dragNote ? <p data-record-drag-note="" className="text-[11px] leading-snug text-[var(--text-muted)]">{dragNote}</p> : null}
                 {/* the same area, typed in: physical pixels, no picture needed — a drag cannot say "1920 × 1080" */}
-                <div className="rounded-md border border-[var(--border)] bg-[var(--bg-field)] p-1.5">
+                <div className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] p-1.5">
                   <p className="mb-1 text-[11px] text-[var(--text-muted)]">{t('screenRecord.sizeTitle')}</p>
                   <div className="grid grid-cols-4 gap-1">
                     {([['x', 'regionX'], ['y', 'regionY'], ['w', 'regionW'], ['h', 'regionH']] as const).map(([field, word]) => (
-                      <label key={field} className="block min-w-0 text-[10.5px] text-[var(--text-faint)]">
+                      <label key={field} className="block min-w-0 text-[11px] text-[var(--text-faint)]">
                         {t(`screenRecord.${word}`)}
                         <input data-record-size={field} inputMode="numeric" aria-label={t(`screenRecord.${word}`)} value={boxes[field]}
                           onChange={(e) => setBoxes((was) => ({ ...was, [field]: e.target.value }))}
-                          className="mt-0.5 w-full min-w-0 rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-1 py-0.5 text-[11.5px] tabular-nums text-[var(--text)] outline-none focus-visible:border-[var(--accent)]" />
+                          className="mt-0.5 w-full min-w-0 rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] px-1 py-0.5 text-[12px] tabular-nums text-[var(--text)] outline-none focus-visible:border-[var(--accent)]" />
                       </label>
                     ))}
                   </div>
                   <div className="mt-1.5 flex flex-wrap gap-1">
                     {RECORD_SIZE_PRESETS.map((size) => (
                       <button key={`${size.w}x${size.h}`} type="button" data-record-preset={`${size.w}x${size.h}`} onClick={() => applyPreset(size)}
-                        className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                        className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[11px] tabular-nums text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                         {size.w} × {size.h}
                       </button>
                     ))}
                     <button type="button" data-record-preset="half" onClick={() => applyPreset('half')}
-                      className="rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                      className="rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                       {t('screenRecord.presetHalf')}
                     </button>
                   </div>
                   <button type="button" data-record-size-apply="" onClick={applySize}
-                    className="mt-1.5 w-full rounded-[5px] border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-1 text-[11.5px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)]">
+                    className="mt-1.5 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-panel)] px-2 py-1 text-[12px] font-medium text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)]">
                     {t('screenRecord.sizeApply')}
                   </button>
                   {sizeNote ? <p data-record-size-note="" className="mt-1 text-[11px] leading-snug text-[var(--err)]">{sizeNote}</p> : null}
@@ -793,7 +793,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
               <div className="mt-2.5 space-y-2">
                 {windows && windows.ok ? (windowList.length ? (
                   <select data-record-window="" value={windowId} onChange={(e) => { setWindowId(e.target.value); setPanelNote(''); }}
-                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] text-[var(--text)] outline-none">
+                    className="w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1 text-[12px] text-[var(--text)] outline-none">
                     <option value="">{t('screenRecord.windowNone')}</option>
                     {windowList.map((one) => <option key={one.id} value={one.id}>{one.title}</option>)}
                   </select>
@@ -810,62 +810,62 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
             ) : null}
 
             {/* 录前设置：只摆真能生效的项。码率不在这里，因为录制阶段拿的是原始画质（见 lib/screen-record.ts） */}
-            <div data-record-settings="" className="mt-2.5 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-field)] p-1.5">
+            <div data-record-settings="" className="mt-2.5 space-y-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] p-1.5">
               <p className="text-[11px] font-medium text-[var(--text-muted)]">{t('screenRecord.settings')}</p>
               <div className="grid grid-cols-2 gap-1.5">
-                <label className="block text-[10.5px] text-[var(--text-faint)]">
+                <label className="block text-[11px] text-[var(--text-faint)]">
                   {t('screenRecord.fps')}
                   <select data-record-fps="" value={String(settings.fps)}
                     onChange={(e) => setSettings((was) => ({ ...was, fps: Number(e.target.value) as RecordSettings['fps'] }))}
-                    className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[11.5px] text-[var(--text)] outline-none">
+                    className="mt-0.5 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[12px] text-[var(--text)] outline-none">
                     {RECORD_FPS_CHOICES.map((one) => <option key={one} value={String(one)}>{one} fps</option>)}
                   </select>
                 </label>
-                <label className="block text-[10.5px] text-[var(--text-faint)]">
+                <label className="block text-[11px] text-[var(--text-faint)]">
                   {t('screenRecord.countdown')}
                   <select data-record-countdown="" value={String(settings.countdown)}
                     onChange={(e) => setSettings((was) => ({ ...was, countdown: Number(e.target.value) }))}
-                    className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[11.5px] text-[var(--text)] outline-none">
+                    className="mt-0.5 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[12px] text-[var(--text)] outline-none">
                     {RECORD_COUNTDOWNS.map((one) => <option key={one} value={String(one)}>{one === 0 ? t('screenRecord.countdownNone') : `${one}s`}</option>)}
                   </select>
                 </label>
               </div>
-              <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
+              <label className="flex items-center gap-1.5 text-[12px] text-[var(--text)]">
                 <input type="checkbox" data-record-microphone="" checked={settings.microphone}
                   onChange={(e) => setSettings((was) => ({ ...was, microphone: e.target.checked }))}
                   className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" />
                 {t('screenRecord.microphone')}
               </label>
-              <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
+              <label className="flex items-center gap-1.5 text-[12px] text-[var(--text)]">
                 <input type="checkbox" data-record-cursor="" checked={settings.cursor}
                   onChange={(e) => setSettings((was) => ({ ...was, cursor: e.target.checked }))}
                   className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" />
                 {t('screenRecord.cursor')}
               </label>
               {/* 降噪与水印不归 Worker 管，是录完之后由 app 的 ffmpeg 跑一遍（见 lib/screen-record.ts 的 denoise/watermark） */}
-              <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
+              <label className="flex items-center gap-1.5 text-[12px] text-[var(--text)]">
                 <input type="checkbox" data-record-denoise="" checked={settings.denoise}
                   onChange={(e) => setSettings((was) => ({ ...was, denoise: e.target.checked }))}
                   className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" />
                 {t('screenRecord.denoise')}
               </label>
-              <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text)]">
+              <label className="flex items-center gap-1.5 text-[12px] text-[var(--text)]">
                 <input type="checkbox" data-record-watermark="" checked={settings.watermark}
                   onChange={(e) => setSettings((was) => ({ ...was, watermark: e.target.checked }))}
                   className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]" />
                 {t('screenRecord.watermark')}
               </label>
               {/* 摄像头画中画：录的时候另录一条人像，录完叠到右下角（app 的 ffmpeg 做，Worker 不认摄像头） */}
-              <label className="block text-[10.5px] text-[var(--text-faint)]">
+              <label className="block text-[11px] text-[var(--text-faint)]">
                 {t('screenRecord.camera')}
                 <select data-record-camera="" value={settings.camera} disabled={!cameras?.length}
                   onChange={(e) => setSettings((was) => ({ ...was, camera: e.target.value }))}
-                  className="mt-0.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[11.5px] text-[var(--text)] outline-none disabled:cursor-not-allowed disabled:opacity-50">
+                  className="mt-0.5 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1 text-[12px] text-[var(--text)] outline-none disabled:cursor-not-allowed disabled:opacity-50">
                   <option value="">{cameras?.length ? t('screenRecord.cameraOff') : t('screenRecord.cameraNone')}</option>
                   {(cameras ?? []).map((one) => <option key={one} value={one}>{one}</option>)}
                 </select>
               </label>
-              <p className="text-[10.5px] leading-snug text-[var(--text-faint)]">{t('screenRecord.qualityNote')}</p>
+              <p className="text-[11px] leading-snug text-[var(--text-faint)]">{t('screenRecord.qualityNote')}</p>
             </div>
 
             <label className="mt-2.5 flex items-start gap-2">
@@ -883,7 +883,7 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
             {panelNote ? <p data-record-note="" className="mt-2 text-[11px] text-[var(--err)]">{panelNote}</p> : null}
 
             <button type="button" data-record-start="" onClick={() => void start()} disabled={busy || !ready}
-              className="mt-3 w-full rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              className="mt-3 w-full rounded-[6px] bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
               {t('screenRecord.startNow')}
             </button>
             <p data-record-hotkey="" className="mt-1.5 text-center text-[11px] text-[var(--fg-muted)]">{t('screenRecord.hotkeyHint')}</p>
@@ -928,11 +928,11 @@ export function ScreenRecordButton({ bridge, onSave, onPlace, onProblem }: Scree
           {pickNote ? <p data-record-note="" className="text-[11px] text-[var(--err)]">{pickNote}</p> : null}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => { setPicking(false); setShot(null); setDrag(null); setPickNote(''); }}
-              className="rounded-md px-3 py-1.5 text-[12px] font-medium text-white/80 outline-none hover:text-white">
+              className="rounded-[6px] px-3 py-1.5 text-[12px] font-medium text-white/80 outline-none hover:text-white">
               {t('screenRecord.cancel')}
             </button>
             <button type="button" data-record-area-use="" onClick={confirmArea} disabled={!drag}
-              className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              className="rounded-[6px] bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-white outline-none transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
               {t('screenRecord.areaUse')}
             </button>
           </div>

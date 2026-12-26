@@ -252,7 +252,7 @@ export function CanvasVideo({ id, file, selected }: { id: string; file: Workspac
               </button>
               {popup === 'volume' ? (
                 <div id={volumeId} className="absolute bottom-full left-1/2 z-10 -translate-x-1/2 pb-1">
-                  <div className="flex w-9 flex-col items-center gap-1 rounded-lg border border-white/12 bg-[#1b1b1b]/95 py-1.5 text-xs tabular-nums shadow-lg">
+                  <div className="flex w-9 flex-col items-center gap-1 rounded-[8px] border border-white/12 bg-[#1b1b1b]/95 py-1.5 text-xs tabular-nums shadow-lg">
                     <span aria-hidden="true">{muted ? 0 : Math.round(volume * 100)}</span>
                     <input ref={volumeSlider} type="range" min={0} max={100} value={muted ? 0 : Math.round(volume * 100)}
                       aria-label={t('canvas.video.volume')} aria-orientation="vertical" className={`${styles.volume} m-0 h-16 w-5 cursor-pointer p-0`}
@@ -278,10 +278,10 @@ export function CanvasVideo({ id, file, selected }: { id: string; file: Workspac
                 </button>
                 {popup === 'frames' ? (
                   <div id={menuId} className="absolute bottom-full right-0 z-10 min-w-max pb-1">
-                    <div className="flex flex-col rounded-lg border border-white/12 bg-[#1b1b1b] p-1 shadow-lg">
+                    <div className="flex flex-col rounded-[8px] border border-white/12 bg-[#1b1b1b] p-1 shadow-lg">
                       {frameModes.map((mode) => (
                         <button key={mode} type="button" onClick={() => { void capture(mode); }}
-                          className="rounded-md px-2.5 py-1.5 text-left text-xs text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-white">
+                          className="rounded-[6px] px-2.5 py-1.5 text-left text-xs text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-white">
                           {t(`canvas.video.${mode}`)}
                         </button>
                       ))}

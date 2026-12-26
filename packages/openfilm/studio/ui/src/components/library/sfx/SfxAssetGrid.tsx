@@ -301,54 +301,54 @@ export function SfxAssetGrid(props: SfxAssetGridProps) {
     >
       {/* 浮出的选择条：已选 N 项、移动到…、删除（Delete）、取消 */}
       {selected.size ? (
-        <div className="relative z-20 mx-3 mb-1 flex h-9 shrink-0 items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-raised)] px-2 shadow-[var(--shadow-lg)]">
-          <span className="min-w-0 flex-1 truncate text-[11.5px] tabular-nums text-[var(--text-muted)]">
+        <div className="relative z-20 mx-3 mb-1 flex h-9 shrink-0 items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-raised)] px-2 shadow-[var(--shadow-lg)]">
+          <span className="min-w-0 flex-1 truncate text-[12px] tabular-nums text-[var(--text-muted)]">
             {t('audioWork.sfxLib.selectionCount').replace('{n}', String(selected.size))}
           </span>
           <button type="button" onClick={onToggleTagEditor} disabled={tagBusy}
             aria-pressed={tagEditor} aria-busy={tagBusy}
-            className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
+            className="flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:opacity-50">
             <Tag size={12} />{t('audioWork.sfxLib.tagEdit')}
           </button>
           <button type="button" onClick={onOpenMove}
-            className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+            className="flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
             <FolderInput size={12} />{t('audioWork.sfxLib.moveTo')}
           </button>
           {/* 相似音效：只选了一条才有参照物 */}
           <button type="button" onClick={onToggleSimilar} disabled={selected.size !== 1}
             aria-pressed={similarOpen}
-            className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:opacity-40">
+            className="flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:opacity-40">
             <Sparkles size={12} />{t('audioWork.sfxLib.similar.title')}
           </button>
           {canDragOutFiles() ? (
             <button type="button" onClick={onExportChosen} title={t('audioWork.sfxLib.exportSelected')}
-              className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+              className="flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
               <Download size={12} />{t('audioWork.sfxLib.exportSelected')}
             </button>
           ) : null}
           <button type="button" onClick={onAskRemove} title={t('audioWork.sfxLib.deleteHint')}
-            className="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11.5px] text-[var(--err)] hover:bg-[var(--bg-hover)]">
+            className="flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-[var(--err)] hover:bg-[var(--bg-hover)]">
             <Trash2 size={12} />{t('audioWork.sfxLib.deleteSelected')}
           </button>
           <button type="button" onClick={onClearSelection} aria-label={t('audioWork.sfxLib.clearSelection')}
-            className="grid h-7 w-6 shrink-0 place-items-center rounded text-[var(--text-faint)] hover:bg-[var(--bg-hover)]">
+            className="grid h-7 w-6 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)]">
             <X size={12} />
           </button>
         </div>
       ) : null}
       {/* 相似音效：给选中的那一条看看音色相近的（靠左摆，避开右边那两个弹层） */}
       {similarOpen && similarPanel ? (
-        <div className="absolute left-3 top-11 z-30 w-[280px] rounded-md border border-[var(--border)] bg-[var(--bg-raised)] p-2 shadow-[var(--shadow-lg)]">
+        <div className="absolute left-3 top-11 z-30 w-[280px] rounded-[6px] border border-[var(--border)] bg-[var(--bg-raised)] p-2 shadow-[var(--shadow-lg)]">
           {similarPanel}
         </div>
       ) : null}
       {/* 移动到…：列出现有文件夹，点一个就整批挪过去 */}
       {/* 活动标签：每个都能单个去掉，也能一次清空（筛选条与侧栏同源） */}
       {tagFilter.length ? (
-        <div className="relative z-10 mx-3 mb-1 flex min-h-7 shrink-0 flex-wrap items-center gap-1 rounded-md bg-[var(--bg-field)] px-2 py-1">
+        <div className="relative z-10 mx-3 mb-1 flex min-h-7 shrink-0 flex-wrap items-center gap-1 rounded-[6px] bg-[var(--bg-field)] px-2 py-1">
           {tagFilter.map((tag) => (
             <button key={tag} type="button" onClick={() => onToggleTag(tag)} title={t('audioWork.sfxLib.tagRemove')}
-              className="flex items-center gap-1 rounded bg-[var(--bg-pressed)] px-1.5 py-0.5 text-[11px] text-[var(--text)] hover:text-[var(--err)]">
+              className="flex items-center gap-1 rounded-[6px] bg-[var(--bg-pressed)] px-1.5 py-0.5 text-[11px] text-[var(--text)] hover:text-[var(--err)]">
               {tag}<X size={9} />
             </button>
           ))}
@@ -359,40 +359,40 @@ export function SfxAssetGrid(props: SfxAssetGridProps) {
         </div>
       ) : null}
       {moving ? (
-        <div className="absolute right-3 top-11 z-30 w-[220px] rounded-md border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
+        <div className="absolute right-3 top-11 z-30 w-[220px] rounded-[6px] border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
           <p className="px-2 py-1 text-[11px] font-medium text-[var(--text-faint)]">{t('audioWork.sfxLib.moveToTitle')}</p>
           <div className="max-h-64 overflow-y-auto">
             {moveTargets === null ? (
-              <p className="px-2 py-1.5 text-[11.5px] text-[var(--text-faint)]">{t('audioWork.sfxLib.loading')}</p>
+              <p className="px-2 py-1.5 text-[12px] text-[var(--text-faint)]">{t('audioWork.sfxLib.loading')}</p>
             ) : moveTargets.length ? moveTargets.map((one) => (
               <button key={`${one.root}\u0000${one.rel}`} type="button" onClick={() => onMoveTo(one.root, one.rel)}
                 style={{ paddingLeft: 8 + one.depth * 10 }}
                 title={one.rel || one.label}
-                className="block w-full truncate rounded px-2 py-1 text-left text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+                className="block w-full truncate rounded-[6px] px-2 py-1 text-left text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
                 {one.label}
               </button>
-            )) : <p className="px-2 py-1.5 text-[11.5px] text-[var(--text-faint)]">{t('audioWork.sfxLib.moveNoTargets')}</p>}
+            )) : <p className="px-2 py-1.5 text-[12px] text-[var(--text-faint)]">{t('audioWork.sfxLib.moveNoTargets')}</p>}
           </div>
           <button type="button" onClick={onCloseMove}
-            className="mt-1 w-full rounded px-2 py-1 text-left text-[11.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
+            className="mt-1 w-full rounded-[6px] px-2 py-1 text-left text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
             {t('audioWork.sfxLib.cancel')}
           </button>
         </div>
       ) : null}
       {/* 多选打标签：输入回车即加；已有标签逐个可去，也能一次清空（ucs: 系统标签不动） */}
       {tagEditor && selected.size ? (
-        <div className="absolute right-3 top-11 z-30 w-[240px] rounded-md border border-[var(--border)] bg-[var(--bg-raised)] p-2 shadow-[var(--shadow-lg)]">
+        <div className="absolute right-3 top-11 z-30 w-[240px] rounded-[6px] border border-[var(--border)] bg-[var(--bg-raised)] p-2 shadow-[var(--shadow-lg)]">
           <p className="pb-1 text-[11px] font-medium text-[var(--text-faint)]">
             {t('audioWork.sfxLib.tagEditorTitle').replace('{n}', String(selected.size))}
           </p>
           <form onSubmit={(e) => { e.preventDefault(); onAddTag(); }}>
             <input autoFocus value={tagDraft} onChange={(e) => onTagDraftChange(e.target.value)} disabled={tagBusy}
               placeholder={t('audioWork.sfxLib.tagInputPlaceholder')} aria-label={t('audioWork.sfxLib.tagInputPlaceholder')}
-              className="h-7 w-full rounded bg-[var(--bg-field)] px-2 text-[11.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)] disabled:opacity-60" />
+              className="h-7 w-full rounded-[6px] bg-[var(--bg-field)] px-2 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)] disabled:opacity-60" />
           </form>
           <div className="mt-1 flex max-h-28 flex-wrap gap-1 overflow-y-auto">
             {chosenTags.map((tag) => (
-              <span key={tag} className="flex items-center gap-0.5 rounded bg-[var(--bg-pressed)] px-1.5 py-0.5 text-[11px] text-[var(--text)]">
+              <span key={tag} className="flex items-center gap-0.5 rounded-[6px] bg-[var(--bg-pressed)] px-1.5 py-0.5 text-[11px] text-[var(--text)]">
                 <span className="max-w-[140px] truncate">{tag}</span>
                 <button type="button" onClick={() => onTagChosen('remove', [tag])} disabled={tagBusy}
                   aria-label={t('audioWork.sfxLib.tagRemove')}
@@ -403,28 +403,28 @@ export function SfxAssetGrid(props: SfxAssetGridProps) {
           </div>
           <div className="mt-1 flex items-center gap-1">
             <button type="button" onClick={() => onTagChosen('replace', [])} disabled={tagBusy || !chosenTags.length}
-              className="rounded px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-40">
+              className="rounded-[6px] px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] disabled:opacity-40">
               {t('audioWork.sfxLib.tagClearSelection')}
             </button>
             <button type="button" onClick={onCloseTagEditor}
-              className="ml-auto rounded px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
+              className="ml-auto rounded-[6px] px-1.5 py-1 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
               {t('audioWork.sfxLib.cancel')}
             </button>
           </div>
-          {tagBusy ? <p className="pt-1 text-[10.5px] text-[var(--text-faint)]">{t('audioWork.sfxLib.tagBusy')}</p> : null}
+          {tagBusy ? <p className="pt-1 text-[11px] text-[var(--text-faint)]">{t('audioWork.sfxLib.tagBusy')}</p> : null}
         </div>
       ) : null}
       {/* 从系统拖进来：整块列表发亮，说明会复制一份进来 */}
       {fileOver ? (
-        <div className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-lg border-2 border-dashed border-[var(--accent)] bg-[var(--accent)]/10">
-          <span className="max-w-[80%] rounded bg-[var(--bg-raised)] px-2 py-1 text-center text-[11.5px] text-[var(--text)]">
+        <div className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-[8px] border-2 border-dashed border-[var(--accent)] bg-[var(--accent)]/10">
+          <span className="max-w-[80%] rounded-[6px] bg-[var(--bg-raised)] px-2 py-1 text-center text-[12px] text-[var(--text)]">
             {t('audioWork.sfxLib.importDrop')}
           </span>
         </div>
       ) : null}
       <div ref={box} onPointerDown={startBand} className="relative min-h-0 flex-1 px-3">
         {bandBox ? (
-          <div className="pointer-events-none absolute z-10 rounded-sm border border-[var(--accent)] bg-[var(--accent)]/15"
+          <div className="pointer-events-none absolute z-10 rounded-[6px] border border-[var(--accent)] bg-[var(--accent)]/15"
             style={bandBox} />
         ) : null}
         {!ready ? (

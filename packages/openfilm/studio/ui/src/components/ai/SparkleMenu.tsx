@@ -50,7 +50,7 @@ export function SparkleMenu({
           title={busy ? t('ai.sparkle.busy') : t('ai.tools.optimize')}
           aria-label={t('ai.tools.optimize')}
           aria-busy={busy || undefined}
-          className={`flex h-[22px] items-center gap-1 ${single ? 'rounded-md' : 'rounded-l-md'} px-1.5 text-[11.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-50`}
+          className={`flex h-[22px] items-center gap-1 ${single ? 'rounded-[6px]' : 'rounded-l-md'} px-1.5 text-[12px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-50`}
         >
           <Sparkles size={12} className={busy ? 'animate-pulse' : undefined} />
           {busy ? t('ai.sparkle.busy') : t('ai.tools.optimize')}
@@ -73,7 +73,7 @@ export function SparkleMenu({
       {open && !single ? (
         <div
           role="menu"
-          className="absolute left-0 top-[26px] z-30 min-w-[180px] overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-raised)] py-1 shadow-[var(--shadow-lg)]"
+          className="absolute left-0 top-[26px] z-30 min-w-[180px] overflow-hidden rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg-raised)] py-1 shadow-[var(--shadow-lg)]"
         >
           <button
             type="button"

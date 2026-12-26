@@ -148,7 +148,7 @@ export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover,
     const waiting = discover === 'reading' && !toInstall.length && !q;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        {note ? <div role="status" className="flex shrink-0 items-start gap-2 px-3 pb-2 text-[12px] leading-[18px] text-[var(--text-muted)]"><p className="min-w-0 flex-1">{note}</p><button type="button" onClick={() => setRetry((n) => n + 1)} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 text-[var(--text)] hover:bg-[var(--bg-hover)]"><RefreshCw size={12} />{t('assetDrawer.discoverRetry')}</button></div> : null}
+        {note ? <div role="status" className="flex shrink-0 items-start gap-2 px-3 pb-2 text-[12px] leading-[18px] text-[var(--text-muted)]"><p className="min-w-0 flex-1">{note}</p><button type="button" onClick={() => setRetry((n) => n + 1)} className="inline-flex shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[var(--text)] hover:bg-[var(--bg-hover)]"><RefreshCw size={12} />{t('assetDrawer.discoverRetry')}</button></div> : null}
         <SourceChips sources={whoseThere} value={whose} onChange={setWhose} />
         {toInstall.length || waiting ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-[calc(var(--drawer-under,0px)+12px)] pt-0.5">
@@ -156,7 +156,7 @@ export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover,
               {waiting ? Array.from({ length: 6 }, (_, i) => (
                 <div key={i} aria-hidden className="flex flex-col gap-1.5">
                   <div className="skeleton aspect-video w-full rounded-[8px]" />
-                  <div className="skeleton h-3 w-2/3 rounded" />
+                  <div className="skeleton h-3 w-2/3 rounded-[6px]" />
                 </div>
               )) : toInstall.map(tileOf)}
             </div>
@@ -255,7 +255,7 @@ export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover,
           <section key={p.key}>
             {/* its head folds it (a search shows every part) */}
             <button type="button" onClick={() => fold(p.key)} aria-expanded={!folded}
-              className="group/head mb-1 flex w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[11.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]">
+              className="group/head mb-1 flex w-full items-center gap-1.5 rounded-[6px] px-1 py-0.5 text-left text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]">
               {p.title}<span className="tabular-nums text-[var(--text-faint)]">{p.lines.length}</span>
               <ChevronDown size={13} className={`ml-auto text-[var(--text-faint)] transition-transform ${folded ? '-rotate-90' : ''}`} />
             </button>
@@ -271,15 +271,15 @@ export function SkillsPane({ line, query, projectId, opened, onOpen, onDiscover,
 /** A part with none yet: what it is for and the one thing to do, in a dashed frame where its lines would be. */
 function Invitation({ icon, title, text, action }: { icon: React.ReactNode; title: string; text: string; action?: { label: string; run: () => void } }) {
   return (
-    <div className="flex items-center gap-3 rounded-[10px] border border-dashed border-[var(--border-strong)] px-3 py-3">
+    <div className="flex items-center gap-3 rounded-[8px] border border-dashed border-[var(--border-strong)] px-3 py-3">
       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--bg-field)] text-[var(--text-muted)]">{icon}</span>
       <div className="min-w-0 flex-1">
-        <div className="text-[12.5px] font-medium leading-[17px] text-[var(--text)]">{title}</div>
-        <div className="mt-0.5 text-[11.5px] leading-[16px] text-[var(--text-faint)]">{text}</div>
+        <div className="text-[13px] font-medium leading-[17px] text-[var(--text)]">{title}</div>
+        <div className="mt-0.5 text-[12px] leading-[16px] text-[var(--text-faint)]">{text}</div>
       </div>
       {action ? (
         <button type="button" onClick={action.run}
-          className="h-7 shrink-0 rounded-md bg-[var(--bg-field)] px-2.5 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">{action.label}</button>
+          className="h-7 shrink-0 rounded-[6px] bg-[var(--bg-field)] px-2.5 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">{action.label}</button>
       ) : null}
     </div>
   );
@@ -287,7 +287,7 @@ function Invitation({ icon, title, text, action }: { icon: React.ReactNode; titl
 
 /** Nothing to list: a word in the middle. */
 function Empty({ text }: { text: string }) {
-  return <p className="px-4 pt-12 text-center text-[12.5px] leading-relaxed text-[var(--text-faint)]">{text}</p>;
+  return <p className="px-4 pt-12 text-center text-[13px] leading-relaxed text-[var(--text-faint)]">{text}</p>;
 }
 
 /**
@@ -305,7 +305,7 @@ function SkillLine({ mark, title, under, tip, on, label, onChange, onOpen, kept 
       className={`group flex items-center gap-2.5 rounded-[8px] px-1 py-1.5 outline-none ${onOpen ? 'cursor-pointer hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]' : ''}`}>
       <span className={on ? '' : 'opacity-50'}>{mark}</span>
       <div className="min-w-0 flex-1">
-        <div className={`truncate text-[12.5px] font-medium leading-[17px] ${on ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>{title}</div>
+        <div className={`truncate text-[13px] font-medium leading-[17px] ${on ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>{title}</div>
         <div className={`truncate text-[11px] leading-[15px] text-[var(--text-faint)]`}>{under}</div>
       </div>
       {onStar ? (
@@ -326,7 +326,7 @@ export function ImportButton({ onClick }: { onClick: () => void }) {
   const t = useT();
   return (
     <button type="button" onClick={onClick}
-      className="flex h-8 shrink-0 items-center gap-1 rounded-md bg-[var(--bg-field)] px-2.5 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
+      className="flex h-8 shrink-0 items-center gap-1 rounded-[6px] bg-[var(--bg-field)] px-2.5 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)]">
       <Plus size={14} />{t('assetDrawer.skillImport')}
     </button>
   );
@@ -364,7 +364,7 @@ function SkillTile({ skill, kept, onOpen, onAdd }: { skill: SkillEntry; kept: bo
   return (
     <div role="button" tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }} title={title}
       onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} className="group min-w-0 cursor-pointer select-none outline-none">
-      <div className="relative aspect-video overflow-hidden rounded-md bg-[var(--bg-field)] ring-1 ring-transparent group-hover:ring-[var(--text-faint)] group-focus-visible:ring-[var(--accent)]">
+      <div className="relative aspect-video overflow-hidden rounded-[6px] bg-[var(--bg-field)] ring-1 ring-transparent group-hover:ring-[var(--text-faint)] group-focus-visible:ring-[var(--accent)]">
         <SkillCover key={skill.cover ?? ''} skill={skill} title={title} small playing={hover} />
         {/* the community's wear who made it on the corner */}
         {communityOf(skill) ? <SourceBadge source="community" by={makerOf(skill)} /> : null}
@@ -385,8 +385,8 @@ function SkillTile({ skill, kept, onOpen, onAdd }: { skill: SkillEntry; kept: bo
       <div className="mt-1.5 truncate px-0.5 text-[12px] font-medium text-[var(--text-muted)] group-hover:text-[var(--text)]">{title}</div>
       {/* one this computer cannot run says so where its summary is */}
       {skill.elsewhere && skill.platforms ? (
-        <div className="truncate px-0.5 text-[10.5px] text-[var(--warn)]">{t('gallery.onlyOnShort').replace('{where}', skill.platforms.map((p) => t(`gallery.platform_${p}`)).join(' / '))}</div>
-      ) : <div className="truncate px-0.5 text-[10.5px] text-[var(--text-faint)]" title={summary}>{summary}</div>}
+        <div className="truncate px-0.5 text-[11px] text-[var(--warn)]">{t('gallery.onlyOnShort').replace('{where}', skill.platforms.map((p) => t(`gallery.platform_${p}`)).join(' / '))}</div>
+      ) : <div className="truncate px-0.5 text-[11px] text-[var(--text-faint)]" title={summary}>{summary}</div>}
     </div>
   );
 }

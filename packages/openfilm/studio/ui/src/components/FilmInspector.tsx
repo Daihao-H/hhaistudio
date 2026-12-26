@@ -478,17 +478,17 @@ function RedesignHint({ t, stage }: { t: T; stage: { w: number; h: number } }) {
   return (
     <div className="flex flex-col gap-2">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-        className="flex h-7 items-center gap-1.5 self-start rounded-md px-1.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+        className="flex h-7 items-center gap-1.5 self-start rounded-[6px] px-1.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
         <MessageSquarePlus size={12} />
         {t('inspector.redesignOpen')}
       </button>
       {open ? (
-        <div className="flex flex-col gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-field)] p-2.5">
-          <p className="text-[10.5px] leading-[15px] text-[var(--text-muted)]">{t('inspector.redesignBody')}</p>
-          <p className="select-text rounded-md bg-[var(--bg-panel)] px-2 py-1.5 text-[11px] leading-[16px] text-[var(--text)]">{ask}</p>
+        <div className="flex flex-col gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] p-2.5">
+          <p className="text-[11px] leading-[15px] text-[var(--text-muted)]">{t('inspector.redesignBody')}</p>
+          <p className="select-text rounded-[6px] bg-[var(--bg-panel)] px-2 py-1.5 text-[11px] leading-[16px] text-[var(--text)]">{ask}</p>
           <button type="button"
             onClick={() => { void navigator.clipboard?.writeText(ask).then(() => setCopied(true), () => {}); }}
-            className="flex h-7 items-center justify-center gap-1.5 rounded-md bg-[var(--primary)] text-[11px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">
+            className="flex h-7 items-center justify-center gap-1.5 rounded-[6px] bg-[var(--primary)] text-[11px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">
             {copied ? <Check size={12} /> : <Copy size={12} />}
             {t(copied ? 'inspector.redesignCopied' : 'inspector.redesignCopy')}
           </button>
@@ -581,7 +581,7 @@ function FilmPanel({
             groups={[{ choices: FRAME_RATES.map((r) => ({ value: String(r), label: `${r} fps` })) }]}
             onPick={(v) => rate.onChange(Number(v))}
           />
-          <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t(rate.fromFootage ? 'inspector.frameRateFootage' : 'inspector.frameRateNote')}</p>
+          <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t(rate.fromFootage ? 'inspector.frameRateFootage' : 'inspector.frameRateNote')}</p>
         </Section>
       ) : null}
       {exportMotionBlur ? (
@@ -600,7 +600,7 @@ function FilmPanel({
             <NumField word label={t('inspector.motionShutter')} value={sampling.shutter} min={0} max={1} step={0.05} disabled={Boolean(savingSampling)}
               onCommit={(shutter) => saveSampling({ ...sampling, shutter })} />
           </> : null}
-          <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.exportMotionBlurNote')}</p>
+          <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.exportMotionBlurNote')}</p>
         </Section>
       ) : null}
       {film ? (
@@ -616,7 +616,7 @@ function FilmPanel({
         <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-field)] text-[var(--text-muted)]">
           <MousePointerClick size={15} strokeWidth={1.75} />
         </div>
-        <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('inspector.empty')}</p>
+        <p className="mt-2 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('inspector.empty')}</p>
       </div></InspectorCategory>
     </InspectorWorkspace>
   );
@@ -661,7 +661,7 @@ function AlignBar({ t, onAlign, onDistribute }: { t: T; onAlign?: (edge: AlignEd
         aria-label={label}
         disabled={!onClick}
         onClick={onClick}
-        className="flex h-6 flex-1 items-center justify-center rounded-[4px] text-[var(--text-muted)] transition hover:bg-[var(--bg-panel)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-40"
+        className="flex h-6 flex-1 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-panel)] hover:text-[var(--text)] disabled:pointer-events-none disabled:opacity-40"
       >
         {icon}
       </button>
@@ -670,12 +670,12 @@ function AlignBar({ t, onAlign, onDistribute }: { t: T; onAlign?: (edge: AlignEd
   return (
     <div className="flex items-center gap-1.5">
       {[items.slice(0, 3), items.slice(3)].map((group, i) => (
-        <div key={i} className="flex h-[26px] flex-1 items-center rounded-[5px] bg-[var(--bg-field)] p-px">
+        <div key={i} className="flex h-[26px] flex-1 items-center rounded-[6px] bg-[var(--bg-field)] p-px">
           {group.map((item) => btn(item.edge, item.label, item.icon, onAlign ? () => onAlign(item.edge) : undefined))}
         </div>
       ))}
       {onDistribute ? (
-        <div className="flex h-[26px] w-[54px] shrink-0 items-center rounded-[5px] bg-[var(--bg-field)] p-px">
+        <div className="flex h-[26px] w-[54px] shrink-0 items-center rounded-[6px] bg-[var(--bg-field)] p-px">
           {btn('dx', t('inspector.distributeH'), <AlignHorizontalDistributeCenter size={ICON} />, () => onDistribute('x'))}
           {btn('dy', t('inspector.distributeV'), <AlignVerticalDistributeCenter size={ICON} />, () => onDistribute('y'))}
         </div>
@@ -695,7 +695,7 @@ function LockToggle({ t, locked, onChange }: { t: T; locked: boolean; onChange?:
         aria-label={label}
         disabled={!onChange}
         onClick={() => onChange?.(!locked)}
-        className={`flex h-[26px] w-6 items-center justify-center rounded-[5px] transition disabled:pointer-events-none ${
+        className={`flex h-[26px] w-6 items-center justify-center rounded-[6px] transition disabled:pointer-events-none ${
           locked
             ? 'bg-[var(--accent-soft)] text-[var(--text)]'
             : 'text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
@@ -716,7 +716,7 @@ function RefusalBanner({
   t: T;
 }) {
   return (
-    <div role="alert" className="mx-3 mb-2.5 rounded-[7px] border border-[color-mix(in_srgb,var(--err)_28%,transparent)] bg-[color-mix(in_srgb,var(--err)_7%,transparent)] px-2.5 py-2">
+    <div role="alert" className="mx-3 mb-2.5 rounded-[8px] border border-[color-mix(in_srgb,var(--err)_28%,transparent)] bg-[color-mix(in_srgb,var(--err)_7%,transparent)] px-2.5 py-2">
       <div className="flex items-start gap-2">
         <CircleAlert size={13} className="mt-[1px] shrink-0 text-[var(--err)]" />
         <p className="min-w-0 flex-1 text-[11px] leading-[16px] text-[var(--text)]">{message}</p>
@@ -724,7 +724,7 @@ function RefusalBanner({
           type="button"
           onClick={onDismiss}
           aria-label={t('inspector.dismiss')}
-          className="-mr-1 -mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-faint)] hover:text-[var(--text)]"
+          className="-mr-1 -mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-faint)] hover:text-[var(--text)]"
         >
           <X size={12} />
         </button>
@@ -784,7 +784,7 @@ function ImageSourceSection({ src, fallbackSrc, pictures, onCommit, t }: {
       ) : null}
     >
       <label className="flex flex-col gap-1">
-        <span className="text-[10.5px] text-[var(--text-muted)]">{t('inspector.srcPath')}</span>
+        <span className="text-[11px] text-[var(--text-muted)]">{t('inspector.srcPath')}</span>
         <input
           type="text"
           spellCheck={false}
@@ -802,7 +802,7 @@ function ImageSourceSection({ src, fallbackSrc, pictures, onCommit, t }: {
             if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
             if (e.key === 'Escape') { e.preventDefault(); drop.current = true; e.currentTarget.blur(); }
           }}
-          className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 font-mono text-[10.5px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+          className="h-[26px] w-full rounded-[6px] bg-[var(--bg-field)] px-2 font-mono text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
         />
       </label>
       {pictures ? (
@@ -814,7 +814,7 @@ function ImageSourceSection({ src, fallbackSrc, pictures, onCommit, t }: {
           t={t}
         />
       ) : null}
-      <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.srcHint')}</p>
+      <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.srcHint')}</p>
     </Section>
   );
 }
@@ -883,11 +883,11 @@ function AnimKeysSection({ anim, onCommit, t }: {
   return (
     <Section id="advanced-properties" title={t('inspector.animSection')}>
       {present.length ? (
-        <div className="flex flex-col gap-0.5 rounded-[5px] bg-[var(--bg-panel)] px-2 py-1.5">
+        <div className="flex flex-col gap-0.5 rounded-[6px] bg-[var(--bg-panel)] px-2 py-1.5">
           {present.map((c) => {
             const d = anim![c]!;
             return (
-              <div key={c} className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--text-muted)]">
+              <div key={c} className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
                 <span className="truncate">{channelLabels[c]}</span>
                 <span className="tabular-nums">{t('inspector.animKeysCount').replace('{n}', String(d.keys.length))}{d.easing ? ` · ${easingLabels[d.easing]}` : ''}</span>
               </div>
@@ -916,7 +916,7 @@ function AnimKeysSection({ anim, onCommit, t }: {
       {keys.length ? (
         <div className="flex flex-col gap-0.5">
           {keys.map(([at, value], i) => (
-            <div key={`${at}-${i}`} className="flex items-center gap-1.5 text-[10.5px] text-[var(--text)]">
+            <div key={`${at}-${i}`} className="flex items-center gap-1.5 text-[11px] text-[var(--text)]">
               <span className="w-12 shrink-0 tabular-nums text-[var(--text-muted)]">{at}s</span>
               <span className="min-w-0 flex-1 truncate tabular-nums">{showValue(value)}</span>
               <button
@@ -924,7 +924,7 @@ function AnimKeysSection({ anim, onCommit, t }: {
                 aria-label={t('inspector.animKeyDelete')}
                 title={t('inspector.animKeyDelete')}
                 onClick={() => setKeys(keys.filter((_, j) => j !== i))}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
               >
                 <X size={11} />
               </button>
@@ -932,26 +932,26 @@ function AnimKeysSection({ anim, onCommit, t }: {
           ))}
         </div>
       ) : (
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.animNone')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.animNone')}</p>
       )}
       {pending?.length === 1 ? (
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-muted)]">{t('inspector.animMinKeys')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-muted)]">{t('inspector.animMinKeys')}</p>
       ) : null}
       <Row cols={3}>
         <label className="flex flex-col gap-1">
-          <span className="text-[10.5px] text-[var(--text-muted)]">{t('inspector.animTime')}</span>
+          <span className="text-[11px] text-[var(--text-muted)]">{t('inspector.animTime')}</span>
           <input
             type="number"
             step="0.1"
             min={0}
             value={time}
             onChange={(e) => setTime(e.target.value)}
-            className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+            className="h-[26px] w-full rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
           />
         </label>
         {Array.from({ length: count }, (_, i) => (
           <label key={i} className="flex flex-col gap-1">
-            <span className="text-[10.5px] text-[var(--text-muted)]">
+            <span className="text-[11px] text-[var(--text-muted)]">
               {triple ? [t('inspector.x'), t('inspector.y'), t('inspector.animAxisZ')][i] : t('inspector.animValue')}
             </span>
             <input
@@ -959,7 +959,7 @@ function AnimKeysSection({ anim, onCommit, t }: {
               step="0.01"
               value={values[i] ?? ''}
               onChange={(e) => setValues((prev) => prev.map((v, j) => j === i ? e.target.value : v))}
-              className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+              className="h-[26px] w-full rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
             />
           </label>
         ))}
@@ -967,11 +967,11 @@ function AnimKeysSection({ anim, onCommit, t }: {
       <button
         type="button"
         onClick={addKey}
-        className="h-6 self-start rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
+        className="h-6 self-start rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
       >
         {t('inspector.animAdd')}
       </button>
-      <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.animHint')}</p>
+      <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.animHint')}</p>
     </Section>
   );
 }
@@ -1040,7 +1040,7 @@ function ElementAttributesSection({ attrs, overrideAttrs, onCommit, t }: {
                   if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
                   if (e.key === 'Escape') { e.preventDefault(); droppedKey.current = row.key; e.currentTarget.blur(); }
                 }}
-                className="h-[26px] min-w-0 flex-1 rounded-[5px] bg-[var(--bg-field)] px-2 font-mono text-[10.5px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+                className="h-[26px] min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2 font-mono text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
               />
               <button
                 type="button"
@@ -1051,7 +1051,7 @@ function ElementAttributesSection({ attrs, overrideAttrs, onCommit, t }: {
                   const patch = attrPatch(rows, row.key, null);
                   if (patch) onCommit(patch);
                 }}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
               >
                 <X size={11} />
               </button>
@@ -1059,7 +1059,7 @@ function ElementAttributesSection({ attrs, overrideAttrs, onCommit, t }: {
           ))}
         </div>
       ) : (
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.attrNone')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.attrNone')}</p>
       )}
       <Row cols={3}>
         <input
@@ -1070,7 +1070,7 @@ function ElementAttributesSection({ attrs, overrideAttrs, onCommit, t }: {
           placeholder={t('inspector.attrKey')}
           aria-label={t('inspector.attrKey')}
           onChange={(e) => setNewKey(e.target.value)}
-          className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 font-mono text-[10.5px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+          className="h-[26px] w-full rounded-[6px] bg-[var(--bg-field)] px-2 font-mono text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
         />
         <input
           type="text"
@@ -1081,22 +1081,22 @@ function ElementAttributesSection({ attrs, overrideAttrs, onCommit, t }: {
           aria-label={t('inspector.attrValue')}
           onChange={(e) => setNewValue(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
-          className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 font-mono text-[10.5px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+          className="h-[26px] w-full rounded-[6px] bg-[var(--bg-field)] px-2 font-mono text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
         />
         <button
           type="button"
           onClick={add}
-          className="flex h-[26px] items-center justify-center gap-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[10.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
+          className="flex h-[26px] items-center justify-center gap-1 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
         >
           <Plus size={11} />{t('inspector.attrAdd')}
         </button>
       </Row>
       {problem ? (
-        <p className="flex items-center gap-1 text-[10.5px] leading-[15px] text-[var(--text-muted)]">
+        <p className="flex items-center gap-1 text-[11px] leading-[15px] text-[var(--text-muted)]">
           <CircleAlert size={11} className="shrink-0" />{problem}
         </p>
       ) : (
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.attrHint')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.attrHint')}</p>
       )}
     </Section>
   );
@@ -1661,7 +1661,7 @@ function TextSection({
       aside={shared || aside ? (
         <span className="flex items-center gap-1.5">
           {shared ? (
-            <span className="text-[10.5px] text-[var(--text-faint)]">
+            <span className="text-[11px] text-[var(--text-faint)]">
               {t('inspector.mapTextShared').replace('{n}', String(shared))}
             </span>
           ) : null}
@@ -1695,9 +1695,9 @@ function TextSection({
           }
         }}
         rows={Math.min(6, Math.max(2, raw.split('\n').length))}
-        className={`w-full resize-none rounded-[5px] bg-[var(--bg-field)] px-2 py-1.5 text-[11.5px] leading-[1.5] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent transition hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)] ${saving ? 'opacity-60' : ''}`}
+        className={`w-full resize-none rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5 text-[12px] leading-[1.5] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent transition hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)] ${saving ? 'opacity-60' : ''}`}
       />
-      <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">
+      <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">
         {t('inspector.editOnCanvas')}
       </p>
     </Section>
@@ -2105,7 +2105,7 @@ function ReplaceButton({ block, entries, t }: { block: TimelineBlock; entries: (
           const r = ref.current!.getBoundingClientRect();
           setMenu({ x: r.right, y: r.bottom + 4, top: r.top - 4, items: entries(block) });
         }}
-        className="flex h-6 shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-field)] hover:text-[var(--text)]"
+        className="flex h-6 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-field)] hover:text-[var(--text)]"
       >
         <Replace size={12} />
         {t('editorTools.replaceButton')}
@@ -2241,7 +2241,7 @@ function TimingSection({ t, block, onMain, speedFloor, commit, onPreviewRemap, p
       id={TIMING_SECTION_ID}
       title={t('inspector.timing')}
       aside={(
-        <div role="radiogroup" aria-label={t('inspector.timeUnit')} className="flex h-5 items-center rounded-[4px] bg-[var(--bg-field)] p-px text-[10px]">
+        <div role="radiogroup" aria-label={t('inspector.timeUnit')} className="flex h-5 items-center rounded-[6px] bg-[var(--bg-field)] p-px text-[10px]">
           {(['timecode', 'seconds'] as const).map((u) => (
             <button
               key={u}
@@ -2250,7 +2250,7 @@ function TimingSection({ t, block, onMain, speedFloor, commit, onPreviewRemap, p
               aria-checked={unit === u}
               title={t(u === 'timecode' ? 'inspector.timeTimecode' : 'inspector.timeSeconds')}
               onClick={() => setUnit(u)}
-              className={`h-[18px] rounded-[3px] px-1.5 font-medium transition ${unit === u ? 'bg-[var(--bg-panel)] text-[var(--text)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}
+              className={`h-[18px] rounded-[6px] px-1.5 font-medium transition ${unit === u ? 'bg-[var(--bg-panel)] text-[var(--text)]' : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}
             >
               {u === 'timecode' ? 'TC' : 's'}
             </button>
@@ -2343,13 +2343,13 @@ function TimingSection({ t, block, onMain, speedFloor, commit, onPreviewRemap, p
         />
       ) : null}
       {wholeFile ? (
-        <p data-in-point-limit="" className="px-0.5 text-[10.5px] leading-snug text-[var(--text-faint)]">
+        <p data-in-point-limit="" className="px-0.5 text-[11px] leading-snug text-[var(--text-faint)]">
           {t('inspector.inPointWhole')}
         </p>
       ) : null}
       {/* why it cannot get slower: the next clip; the magnet would push it along instead */}
       {trimFrom != null && canSpeed && !curve && !remap && !magnet && minSpeed > FILM_SPEED_MIN ? (
-        <p data-speed-limit="" className="px-0.5 text-[10.5px] leading-snug text-[var(--text-faint)]">
+        <p data-speed-limit="" className="px-0.5 text-[11px] leading-snug text-[var(--text-faint)]">
           {t('inspector.speedLimit').replace('{n}', String(minSpeed))}
         </p>
       ) : null}
@@ -2502,7 +2502,7 @@ function SpeedField({ t, id, speed, min, lengthMs, onCommit }: {
               disabled={s < min}
               data-speed-stop={s}
               onClick={() => settle(fit(s))}
-              className="absolute bottom-0 text-[9.5px] leading-[12px] tabular-nums text-[var(--text-faint)] transition hover:text-[var(--text)] disabled:cursor-default disabled:opacity-40 disabled:hover:text-[var(--text-faint)]"
+              className="absolute bottom-0 text-[10px] leading-[12px] tabular-nums text-[var(--text-faint)] transition hover:text-[var(--text)] disabled:cursor-default disabled:opacity-40 disabled:hover:text-[var(--text-faint)]"
               style={{ left: at(s), transform: i === 0 ? 'none' : i === SPEED_STOPS.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)' }}
             >
               {speedText(s)}
@@ -2607,7 +2607,7 @@ function SourceBar({ t, block, timecode, onSlip, onCommit, maxDurSec }: {
         ref={bar}
         role="group"
         aria-label={t('inspector.sourceBar')}
-        className="relative h-[22px] rounded-[4px]"
+        className="relative h-[22px] rounded-[6px]"
         style={{ background: 'repeating-linear-gradient(90deg, var(--bg-field) 0 14px, transparent 14px 28px), var(--bg-field)' }}
       >
         <div
@@ -2616,7 +2616,7 @@ function SourceBar({ t, block, timecode, onSlip, onCommit, maxDurSec }: {
           onPointerUp={end}
           onPointerCancel={() => setDrag(null)}
           title={t('inspector.slipHint')}
-          className={`absolute inset-y-0 touch-none rounded-[4px] bg-[var(--accent-soft)] ${drag?.mode === 'slip' ? 'cursor-grabbing' : 'cursor-grab'}`}
+          className={`absolute inset-y-0 touch-none rounded-[6px] bg-[var(--accent-soft)] ${drag?.mode === 'slip' ? 'cursor-grabbing' : 'cursor-grab'}`}
           style={{ left: pct(a), width: pct(b - a), boxShadow: 'inset 0 0 0 2px var(--text)' }}
         >
           <span onPointerDown={start('head')} onPointerMove={move} onPointerUp={end} title={t('inspector.trimHead')}
@@ -2625,7 +2625,7 @@ function SourceBar({ t, block, timecode, onSlip, onCommit, maxDurSec }: {
             className="absolute inset-y-0 -right-1 w-2.5 cursor-ew-resize touch-none" />
         </div>
       </div>
-      <div className="flex justify-between font-mono text-[9.5px] tabular-nums text-[var(--text-faint)]">
+      <div className="flex justify-between font-mono text-[10px] tabular-nums text-[var(--text-faint)]">
         <span>{label(a)} – {label(b)}</span>
         <span>{label(total)}</span>
       </div>
@@ -3026,7 +3026,7 @@ function TransitionPanel({ t, pick }: { t: T; pick: TransitionPick }) {
           <span />
         </Row>
         <button type="button" data-transition-remove="" onClick={pick.onRemove}
-          className="mt-1 flex h-7 w-full items-center justify-center gap-1.5 rounded-md border text-[11.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
+          className="mt-1 flex h-7 w-full items-center justify-center gap-1.5 rounded-[6px] border text-[12px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
           style={{ borderColor: 'var(--border)' }}>
           <X size={12} aria-hidden />
           {t('inspector.transitionRemove')}

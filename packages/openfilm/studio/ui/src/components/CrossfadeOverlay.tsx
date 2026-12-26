@@ -142,7 +142,7 @@ export function CrossfadeOverlay({
         return band ? [(
           <span key={`${crossfade.key}:band`} role="presentation"
             data-crossfade-band-handle=""
-            className="pointer-events-auto absolute z-[1] cursor-ew-resize rounded-[3px] bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25"
+            className="pointer-events-auto absolute z-[1] cursor-ew-resize rounded-[6px] bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25"
             style={{
               left: band.x,
               top: BAND_INSET,
@@ -165,7 +165,7 @@ export function CrossfadeOverlay({
           <span key={`${crossfade.key}:shift`} role="presentation"
             data-crossfade-shift=""
             title="Drag to move the crossfade along the timeline"
-            className="pointer-events-auto absolute z-[3] -translate-x-1/2 cursor-ew-resize rounded-[2px] border border-[var(--accent)] bg-[var(--background)] hover:bg-[var(--accent)]/30"
+            className="pointer-events-auto absolute z-[3] -translate-x-1/2 cursor-ew-resize rounded-[6px] border border-[var(--accent)] bg-[var(--background)] hover:bg-[var(--accent)]/30"
             style={{ left: (left + right) / 2, top: 2, width: SHIFT_PX, height: 6 }}
             onPointerDown={(event) => shiftDown(event, crossfade)}
           />

@@ -7,8 +7,8 @@ import {
 } from '../../../lib/audio-node/audio-node-actions.ts';
 import { useT } from '@/i18n';
 
-const FIELD = 'w-full rounded-md bg-[var(--bg-field)] px-2.5 py-1.5 text-[12.5px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]';
-const LABEL = 'mb-1 block text-[11.5px] font-medium text-[var(--text-faint)]';
+const FIELD = 'w-full rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]';
+const LABEL = 'mb-1 block text-[12px] font-medium text-[var(--text-faint)]';
 
 export type SpeedMode = 'stretch' | 'resample';
 
@@ -82,7 +82,7 @@ export function SpeedPopover({
             type="button"
             aria-pressed={speed === preset}
             onClick={() => onChange({ speed: preset })}
-            className={`rounded px-2 py-1 text-[11.5px] ${speed === preset
+            className={`rounded-[6px] px-2 py-1 text-[12px] ${speed === preset
               ? 'bg-[var(--accent)]/18 text-[var(--accent)]'
               : 'bg-[var(--bg-field)] text-[var(--text-muted)] hover:text-[var(--text)]'}`}
           >
@@ -93,7 +93,7 @@ export function SpeedPopover({
 
       <fieldset className="mt-3">
         <legend className={LABEL}>{t('audioNode.speed.mode')}</legend>
-        <label className="flex items-start gap-2 text-[11.5px] text-[var(--text-muted)]">
+        <label className="flex items-start gap-2 text-[12px] text-[var(--text-muted)]">
           <input
             type="radio"
             name="audio-speed-mode"
@@ -103,7 +103,7 @@ export function SpeedPopover({
           />
           <span>{t('audioNode.speed.stretch')}</span>
         </label>
-        <label className="mt-1 flex items-start gap-2 text-[11.5px] text-[var(--text-muted)]">
+        <label className="mt-1 flex items-start gap-2 text-[12px] text-[var(--text-muted)]">
           <input
             type="radio"
             name="audio-speed-mode"
@@ -115,7 +115,7 @@ export function SpeedPopover({
         </label>
       </fieldset>
 
-      <label className={`mt-2 flex items-center gap-2 text-[11.5px] ${keyLockAvailable ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)] opacity-60'}`}>
+      <label className={`mt-2 flex items-center gap-2 text-[12px] ${keyLockAvailable ? 'text-[var(--text-muted)]' : 'text-[var(--text-faint)] opacity-60'}`}>
         <input
           type="checkbox"
           checked={keyLockAvailable && pitchLock}
@@ -126,23 +126,23 @@ export function SpeedPopover({
         <span>{t('audioNode.speed.keyLock')}</span>
       </label>
 
-      <p className="mt-3 text-[11.5px] text-[var(--text-muted)]" data-speed-preview="">
+      <p className="mt-3 text-[12px] text-[var(--text-muted)]" data-speed-preview="">
         {seconds.toFixed(2)}s → <strong className="font-medium text-[var(--text)]">{next.toFixed(2)}s</strong>
       </p>
       {conflicts > 0 ? (
-        <p role="status" className="mt-1 text-[11.5px] text-[var(--err)]">
+        <p role="status" className="mt-1 text-[12px] text-[var(--err)]">
           {t('audioNode.speed.conflicts').replace('{n}', String(conflicts))}
         </p>
       ) : null}
 
       {notWired ? (
-        <p role="status" className="mt-3 rounded-md bg-[var(--warn)]/10 px-2 py-1.5 text-[11.5px] text-[var(--warn)]">
+        <p role="status" className="mt-3 rounded-[6px] bg-[var(--warn)]/10 px-2 py-1.5 text-[12px] text-[var(--warn)]">
           {notWired}
         </p>
       ) : null}
 
       <div className="mt-3 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="rounded-md px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
+        <button type="button" onClick={onCancel} className="rounded-[6px] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]">
           {t('audioNode.cancel')}
         </button>
         <button
@@ -151,7 +151,7 @@ export function SpeedPopover({
           disabled={busy}
           aria-disabled={notWired ? true : undefined}
           title={notWired}
-          className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          className="rounded-[6px] bg-[var(--accent)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
         >
           {t('audioNode.confirm')}
         </button>

@@ -30,7 +30,7 @@ export interface MyWorkflowRunAsk {
 }
 
 const BTN = 'flex h-[26px] items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-2 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50';
-const FIELD = 'h-7 w-full rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-1.5 text-[12px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]';
+const FIELD = 'h-7 w-full rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] px-1.5 text-[12px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]';
 const AREA = 'w-full resize-y rounded-md border border-[var(--border)] bg-[var(--bg-field)] px-2 py-1.5 text-[12px] leading-snug text-[var(--text)] outline-none focus:border-[var(--border-strong)]';
 
 function RunForm({ workflow, busy, canEdit, running, onRun }: {
@@ -49,20 +49,20 @@ function RunForm({ workflow, busy, canEdit, running, onRun }: {
   return (
     <form
       data-ai-workflow-run-form={workflow.id}
-      className="mt-2 flex flex-col gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5"
+      className="mt-2 flex flex-col gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-2.5"
       onSubmit={(event) => {
         event.preventDefault();
         if (!canEdit || busy || running) return;
         onRun({ prompt, params, refs: refsText.split(/\r?\n/).map((one) => one.trim()).filter(Boolean) });
       }}
     >
-      <label className="flex flex-col gap-1 text-[11.5px] text-[var(--text-muted)]">
+      <label className="flex flex-col gap-1 text-[12px] text-[var(--text-muted)]">
         {t('ai.input.prompt')}
         <textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('ai.input.promptPlaceholder')} className={AREA} />
       </label>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {fields.map((field) => (
-          <label key={field.key} className="flex flex-col gap-1 text-[11.5px] text-[var(--text-muted)]">
+          <label key={field.key} className="flex flex-col gap-1 text-[12px] text-[var(--text-muted)]">
             {t(field.labelKey)}
             {field.kind === 'select' ? (
               <select value={String(params[field.key] ?? '')} onChange={(e) => setParams((prev) => ({ ...prev, [field.key]: e.target.value }))} className={FIELD}>
@@ -83,7 +83,7 @@ function RunForm({ workflow, busy, canEdit, running, onRun }: {
           </label>
         ))}
       </div>
-      <label className="flex flex-col gap-1 text-[11.5px] text-[var(--text-muted)]">
+      <label className="flex flex-col gap-1 text-[12px] text-[var(--text-muted)]">
         {t('ai.mine.refsLabel')}
         <textarea rows={2} value={refsText} onChange={(e) => setRefsText(e.target.value)} placeholder="assets/image/ref.png" className={AREA} />
       </label>
@@ -106,16 +106,16 @@ function RunResults({ projectId, paths }: { projectId?: string; paths: readonly 
           const name = path.split('/').pop() ?? path;
           return /\.(png|jpe?g|webp|gif|avif)$/i.test(path) && url ? (
             <a key={path} href={url} download={name} title={path} className="block">
-              <img src={url} alt={path} className="h-20 w-28 rounded-md border border-[var(--border)] object-cover" />
+              <img src={url} alt={path} className="h-20 w-28 rounded-[6px] border border-[var(--border)] object-cover" />
             </a>
           ) : (
-            <a key={path} href={url} download={name} title={path} className="rounded-md border border-[var(--border)] px-2 py-1 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
+            <a key={path} href={url} download={name} title={path} className="rounded-[6px] border border-[var(--border)] px-2 py-1 text-[12px] text-[var(--text)] hover:bg-[var(--bg-hover)]">
               {name}
             </a>
           );
         })}
       </div>
-      <p className="break-all text-[10.5px] leading-snug text-[var(--text-faint)]">{paths.join('\n')}</p>
+      <p className="break-all text-[11px] leading-snug text-[var(--text-faint)]">{paths.join('\n')}</p>
     </div>
   );
 }
@@ -189,10 +189,10 @@ export function MyWorkflows({
       </div>
       <p className="shrink-0 text-[11px] leading-snug text-[var(--text-muted)]">{t('ai.mine.importHint')}</p>
       {readError || error ? (
-        <p className="shrink-0 text-[11.5px] text-[var(--err)]" data-ai-import-error="">{readError ?? error}</p>
+        <p className="shrink-0 text-[12px] text-[var(--err)]" data-ai-import-error="">{readError ?? error}</p>
       ) : null}
       {warnings.length ? (
-        <ul className="shrink-0 text-[11.5px] text-[var(--text-muted)]" data-ai-import-warnings="">
+        <ul className="shrink-0 text-[12px] text-[var(--text-muted)]" data-ai-import-warnings="">
           {warnings.map((one, at) => <li key={`${at}-${one}`} className="truncate">· {one}</li>)}
         </ul>
       ) : null}
@@ -200,11 +200,11 @@ export function MyWorkflows({
         {workflows.length ? workflows.map((one) => {
           const state = runs[one.id];
           return (
-            <div key={one.id} className="flex shrink-0 flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] p-2.5" data-ai-workflow-row={one.id}>
+            <div key={one.id} className="flex shrink-0 flex-col gap-2 rounded-[16px] border border-[var(--border)] bg-[var(--bg-panel)] p-2.5" data-ai-workflow-row={one.id}>
               <div className="flex items-start gap-1.5">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[12.5px] font-semibold text-[var(--text)]">{one.name}</div>
-                  {one.summary ? <div className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-[var(--text-muted)]">{one.summary}</div> : null}
+                  <div className="truncate text-[13px] font-semibold text-[var(--text)]">{one.name}</div>
+                  {one.summary ? <div className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-[var(--text-muted)]">{one.summary}</div> : null}
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {onRun ? (
                       <button
@@ -213,7 +213,7 @@ export function MyWorkflows({
                         data-ai-workflow-run={one.id}
                         aria-expanded={openRun === one.id}
                         onClick={() => setOpenRun((was) => (was === one.id ? null : one.id))}
-                        className="rounded-md border border-[var(--border)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                        className="rounded-[6px] border border-[var(--border)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
                       >
                         {t('ai.mine.run')}
                       </button>
@@ -223,7 +223,7 @@ export function MyWorkflows({
                       disabled={busy || !canEdit}
                       data-ai-dependency-check={one.id}
                       onClick={() => onCheck(one)}
-                      className="rounded-md border border-[var(--border)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50"
+                      className="rounded-[6px] border border-[var(--border)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50"
                     >
                       {t('ai.mine.check')}
                     </button>
@@ -235,7 +235,7 @@ export function MyWorkflows({
                   data-ai-delete={one.id}
                   disabled={busy || !canEdit}
                   onClick={() => onDelete(one)}
-                  className="shrink-0 rounded-md p-1 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--err)] disabled:opacity-50"
+                  className="shrink-0 rounded-[6px] p-1 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--err)] disabled:opacity-50"
                 >
                   <Trash2 size={13} />
                 </button>
@@ -244,7 +244,7 @@ export function MyWorkflows({
                 <RunForm workflow={one} busy={busy} canEdit={canEdit} running={Boolean(state?.running)} onRun={(ask) => onRun(one, ask)} />
               ) : null}
               {state ? (
-                <div className="rounded-lg border border-[var(--border)] px-2 py-1.5 text-[11.5px]" data-ai-workflow-run-state={one.id}>
+                <div className="rounded-[8px] border border-[var(--border)] px-2 py-1.5 text-[12px]" data-ai-workflow-run-state={one.id}>
                   {state.running ? (
                     <div className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-1.5 text-[var(--text-muted)]">
@@ -252,7 +252,7 @@ export function MyWorkflows({
                         <span className="truncate">{state.label || t('ai.mine.running')}</span>
                       </span>
                       {onCancelRun ? (
-                        <button type="button" onClick={() => onCancelRun(one)} className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                        <button type="button" onClick={() => onCancelRun(one)} className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                           {t('ai.mine.cancel')}
                         </button>
                       ) : null}

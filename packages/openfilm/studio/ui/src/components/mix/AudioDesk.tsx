@@ -162,7 +162,7 @@ export function AudioDesk({projectId}:{projectId:string}) {
             const x=viewport.x-96-left;
             if (x > size || x+viewport.width < 0) return null;
             return <button key={b.id} onClick={() => send('select',{id:b.id})} aria-pressed={data.selected.includes(b.id)}
-              className="absolute inset-y-1 overflow-hidden rounded border border-[var(--border)] bg-[var(--bg-field)] text-left aria-pressed:border-[var(--accent)]"
+              className="absolute inset-y-1 overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-field)] text-left aria-pressed:border-[var(--accent)]"
               style={{left,width:size,opacity:b.off ? 0.5 : 1}}>
               <span className="absolute inset-x-2 top-1 truncate text-xs">{b.title}</span>
               <BlockWaveform url={b.url} width={size} height={44} color="var(--tl-wave)" volume={b.volume}

@@ -246,12 +246,12 @@ export function CutoutStudio({ projectId, folder, paths, onBack, onMade }: {
       <div className="w-full max-w-[620px]" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <Card title={title} onClose={back}>
           {(phase === 'brush' || phase === 'done') ? (
-            <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('cutoutStudio.hint')}</p>
+            <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('cutoutStudio.hint')}</p>
           ) : null}
 
           {phase === 'brush' ? (
             <>
-              <div className="relative mt-2 overflow-hidden rounded-md border border-[var(--border)]" style={CHECKER}>
+              <div className="relative mt-2 overflow-hidden rounded-[6px] border border-[var(--border)]" style={CHECKER}>
                 <img ref={photo} src={urlOf(src, 0)} alt="" onLoad={onPhoto} draggable={false}
                   className="block h-auto w-full select-none" />
                 <canvas ref={paint}
@@ -269,7 +269,7 @@ export function CutoutStudio({ projectId, folder, paths, onBack, onMade }: {
                   onPointerLeave={() => { last.current = null; }} />
               </div>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <div className="flex overflow-hidden rounded-md border border-[var(--border)]">
+                <div className="flex overflow-hidden rounded-[6px] border border-[var(--border)]">
                   <button type="button" onClick={() => setErase(false)}
                     className={`px-2.5 py-1 text-[12px] ${erase ? 'text-[var(--text-muted)]' : 'bg-[var(--primary)] text-[var(--on-primary)]'}`}>{t('cutoutStudio.brush')}</button>
                   <button type="button" onClick={() => setErase(true)}
@@ -278,7 +278,7 @@ export function CutoutStudio({ projectId, folder, paths, onBack, onMade }: {
                 <input type="range" min={8} max={120} step={2} value={brush} onChange={(e) => setBrush(Number(e.target.value))}
                   aria-label={t('cutoutStudio.brush')} className="w-[110px] accent-[var(--primary)]" />
                 <button type="button" onClick={clear} disabled={!painted}
-                  className="rounded-md px-2 py-1 text-[12px] text-[var(--text-muted)] disabled:opacity-40">{t('cutoutStudio.clear')}</button>
+                  className="rounded-[6px] px-2 py-1 text-[12px] text-[var(--text-muted)] disabled:opacity-40">{t('cutoutStudio.clear')}</button>
               </div>
               <CardActions>
                 <CardButton weight="quiet" onClick={back}>{t('cutoutStudio.back')}</CardButton>
@@ -288,7 +288,7 @@ export function CutoutStudio({ projectId, folder, paths, onBack, onMade }: {
             </>
           ) : phase === 'running' ? (
             <>
-              <p className="mt-3 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+              <p className="mt-3 text-[13px] leading-relaxed text-[var(--text-muted)]">
                 {step === 'download' ? t('cutoutStudio.progressDownload') : step === 'analyse' ? t('cutoutStudio.progressAnalyse') : t('cutoutStudio.running')}
               </p>
               <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--border)]">
@@ -300,7 +300,7 @@ export function CutoutStudio({ projectId, folder, paths, onBack, onMade }: {
             </>
           ) : phase === 'failed' ? (
             <>
-              <p className="mt-2 whitespace-pre-line break-words text-[12.5px] leading-relaxed text-[var(--err)]">
+              <p className="mt-2 whitespace-pre-line break-words text-[13px] leading-relaxed text-[var(--err)]">
                 {t('cutoutStudio.failed').replace('{reason}', error)}
               </p>
               <CardActions>
@@ -319,7 +319,7 @@ export function CutoutStudio({ projectId, folder, paths, onBack, onMade }: {
                   handleLabel={t('cutoutStudio.compareHandle')}
                 />
               </div>
-              <label className="mt-3 block text-[11.5px] text-[var(--text-muted)]">
+              <label className="mt-3 block text-[12px] text-[var(--text-muted)]">
                 {t('cutoutStudio.feather')}
                 <span className="ml-1 tabular-nums text-[var(--text)]">{feather}</span>
               </label>

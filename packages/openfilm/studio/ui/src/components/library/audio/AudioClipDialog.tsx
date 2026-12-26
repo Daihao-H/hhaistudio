@@ -140,7 +140,7 @@ export function AudioClipDialog({ source, onClose }: { source: AudioClipSource |
     <div role="presentation" data-audio-clip-dialog=""
       className="pointer-events-none fixed inset-0 z-[2147483000] flex items-center justify-center bg-black/45 p-6">
       <div role="dialog" aria-modal="true" aria-label={source.name} data-audio-clip-length={Math.round(length)}
-        className="pointer-events-auto w-full max-w-[520px] rounded-xl bg-[var(--bg-raised)] p-4 shadow-2xl ring-1 ring-[var(--border)]">
+        className="pointer-events-auto w-full max-w-[520px] rounded-[16px] bg-[var(--bg-raised)] p-4 shadow-2xl ring-1 ring-[var(--border)]">
         <audio ref={audio} src={source.playUrl} preload="metadata"
           onLoadedMetadata={(e) => {
             const sec = e.currentTarget.duration;
@@ -165,13 +165,13 @@ export function AudioClipDialog({ source, onClose }: { source: AudioClipSource |
         <div className="flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--text)]">{source.name}</span>
           <button type="button" onClick={onClose} aria-label={t('audioClip.close')}
-            className="grid h-6 w-6 place-items-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="grid h-6 w-6 place-items-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <X size={13} />
           </button>
         </div>
 
         <div ref={track} data-audio-clip-track="" data-audio-clip-boxing={boxing ? '' : undefined}
-          className={`relative mt-3 h-[72px] w-full select-none overflow-hidden rounded-lg bg-[var(--bg-field)] ${boxing ? 'cursor-ew-resize' : 'cursor-crosshair'}`}
+          className={`relative mt-3 h-[72px] w-full select-none overflow-hidden rounded-[8px] bg-[var(--bg-field)] ${boxing ? 'cursor-ew-resize' : 'cursor-crosshair'}`}
           onPointerDown={(e) => {
             if (e.button !== 0 || grabbing.current) return;
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -259,11 +259,11 @@ export function AudioClipDialog({ source, onClose }: { source: AudioClipSource |
               : t('audioClip.loading')}
           </span>
           <button type="button" onClick={whole} data-audio-clip-clear=""
-            className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="rounded-[6px] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             {t('audioClip.clear')}
           </button>
           <button type="button" onClick={whole}
-            className="rounded-md px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="rounded-[6px] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             {t('audioClip.whole')}
           </button>
         </div>
@@ -284,7 +284,7 @@ export function AudioClipDialog({ source, onClose }: { source: AudioClipSource |
               e.dataTransfer.effectAllowed = 'copyMove';
             }}
             onDragEnd={() => clearResourceDrag()}
-            className="inline-flex h-8 shrink-0 cursor-grab items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 text-[12px] font-medium text-[var(--on-accent)] active:cursor-grabbing">
+            className="inline-flex h-8 shrink-0 cursor-grab items-center gap-1.5 rounded-[6px] bg-[var(--accent)] px-3 text-[12px] font-medium text-[var(--on-accent)] active:cursor-grabbing">
             <GripVertical size={13} />{t('audioClip.dragToTimeline')}
           </div>
         </div>

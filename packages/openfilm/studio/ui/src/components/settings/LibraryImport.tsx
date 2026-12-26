@@ -94,7 +94,7 @@ export function LibraryImport({ onRefresh }: {onRefresh: () => Promise<void>}) {
     .sort(([a],[b]) => (order.indexOf(a)+1 || 99)-(order.indexOf(b)+1 || 99)) : [];
   const foundKinds = order.filter((kind) => (report?.found?.[kind]?.length ?? 0) > 0);
   const foundTotal = foundKinds.reduce((n,kind) => n + (report?.found?.[kind]?.length ?? 0), 0);
-  return <section className="mt-4 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg-field)] p-3 text-[13px] text-[var(--text-muted)]">
+  return <section className="mt-4 space-y-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] p-3 text-[13px] text-[var(--text-muted)]">
     <div className="flex flex-wrap items-center gap-3"><SettingsButton disabled={busy} onClick={()=>discover()}>{scan ? w[2] : w[0]}</SettingsButton>
       <SettingsButton disabled={busy} onClick={pickManual}>{lang === 'zh-CN' ? '手动添加 HMXK 文件夹' : 'Add HMXK folder manually'}</SettingsButton>
       {scan ? <SettingsButton onClick={() => scan.abort()}>{w[7]}</SettingsButton> : <span>{w[1]}</span>}</div>

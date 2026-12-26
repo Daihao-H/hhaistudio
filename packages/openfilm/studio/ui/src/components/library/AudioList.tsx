@@ -154,7 +154,7 @@ export function Tile({ item, playing, loading = false, size, cover }: { item: Li
   const look = React.useMemo(() => (cover ? coverLook(item) : soundLook(item)), [item, cover]);
   const Mark = MARKS[item.group] ?? AudioWaveform;
   return (
-    <span className="relative grid shrink-0 place-items-center overflow-hidden rounded-lg text-white" style={{ width: size, height: size }}>
+    <span className="relative grid shrink-0 place-items-center overflow-hidden rounded-[8px] text-white" style={{ width: size, height: size }}>
       <span className={`absolute -inset-1 ${cover ? '' : 'blur-[2px]'}`} style={look} />
       {cover && item.cover ? <img src={libraryUrl(item.cover)} alt="" draggable={false} loading="lazy" className="absolute inset-0 h-full w-full object-cover" /> : null}
       {cover ? null : <Mark size={size * 0.38} strokeWidth={1.8} className={`relative drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)] ${playing || loading ? 'opacity-0' : 'opacity-90 group-hover:opacity-0'}`} />}
@@ -198,14 +198,14 @@ export function SoundRow({ item, name, group, picked, kept, addTip, onRetry, onP
       draggable
       data-library-audio={item.id}
       aria-busy={downloading}
-      className={`group grid h-[60px] cursor-default select-none grid-cols-[44px_minmax(0,1fr)] items-center gap-3 rounded-lg px-2 ${picked ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
+      className={`group grid h-[60px] cursor-default select-none grid-cols-[44px_minmax(0,1fr)] items-center gap-3 rounded-[8px] px-2 ${picked ? 'bg-[var(--bg-field)]' : 'hover:bg-[var(--bg-field)]'}`}
       onClick={(e) => { if (e.detail < 2) onPreview(); }}
       aria-label={name}
     >
       <Tile item={item} playing={false} loading={downloading} size={44} />
       <span className="flex min-w-0 flex-col justify-center gap-1">
         <span className="flex h-6 min-w-0 items-center gap-2">
-          <span className={`truncate text-[12.5px] font-medium ${picked ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>{name}</span>
+          <span className={`truncate text-[13px] font-medium ${picked ? 'text-[var(--accent)]' : 'text-[var(--text)]'}`}>{name}</span>
           <span className="shrink-0 text-[11px] text-[var(--text-faint)]">{group}</span>
           <span className="ml-auto shrink-0 text-[11px] tabular-nums text-[var(--text-faint)]">{lengthOf(item.durationMs ?? 0, t)}</span>
           <Buttons item={item} kept={kept} addTip={addTip} onAdd={onAdd} onRetry={onRetry} always={picked} here={here} />

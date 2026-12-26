@@ -143,22 +143,22 @@ export const ExportTray = React.forwardRef<ExportTrayHandle, { projectId: string
       <button ref={trigger} type="button" data-export-queue-trigger="" aria-expanded={open} aria-controls={open ? id : undefined}
         aria-label={`${headline}${pct == null ? '' : ` · ${pct}%`}`}
         title={headline}
-        className="flex h-[26px] min-w-[48px] shrink-0 items-center justify-center gap-1 rounded-md bg-[var(--bg-hover)] px-1.5 text-[11px] font-medium tabular-nums text-[var(--text)] transition hover:bg-[var(--bg-pressed)]">
+        className="flex h-[26px] min-w-[48px] shrink-0 items-center justify-center gap-1 rounded-[6px] bg-[var(--bg-hover)] px-1.5 text-[11px] font-medium tabular-nums text-[var(--text)] transition hover:bg-[var(--bg-pressed)]">
         {icon}
         {pct == null ? visible.length : `${pct}%`}
       </button>
     }>
       <section ref={panel} id={id} tabIndex={-1} data-export-queue="" aria-label={headline}
-        className="pointer-events-auto flex max-h-[var(--popover-max-h)] w-[min(340px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border outline-none border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]">
+        className="pointer-events-auto flex max-h-[var(--popover-max-h)] w-[min(340px,calc(100vw-24px))] flex-col overflow-hidden rounded-[16px] border outline-none border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]">
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
           {icon}
-          <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text)]">{headline}</span>
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text)]">{headline}</span>
           {!active.length && (
             <button
               type="button"
               onClick={() => { const closed = new Set(jobs.map((j) => j.id)); keepClosed(projectId, closed); setDismissed(closed); setOpen(false); }}
               aria-label={t('exportTray.close')}
-              className="rounded-md p-1 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+              className="rounded-[6px] p-1 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
             >
               <X size={14} />
             </button>
@@ -168,14 +168,14 @@ export const ExportTray = React.forwardRef<ExportTrayHandle, { projectId: string
           {visible.map((job) => (
             <li key={job.id} className="border-b border-[var(--border)] px-3.5 py-2.5 last:border-b-0">
               <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text)]">{job.label || job.kind}</span>
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text)]">{job.label || job.kind}</span>
                 {jobIsActive(job) ? (
                   <button
                     type="button"
                     data-export-cancel=""
                     disabled={cancelling(job)}
                     onClick={() => cancel(job)}
-                    className="shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-[var(--text-muted)] transition enabled:hover:bg-[var(--bg-hover)] enabled:hover:text-[var(--err)] disabled:cursor-default disabled:opacity-50"
+                    className="shrink-0 rounded-[6px] px-1.5 py-0.5 text-[12px] text-[var(--text-muted)] transition enabled:hover:bg-[var(--bg-hover)] enabled:hover:text-[var(--err)] disabled:cursor-default disabled:opacity-50"
                   >
                     {t('exportTray.cancel')}
                   </button>
@@ -186,7 +186,7 @@ export const ExportTray = React.forwardRef<ExportTrayHandle, { projectId: string
                       onClick={() => fileAction(openExport(projectId, job.id))}
                       title={t('exportTray.open')}
                       aria-label={t('exportTray.open')}
-                      className="rounded-md p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                      className="rounded-[6px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
                     >
                       <Play size={13} />
                     </button>
@@ -195,7 +195,7 @@ export const ExportTray = React.forwardRef<ExportTrayHandle, { projectId: string
                       onClick={() => fileAction(revealExport(projectId, job.id))}
                       title={t('exportTray.reveal')}
                       aria-label={t('exportTray.reveal')}
-                      className="rounded-md p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                      className="rounded-[6px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
                     >
                       <FolderOpen size={13} />
                     </button>
@@ -214,10 +214,10 @@ export const ExportTray = React.forwardRef<ExportTrayHandle, { projectId: string
 function JobLine({ job, cancelling, t }: { job: ExportJob; cancelling: boolean; t: (k: string) => string }) {
   const [whole, setWhole] = React.useState(false);
   if (cancelling) {
-    return <p className="mt-0.5 text-[11.5px] text-[var(--text-faint)]">{t('exportTray.cancelling')}</p>;
+    return <p className="mt-0.5 text-[12px] text-[var(--text-faint)]">{t('exportTray.cancelling')}</p>;
   }
   if (job.status === 'waiting') {
-    return <p className="mt-0.5 text-[11.5px] text-[var(--text-faint)]">{t(job.paused?'exportQueue.paused':'exportTray.queued')}</p>;
+    return <p className="mt-0.5 text-[12px] text-[var(--text-faint)]">{t(job.paused?'exportQueue.paused':'exportTray.queued')}</p>;
   }
   if (job.status === 'running') {
     const pct = Math.round(job.progress * 100);
@@ -236,7 +236,7 @@ function JobLine({ job, cancelling, t }: { job: ExportJob; cancelling: boolean; 
         <p className="mt-1 flex items-center gap-1.5 text-[11px] tabular-nums text-[var(--text-faint)]">
           <span className="min-w-0 flex-1 truncate">{parts.join(' · ')}{left ? ' ·' : ''}</span>
           {left ? <span className="shrink-0">{left}</span> : null}
-          {job.encoder ? <span className="shrink-0 rounded bg-[var(--bg-field)] px-1 py-px font-mono text-[10px]">{job.encoder}</span> : null}
+          {job.encoder ? <span className="shrink-0 rounded-[6px] bg-[var(--bg-field)] px-1 py-px font-mono text-[10px]">{job.encoder}</span> : null}
           <span className="shrink-0">{pct}%</span>
         </p>
       </div>
@@ -248,17 +248,17 @@ function JobLine({ job, cancelling, t }: { job: ExportJob; cancelling: boolean; 
     const opaque = job.alpha != null && !job.alpha.any;
     return (
       <>
-        {opaque && <p className="mt-0.5 text-[11.5px] leading-snug text-[var(--warn)]">{t('exportTray.notTransparent')}</p>}
+        {opaque && <p className="mt-0.5 text-[12px] leading-snug text-[var(--warn)]">{t('exportTray.notTransparent')}</p>}
         {/* E-10: what the export did not draw — named, with each reason on the line's tooltip, never a silent drop */}
         {job.fxNotes?.length ? (
-          <p className="mt-0.5 break-words text-[11.5px] leading-snug text-[var(--warn)]" title={job.fxNotes.map((n) => t(n.note)).join('\n')}>
+          <p className="mt-0.5 break-words text-[12px] leading-snug text-[var(--warn)]" title={job.fxNotes.map((n) => t(n.note)).join('\n')}>
             {t('effects.export.notes')
               .replace('{m}', String(job.fxNotes.length))
               .replace('{names}', job.fxNotes.map((n) => t((effectDefOf(n.effectId) ?? unknownDefOf(n.effectId)).title)).join(', '))}
           </p>
         ) : null}
-        {job.draftsRefused ? <p className="mt-0.5 break-words text-[11.5px] leading-snug text-[var(--warn)]">{t('exportTray.draftsRefused').replace('{folder}', job.draftsRefused)}</p> : null}
-        <p className="mt-0.5 truncate text-[11.5px] text-[var(--text-faint)]" title={job.outputs.join('\n')}>
+        {job.draftsRefused ? <p className="mt-0.5 break-words text-[12px] leading-snug text-[var(--warn)]">{t('exportTray.draftsRefused').replace('{folder}', job.draftsRefused)}</p> : null}
+        <p className="mt-0.5 truncate text-[12px] text-[var(--text-faint)]" title={job.outputs.join('\n')}>
           {[job.outputs.length === 1 ? basenameOf(job.outputs[0]!) : t('exportTray.files').replace('{n}', String(job.outputs.length)),
             job.bytes ? formatBytes(job.bytes) : '', took ? t('exportTray.took').replace('{time}', took) : ''].filter(Boolean).join(' · ')}
         </p>
@@ -266,7 +266,7 @@ function JobLine({ job, cancelling, t }: { job: ExportJob; cancelling: boolean; 
     );
   }
   if (job.status === 'cancelled') {
-    return <p className="mt-0.5 text-[11.5px] text-[var(--text-faint)]">{t('exportTray.cancelled')}</p>;
+    return <p className="mt-0.5 text-[12px] text-[var(--text-faint)]">{t('exportTray.cancelled')}</p>;
   }
   /* a long failure is cut to three lines: a click (or the pointer resting on it) shows all of it */
   const error = job.diskFull ? t('exportTray.diskFull') : job.error || t('exportTray.failed');
@@ -279,13 +279,13 @@ function JobLine({ job, cancelling, t }: { job: ExportJob; cancelling: boolean; 
         title={whole ? undefined : error}
         onClick={() => { if (!window.getSelection()?.toString()) setWhole((w) => !w); }}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setWhole((w) => !w); } }}
-        className={`mt-0.5 cursor-pointer whitespace-pre-wrap break-words text-[11.5px] leading-snug text-[var(--err)] ${whole ? 'select-text' : 'line-clamp-3'}`}
+        className={`mt-0.5 cursor-pointer whitespace-pre-wrap break-words text-[12px] leading-snug text-[var(--err)] ${whole ? 'select-text' : 'line-clamp-3'}`}
       >
         {error}
       </p>
       {/* E-10: the renderer's own lines, for an export that came out wrong — opened with the error, not instead of it */}
       {whole && job.log?.length ? (
-        <pre className="mt-1 max-h-56 select-text overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--bg-field)] p-1.5 font-mono text-[10.5px] leading-snug text-[var(--text-muted)]">
+        <pre className="mt-1 max-h-56 select-text overflow-auto whitespace-pre-wrap break-words rounded-[6px] bg-[var(--bg-field)] p-1.5 font-mono text-[11px] leading-snug text-[var(--text-muted)]">
           {job.log.join('\n')}
         </pre>
       ) : null}

@@ -152,7 +152,7 @@ export function CropSection({
             <button
               type="button"
               onClick={onStartCrop}
-              className="flex h-5 items-center gap-1 rounded-[4px] px-1.5 text-[10.5px] font-medium text-[var(--accent)] transition hover:bg-[var(--bg-hover)]"
+              className="flex h-5 items-center gap-1 rounded-[6px] px-1.5 text-[11px] font-medium text-[var(--accent)] transition hover:bg-[var(--bg-hover)]"
             >
               <CropIcon size={11} />{t('inspector.cropStart')}
             </button>
@@ -216,7 +216,7 @@ export function CropSection({
           ) : null}
         </>
       ) : (
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.cropCustom')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.cropCustom')}</p>
       )}
       {framing && frame !== null ? (
         <>
@@ -379,7 +379,7 @@ export function MaskSection({
               type="button"
               aria-pressed={editing}
               onClick={() => setEditing((v) => !v)}
-              className={`flex h-5 items-center gap-1 rounded-[4px] px-1.5 text-[10.5px] font-medium transition hover:bg-[var(--bg-hover)] ${editing ? 'bg-[var(--bg-field)] text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}
+              className={`flex h-5 items-center gap-1 rounded-[6px] px-1.5 text-[11px] font-medium transition hover:bg-[var(--bg-hover)] ${editing ? 'bg-[var(--bg-field)] text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}
             >
               <SquareDashed size={11} />{t('inspector.maskEditOnPicture')}
             </button>
@@ -391,7 +391,7 @@ export function MaskSection({
       )}
     >
       {mask === null ? (
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.maskCustom')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.maskCustom')}</p>
       ) : (
         <Segmented
           label={t('inspector.maskShape')}
@@ -424,7 +424,7 @@ export function MaskSection({
               type="button"
               aria-pressed={now.invert}
               onClick={() => look.commit(edit((m) => ({ ...m, invert: !m.invert })))}
-              className={`flex h-[26px] items-center justify-center gap-1 rounded-[5px] text-[11px] transition ${now.invert
+              className={`flex h-[26px] items-center justify-center gap-1 rounded-[6px] text-[11px] transition ${now.invert
                 ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-[0_0_0_0.5px_var(--border-strong)]'
                 : 'bg-[var(--bg-field)] text-[var(--text-muted)] hover:text-[var(--text)]'}`}
             >
@@ -504,7 +504,7 @@ function MaskStrokeFields({ look, t, box }: { look: Look; t: T; box: MaskBox | n
             />
             <NumField
               label={t('inspector.strokeWidth')}
-              prefix={<span className="block h-[7px] w-[9px] rounded-[1.5px] border-[1.5px]" style={{ borderColor: 'currentColor' }} />}
+              prefix={<span className="block h-[7px] w-[9px] rounded-[6px] border-[1.5px]" style={{ borderColor: 'currentColor' }} />}
               value={look.common((read) => { const w = maskStrokeOf(read('filter'))?.width; return w == null ? undefined : pxOfWidth(w); })}
               unit="px"
               min={0}
@@ -568,7 +568,7 @@ function RadiusField({ look, t }: { look: Look; t: T }) {
           title={croppedNow ? t('inspector.cornersCropped') : t('inspector.cornersEach')}
           disabled={croppedNow}
           onClick={() => setEach((v) => !v)}
-          className={`flex h-[26px] w-6 items-center justify-center rounded-[5px] transition disabled:opacity-40 ${each ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}
+          className={`flex h-[26px] w-6 items-center justify-center rounded-[6px] transition disabled:opacity-40 ${each ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}
         >
           <Scan size={12} />
         </button>
@@ -749,7 +749,7 @@ export function StrokeSection({ look, t }: { look: Look; t: T }) {
       )}
     >
       {stroke === null ? (
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.effectCustom')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.effectCustom')}</p>
       ) : has ? (
         <>
           <ColorField
@@ -773,7 +773,7 @@ export function StrokeSection({ look, t }: { look: Look; t: T }) {
             />
             <NumField
               label={t('inspector.strokeWidth')}
-              prefix={<span className="block h-[7px] w-[9px] rounded-[1.5px] border-[1.5px]" style={{ borderColor: 'currentColor' }} />}
+              prefix={<span className="block h-[7px] w-[9px] rounded-[6px] border-[1.5px]" style={{ borderColor: 'currentColor' }} />}
               value={look.common((read) => placedStrokeOf(read)?.width)}
               unit="px"
               min={0}
@@ -795,7 +795,7 @@ export function StrokeSection({ look, t }: { look: Look; t: T }) {
             onChange={(s) => look.commit(edit({ style: s as StrokeStyle }))}
           />
           {cut !== false && position !== 'inside' ? (
-            <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.strokeCut')}</p>
+            <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.strokeCut')}</p>
           ) : null}
         </>
       ) : null}
@@ -834,7 +834,7 @@ export function AdjustSection({ look, t }: { look: Look; t: T }) {
   if (readable === false) {
     return (
       <Section id="adjust" title={t('inspector.adjust')}>
-        <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.adjustCustom')}</p>
+        <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.adjustCustom')}</p>
       </Section>
     );
   }
@@ -901,7 +901,7 @@ export function FilterSection({ look, t }: { look: Look; t: T }) {
         </SectionAction>
       )}
     >
-      <p className="truncate text-[11.5px] font-medium text-[var(--text)]">{nameOf(item.name, lang)}</p>
+      <p className="truncate text-[12px] font-medium text-[var(--text)]">{nameOf(item.name, lang)}</p>
       <SliderField
         label={t('inspector.filterAmount')}
         value={Math.round(now.amount * 100)}
@@ -1039,18 +1039,18 @@ export function EffectsSection({ look, t, inner = false }: { look: Look; t: T; i
           onOpenChange={setAdding}
           align="end"
           trigger={(
-            <button type="button" aria-label={t('inspector.effectAdd')} className="flex h-5 w-5 items-center justify-center rounded-[5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            <button type="button" aria-label={t('inspector.effectAdd')} className="flex h-5 w-5 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
               <Plus size={12} />
             </button>
           )}
         >
-          <div className="min-w-[140px] rounded-[7px] border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
+          <div className="min-w-[140px] rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
             {missing.map((m) => (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => add(m.id)}
-                className="flex w-full items-center rounded-[5px] px-2 py-1.5 text-left text-[11.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
+                className="flex w-full items-center rounded-[6px] px-2 py-1.5 text-left text-[12px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]"
               >
                 {m.label}
               </button>
@@ -1059,7 +1059,7 @@ export function EffectsSection({ look, t, inner = false }: { look: Look; t: T; i
         </Popover>
       ) : null}
     >
-      {none ? <p className="text-[10.5px] leading-[15px] text-[var(--text-faint)]">{t('inspector.effectsNone')}</p> : null}
+      {none ? <p className="text-[11px] leading-[15px] text-[var(--text-faint)]">{t('inspector.effectsNone')}</p> : null}
       {shadow === null ? custom(t('inspector.shadow')) : has(shadow) ? (
         <>
           <SubLabel aside={removeBtn('shadow')}>{t('inspector.shadow')}</SubLabel>
@@ -1125,7 +1125,7 @@ export function EffectsSection({ look, t, inner = false }: { look: Look; t: T; i
         <>
           <SubLabel aside={removeBtn('fade')}>{t('inspector.fade')}</SubLabel>
           <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-1.5">
-            <div role="group" aria-label={t('inspector.fadeSides')} className="flex h-[26px] items-center gap-0.5 rounded-[5px] bg-[var(--bg-field)] p-px">
+            <div role="group" aria-label={t('inspector.fadeSides')} className="flex h-[26px] items-center gap-0.5 rounded-[6px] bg-[var(--bg-field)] p-px">
               {(['top', 'right', 'bottom', 'left'] as const).map((side) => {
                 const on = fadeOn(side) === true;
                 return (
@@ -1136,7 +1136,7 @@ export function EffectsSection({ look, t, inner = false }: { look: Look; t: T; i
                     aria-label={t(`inspector.fadeSide.${side}`)}
                     title={t(`inspector.fadeSide.${side}`)}
                     onClick={() => fadeToggle(side)}
-                    className={`flex h-6 flex-1 items-center justify-center rounded-[4px] transition ${on
+                    className={`flex h-6 flex-1 items-center justify-center rounded-[6px] transition ${on
                       ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-[0_0_0_0.5px_var(--border-strong)]'
                       : 'text-[var(--text-faint)] hover:text-[var(--text)]'}`}
                   >
@@ -1267,7 +1267,7 @@ export function TypographySection({ look, t, svg, sample }: { look: Look; t: T; 
           before.current = null;
           look.commit(edit);
         }}
-        className="group/field relative flex h-[26px] min-w-0 w-full items-center overflow-hidden rounded-[5px] bg-[var(--bg-field)] ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] hover:ring-[var(--border)] focus-within:bg-[var(--bg-panel)] focus-within:ring-[1.5px] focus-within:ring-[var(--accent)]"
+        className="group/field relative flex h-[26px] min-w-0 w-full items-center overflow-hidden rounded-[6px] bg-[var(--bg-field)] ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] hover:ring-[var(--border)] focus-within:bg-[var(--bg-panel)] focus-within:ring-[1.5px] focus-within:ring-[var(--accent)]"
       />
       <Row>
         <SelectField
@@ -1387,7 +1387,7 @@ function FontSizeMenu({ t, onPick, onPreview, onRevert }: { t: T; onPick: (n: nu
             aria-selected={false}
             onMouseEnter={() => show(n)}
             onClick={() => { previewing.current = false; setOpen(false); onPick(n); }}
-            className="block w-full px-3 py-[3px] text-left text-[11.5px] tabular-nums text-[var(--text)] hover:bg-[var(--bg-hover)]"
+            className="block w-full px-3 py-[3px] text-left text-[12px] tabular-nums text-[var(--text)] hover:bg-[var(--bg-hover)]"
           >
             {n}
           </button>
@@ -1444,7 +1444,7 @@ export function AdvancedSection({
     >
       {cls ? (
         <label className="flex flex-col gap-1">
-          <span className="text-[10.5px] text-[var(--text-muted)]">{t('inspector.classes')}</span>
+          <span className="text-[11px] text-[var(--text-muted)]">{t('inspector.classes')}</span>
           <input
             type="text"
             spellCheck={false}
@@ -1461,11 +1461,11 @@ export function AdvancedSection({
               if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
               if (e.key === 'Escape') { e.preventDefault(); dropDraft.current = true; e.currentTarget.blur(); }
             }}
-            className="h-[26px] w-full rounded-[5px] bg-[var(--bg-field)] px-2 font-mono text-[10.5px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+            className="h-[26px] w-full rounded-[6px] bg-[var(--bg-field)] px-2 font-mono text-[11px] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
           />
         </label>
       ) : null}
-      <span className="text-[10.5px] text-[var(--text-muted)]">{t('inspector.clipCss')}</span>
+      <span className="text-[11px] text-[var(--text-muted)]">{t('inspector.clipCss')}</span>
       <textarea
         aria-label={t('inspector.clipCss')}
         spellCheck={false}
@@ -1482,7 +1482,7 @@ export function AdvancedSection({
           if (e.key === 'Escape') { e.preventDefault(); dropDraft.current = true; e.currentTarget.blur(); }
         }}
         rows={Math.min(8, Math.max(2, (draft ?? css).split('\n').length))}
-        className="block w-full resize-y rounded-[5px] bg-[var(--bg-field)] px-2 py-1.5 font-mono text-[10.5px] leading-[1.5] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
+        className="block w-full resize-y rounded-[6px] bg-[var(--bg-field)] px-2 py-1.5 font-mono text-[11px] leading-[1.5] text-[var(--text)] outline-none ring-1 ring-inset ring-transparent placeholder:text-[var(--text-faint)] hover:ring-[var(--border)] focus:bg-[var(--bg-panel)] focus:ring-[1.5px] focus:ring-[var(--accent)]"
       />
     </Section>
   );

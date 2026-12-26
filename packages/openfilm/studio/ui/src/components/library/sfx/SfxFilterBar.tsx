@@ -136,7 +136,7 @@ function Chip(props: {
       title={props.title}
       disabled={props.disabled}
       onClick={props.onClick}
-      className={`h-6 shrink-0 rounded-md px-2 text-[11.5px] transition-colors ${
+      className={`h-6 shrink-0 rounded-[6px] px-2 text-[12px] transition-colors ${
         props.disabled
           ? 'cursor-not-allowed text-[var(--text-faint)] opacity-60'
           : props.active
@@ -159,7 +159,7 @@ function NumberField(props: {
   onChange: (next: number | null) => void;
 }) {
   return (
-    <label className="flex items-center gap-1 text-[11.5px] text-[var(--text-muted)]">
+    <label className="flex items-center gap-1 text-[12px] text-[var(--text-muted)]">
       <span className="shrink-0">{props.label}</span>
       <input
         type="number"
@@ -177,7 +177,7 @@ function NumberField(props: {
           const parsed = Number.parseFloat(raw);
           props.onChange(Number.isFinite(parsed) ? parsed : null);
         }}
-        className="h-6 w-16 rounded-md bg-[var(--bg-field)] px-1.5 text-[11.5px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
+        className="h-6 w-16 rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[12px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
       />
     </label>
   );
@@ -231,20 +231,20 @@ export function SfxFilterBar(props: SfxFilterBarProps) {
               title={t('audioWork.sfxLib.filter.reroll')}
               aria-label={t('audioWork.sfxLib.filter.reroll')}
               onClick={props.onReroll}
-              className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+              className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
             >
               <RotateCcw size={12} />
             </button>
           ) : null}
         </div>
 
-        <label className="ml-auto flex shrink-0 items-center gap-1 text-[11.5px] text-[var(--text-muted)]">
+        <label className="ml-auto flex shrink-0 items-center gap-1 text-[12px] text-[var(--text-muted)]">
           <span>{t('audioWork.sfxLib.filter.sortLabel')}</span>
           <select
             value={sortKey}
             aria-label={t('audioWork.sfxLib.filter.sortLabel')}
             onChange={(e) => onSortChange(e.target.value as LibrarySort)}
-            className="h-6 rounded-md bg-[var(--bg-field)] px-1.5 text-[11.5px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
+            className="h-6 rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[12px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
           >
             {sortKeys.map((one) => (
               <option key={one} value={one}>{t(`audioWork.sfxLib.sort.${one}`)}</option>
@@ -257,7 +257,7 @@ export function SfxFilterBar(props: SfxFilterBarProps) {
           onClick={() => setOpen((one) => !one)}
           aria-expanded={open}
           aria-label={t('audioWork.sfxLib.filter.more')}
-          className="flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+          className="flex h-6 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
         >
           {t('audioWork.sfxLib.filter.more')}
           <ChevronDown size={12} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} />
@@ -265,7 +265,7 @@ export function SfxFilterBar(props: SfxFilterBarProps) {
       </div>
 
       {open ? (
-        <div className="flex flex-col gap-1.5 rounded-lg bg-[var(--bg-field)] px-2 py-2">
+        <div className="flex flex-col gap-1.5 rounded-[8px] bg-[var(--bg-field)] px-2 py-2">
           {/* 目录（含子目录） */}
           {props.folders?.length ? (
             <div className="flex items-center gap-2">
@@ -274,7 +274,7 @@ export function SfxFilterBar(props: SfxFilterBarProps) {
                 value={filter.folder ?? ''}
                 aria-label={t('audioWork.sfxLib.filter.folder.label')}
                 onChange={(e) => patch({ folder: e.target.value || null })}
-                className="h-6 min-w-0 flex-1 rounded-md bg-[var(--bg-panel,#16181d)] px-1.5 text-[11.5px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                className="h-6 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-panel,#16181d)] px-1.5 text-[12px] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
               >
                 <option value="">{t('audioWork.sfxLib.filter.folder.any')}</option>
                 {props.folders.map((one) => (
@@ -467,7 +467,7 @@ export function SfxFilterBar(props: SfxFilterBarProps) {
                         type="button"
                         aria-pressed={active}
                         onClick={() => patch({ tags: toggleIn(filter.tags, one.tag) })}
-                        className={`h-6 shrink-0 rounded-md px-2 text-[11.5px] ${
+                        className={`h-6 shrink-0 rounded-[6px] px-2 text-[12px] ${
                           active
                             ? 'bg-[var(--bg-pressed)] text-[var(--text)]'
                             : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'
@@ -488,7 +488,7 @@ export function SfxFilterBar(props: SfxFilterBarProps) {
               <button
                 type="button"
                 onClick={props.onReset}
-                className="h-6 rounded-md px-2 text-[11.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                className="h-6 rounded-[6px] px-2 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
               >
                 {t('audioWork.sfxLib.filter.reset')}
               </button>

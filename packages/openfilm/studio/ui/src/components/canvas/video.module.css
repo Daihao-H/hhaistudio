@@ -92,5 +92,5 @@
 :global(html[data-focus-nav='tab']) .seek:focus-visible {
   outline: 1px solid rgb(255 255 255 / 80%);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: 6px;
 }

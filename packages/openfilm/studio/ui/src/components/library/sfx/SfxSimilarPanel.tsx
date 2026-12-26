@@ -100,11 +100,11 @@ export function SfxSimilarPanel(props: SfxSimilarPanelProps) {
         <h3 className="text-[12px] font-medium text-[var(--text)]">
           {props.title ?? t('audioWork.sfxLib.similar.title')}
         </h3>
-        {asset ? <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-faint)]">{asset.name}</span> : null}
+        {asset ? <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-faint)]">{asset.name}</span> : null}
       </header>
 
       {!asset ? null : items.length === 0 ? (
-        <p className="px-1 py-2 text-[11.5px] text-[var(--text-faint)]">{t('audioWork.sfxLib.similar.empty')}</p>
+        <p className="px-1 py-2 text-[12px] text-[var(--text-faint)]">{t('audioWork.sfxLib.similar.empty')}</p>
       ) : (
         <ul className="flex min-h-0 flex-col gap-0.5 overflow-y-auto">
           {items.map((item) => (
@@ -119,7 +119,7 @@ export function SfxSimilarPanel(props: SfxSimilarPanelProps) {
                     props.onPick?.(item.asset);
                   }
                 }}
-                className="flex cursor-default items-center gap-2 rounded-md px-1 py-1 hover:bg-[var(--bg-hover)]"
+                className="flex cursor-default items-center gap-2 rounded-[6px] px-1 py-1 hover:bg-[var(--bg-hover)]"
               >
                 {props.onPlay ? (
                   <button

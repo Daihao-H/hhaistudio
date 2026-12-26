@@ -37,14 +37,14 @@ export function StageGuides({ title = false, action = false, thirds = false }: P
       {action ? (
         <div
           data-guide="action"
-          className="absolute rounded-[2px] border !border-[var(--guide-action)]"
+          className="absolute rounded-[6px] border !border-[var(--guide-action)]"
           style={{ inset: ACTION_INSET, boxShadow: '0 0 0 1px var(--guide-halo)' }}
         />
       ) : null}
       {title ? (
         <div
           data-guide="title"
-          className="absolute rounded-[2px] border-2 !border-[var(--guide-title)]"
+          className="absolute rounded-[6px] border-2 !border-[var(--guide-title)]"
           style={{ inset: TITLE_INSET, boxShadow: '0 0 0 1px var(--guide-halo)' }}
         />
       ) : null}

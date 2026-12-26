@@ -24,14 +24,14 @@ export function NotWiredDrawer({ drawer, onClose }: NotWiredDrawerProps) {
       onPointerDown={(e) => e.stopPropagation()}
     >
       <h2 className="text-[13px] font-medium text-[var(--text)]">{words}</h2>
-      <p role="status" className="mt-3 rounded-md bg-[var(--warn)]/10 px-2 py-1.5 text-[11.5px] text-[var(--warn)]">
+      <p role="status" className="mt-3 rounded-[6px] bg-[var(--warn)]/10 px-2 py-1.5 text-[12px] text-[var(--warn)]">
         {t('audioNode.notWired')}
       </p>
       <div className="mt-auto flex justify-end">
         <button
           type="button"
           onClick={onClose}
-          className="rounded-md px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
+          className="rounded-[6px] px-2 py-1 text-[12px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]"
         >
           {t('audioNode.close')}
         </button>

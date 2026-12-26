@@ -52,7 +52,7 @@ export interface MulticamSource {
 }
 
 const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border)] px-2 text-[12px] text-[var(--text)] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40';
-const PRIMARY = 'inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 text-[12.5px] font-medium text-[var(--primary-contrast,white)] outline-none transition hover:opacity-90 focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40';
+const PRIMARY = 'inline-flex h-8 items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 text-[13px] font-medium text-[var(--primary-contrast,white)] outline-none transition hover:opacity-90 focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:pointer-events-none disabled:opacity-40';
 
 function clock(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
@@ -280,14 +280,14 @@ export function MulticamDialog({ open, projectId, sources, onClose, onApply }: {
   return createPortal(
     <div className="fixed inset-0 z-[10100] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={t('multicam.title')}
-        className="flex max-h-[90vh] w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-[960px] flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-panel)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}>
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-[var(--border)] px-3">
           <Magnet size={15} className="shrink-0 text-[var(--text-muted)]" aria-hidden />
           <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text)]">{t('multicam.title')}</h2>
-          <span className={`text-[11.5px] ${saved ? 'text-[var(--text-faint)]' : 'text-[var(--warn)]'}`}>{saved ? t('multicam.saved') : t('multicam.unsaved')}</span>
+          <span className={`text-[12px] ${saved ? 'text-[var(--text-faint)]' : 'text-[var(--warn)]'}`}>{saved ? t('multicam.saved') : t('multicam.unsaved')}</span>
           <button type="button" aria-label={t('multicam.close')} onClick={onClose}
-            className="grid h-7 w-7 place-items-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="grid h-7 w-7 place-items-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <X size={15} />
           </button>
         </header>
@@ -295,24 +295,24 @@ export function MulticamDialog({ open, projectId, sources, onClose, onApply }: {
         <div className="flex min-h-0 flex-1">
           {/* 左：组与新建 */}
           <aside className="flex w-[250px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-[var(--border)] p-3">
-            <div className="text-[11.5px] font-medium text-[var(--text-faint)]">{t('multicam.groups')}</div>
+            <div className="text-[12px] font-medium text-[var(--text-faint)]">{t('multicam.groups')}</div>
             {(groups ?? []).map((group) => (
               <button key={group.id} type="button" onClick={() => setSelectedId(group.id)}
-                className={`flex h-8 items-center gap-2 rounded-md px-2 text-left text-[12.5px] transition ${group.id === current?.id ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'}`}>
+                className={`flex h-8 items-center gap-2 rounded-[6px] px-2 text-left text-[13px] transition ${group.id === current?.id ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'}`}>
                 <span className="min-w-0 flex-1 truncate">{group.name}</span>
                 <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-faint)]">{(group.angles as Angle[]).length}</span>
               </button>
             ))}
-            {groups && !groups.length ? <p className="text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('multicam.noGroups')}</p> : null}
+            {groups && !groups.length ? <p className="text-[12px] leading-relaxed text-[var(--text-faint)]">{t('multicam.noGroups')}</p> : null}
 
             <div className="mt-1 border-t border-[var(--border)] pt-3">
-              <div className="text-[11.5px] font-medium text-[var(--text-faint)]">{t('multicam.newGroup')}</div>
+              <div className="text-[12px] font-medium text-[var(--text-faint)]">{t('multicam.newGroup')}</div>
               {!sources.length ? (
-                <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('multicam.emptySources')}</p>
+                <p className="mt-2 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('multicam.emptySources')}</p>
               ) : (
                 <>
                   <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('multicam.groupName')}
-                    className="mt-2 h-8 w-full rounded-md border border-[var(--border)] bg-transparent px-2 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--primary)]" />
+                    className="mt-2 h-8 w-full rounded-[6px] border border-[var(--border)] bg-transparent px-2 text-[13px] text-[var(--text)] outline-none focus:border-[var(--primary)]" />
                   <div className="mt-2 flex max-h-[220px] flex-col gap-1 overflow-y-auto">
                     {sources.slice(0, 24).map((source) => (
                       <label key={source.path} className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--text-muted)]">
@@ -323,7 +323,7 @@ export function MulticamDialog({ open, projectId, sources, onClose, onApply }: {
                             setPicked(next);
                           }} />
                         <span className="min-w-0 flex-1 truncate">{source.name}</span>
-                        <span className="shrink-0 text-[10.5px] tabular-nums text-[var(--text-faint)]">{clock(source.durationMs)}</span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-faint)]">{clock(source.durationMs)}</span>
                       </label>
                     ))}
                   </div>
@@ -338,7 +338,7 @@ export function MulticamDialog({ open, projectId, sources, onClose, onApply }: {
           {/* 右：多画面、时间条与切点 */}
           <section className="flex min-w-0 flex-1 flex-col">
             {!current ? (
-              <div className="grid flex-1 place-items-center p-6 text-[12.5px] text-[var(--text-faint)]">{t('multicam.noGroups')}</div>
+              <div className="grid flex-1 place-items-center p-6 text-[13px] text-[var(--text-faint)]">{t('multicam.noGroups')}</div>
             ) : (
               <>
                 <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -353,7 +353,7 @@ export function MulticamDialog({ open, projectId, sources, onClose, onApply }: {
                           const next = cutAt(current as never, timeMs, angle.id) as Group;
                           commit((groups ?? []).map((g) => (g.id === next.id ? next : g)));
                         }}
-                          className={`group relative aspect-video overflow-hidden rounded-md border bg-black text-left outline-none transition focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${active ? 'border-[var(--accent)]' : inside ? 'border-[var(--border)]' : 'border-transparent opacity-60 hover:opacity-100'}`}
+                          className={`group relative aspect-video overflow-hidden rounded-[6px] border bg-black text-left outline-none transition focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${active ? 'border-[var(--accent)]' : inside ? 'border-[var(--border)]' : 'border-transparent opacity-60 hover:opacity-100'}`}
                           title={angle.name}>
                           {source ? (
                             <video ref={(el) => { if (el) videos.current.set(angle.id, el); else videos.current.delete(angle.id); }}
@@ -376,7 +376,7 @@ export function MulticamDialog({ open, projectId, sources, onClose, onApply }: {
                       {playing ? <Pause size={13} /> : <Play size={13} />}
                       {t(playing ? 'viewer.pause' : 'viewer.play')}
                     </button>
-                    <span className="text-[11.5px] tabular-nums text-[var(--text-muted)]">{clock(timeMs)} / {clock(total)}</span>
+                    <span className="text-[12px] tabular-nums text-[var(--text-muted)]">{clock(timeMs)} / {clock(total)}</span>
                     <span className="min-w-0 flex-1" />
                     <button type="button" className={BTN} onClick={() => void sync()} disabled={busy !== null}>
                       {busy === 'sync' ? <Loader2 size={13} className="animate-spin" /> : <Magnet size={13} />}
@@ -387,7 +387,7 @@ export function MulticamDialog({ open, projectId, sources, onClose, onApply }: {
                   {/* 组时间条：片段颜色 = 机位，刻线 = 切点 */}
                   <div className="mt-2 flex items-center gap-2">
                     <div ref={stripRef} onPointerDown={seekFrom}
-                      className="relative h-9 min-w-0 flex-1 cursor-pointer overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg-hover)]">
+                      className="relative h-9 min-w-0 flex-1 cursor-pointer overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-hover)]">
                       {segments.map((segment) => (
                         <div key={`${segment.startMs}-${segment.angleId}`} title={segment.angleId}
                           className="absolute top-0 h-full border-r border-[var(--border)] bg-[var(--accent)]/25"
@@ -424,7 +424,7 @@ export function MulticamDialog({ open, projectId, sources, onClose, onApply }: {
                             const next = setManualOffset(current as never, angle.id, ms) as Group;
                             commit((groups ?? []).map((g) => (g.id === next.id ? next : g)));
                           }}
-                          className="h-6 w-16 shrink-0 rounded border border-[var(--border)] bg-transparent px-1 text-right text-[11px] tabular-nums text-[var(--text)] outline-none focus:border-[var(--primary)]" />
+                          className="h-6 w-16 shrink-0 rounded-[6px] border border-[var(--border)] bg-transparent px-1 text-right text-[11px] tabular-nums text-[var(--text)] outline-none focus:border-[var(--primary)]" />
                         <span className="shrink-0">ms</span>
                       </label>
                     ))}
@@ -436,7 +436,7 @@ export function MulticamDialog({ open, projectId, sources, onClose, onApply }: {
                 </div>
 
                 <footer className="flex shrink-0 items-center gap-2 border-t border-[var(--border)] px-3 py-2">
-                  {problem ? <p role="alert" className="min-w-0 flex-1 break-words text-[11.5px] leading-snug text-[var(--err)]">{problem}</p> : <span className="flex-1" />}
+                  {problem ? <p role="alert" className="min-w-0 flex-1 break-words text-[12px] leading-snug text-[var(--err)]">{problem}</p> : <span className="flex-1" />}
                   <span className="text-[11px] text-[var(--text-faint)]">{t('multicam.segments').replace('{n}', String(segments.length))}</span>
                   <button type="button" className={BTN} onClick={onClose}>{t('multicam.close')}</button>
                   <button type="button" className={PRIMARY} onClick={() => void apply()} disabled={busy !== null || !total}>

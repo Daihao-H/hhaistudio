@@ -54,7 +54,7 @@ export interface AudioResultItem {
 /** How long a first click on the bin waits for the second, in ms. */
 const CONFIRM_MS = 3000;
 
-const FIELD = 'h-6 min-w-0 flex-1 rounded-md bg-[var(--bg-field)] px-1.5 text-[11.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
+const FIELD = 'h-6 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-1.5 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]';
 const SMALL = 'rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';
 
 export function AudioResultList({ domain, audioPlayer, items, folders, onFoldersChange, favorites = [], onFavorite, onAdd, projectId, onDownload, onRetry, onCancel, onDetails }: {
@@ -334,7 +334,7 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
         onDragStart={(e) => startDrag(e, item)}
         onDragEnd={() => { clearResourceDrag(); setDragging(null); setOver(null); }}
         onMouseLeave={() => disarm(key)}
-        className={`group rounded-lg border bg-[var(--bg-field)] px-2.5 py-2 ${selected.has(key)
+        className={`group rounded-[8px] border bg-[var(--bg-field)] px-2.5 py-2 ${selected.has(key)
           ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]'
           : 'border-[var(--border)]'}`}>
         <div className="flex items-center gap-2">
@@ -355,7 +355,7 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
             disabled={item.state !== 'done' || !item.play}
             title={item.state === 'done' && item.play ? t('audioClip.dragToTimeline') : undefined}
             className="min-w-0 flex-1 text-left disabled:cursor-default">
-            <span className="block truncate text-[12.5px] font-medium text-[var(--text)]">{item.name}</span>
+            <span className="block truncate text-[13px] font-medium text-[var(--text)]">{item.name}</span>
             {item.summary ? <span className="block truncate text-[11px] text-[var(--text-faint)]">{item.summary}</span> : null}
             {item.state === 'done' && item.play ? <AudioPeakWave url={savedWaveUrl(item.play)} played={audioPlayer.item?.id === previewId(item) && audioPlayer.duration > 0 ? audioPlayer.time / audioPlayer.duration : 0} className="mt-1 h-3" /> : null}
           </button>
@@ -367,30 +367,30 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
                 ) : null}
                 {onDownload ? (
                   <button type="button" onClick={() => onDownload(item)} aria-label={t('audioWork.result.download')} title={t('audioWork.result.download')}
-                    className="rounded-md p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Download size={13} /></button>
+                    className="rounded-[6px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Download size={13} /></button>
                 ) : null}
                 {onFavorite ? (
                   <button type="button" onClick={() => onFavorite(item.id)} aria-label={t('audioWork.result.favorite')} title={t('audioWork.result.favorite')}
                     aria-pressed={favorites.includes(item.id)}
-                    className={`rounded-md p-1 transition hover:bg-[var(--bg-hover)] ${favorites.includes(item.id) ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}><Heart size={13} fill={favorites.includes(item.id) ? 'currentColor' : 'none'} /></button>
+                    className={`rounded-[6px] p-1 transition hover:bg-[var(--bg-hover)] ${favorites.includes(item.id) ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}><Heart size={13} fill={favorites.includes(item.id) ? 'currentColor' : 'none'} /></button>
                 ) : null}
                 {onDetails ? (
                   <button type="button" onClick={() => { setOpen(open === item.id ? null : item.id); onDetails(item); }} aria-label={t('audioWork.result.details')} title={t('audioWork.result.details')}
-                    className={`rounded-md p-1 transition hover:bg-[var(--bg-hover)] ${open === item.id ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}><ExternalLink size={13} /></button>
+                    className={`rounded-[6px] p-1 transition hover:bg-[var(--bg-hover)] ${open === item.id ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}><ExternalLink size={13} /></button>
                 ) : null}
               </>
             ) : item.state === 'running' && onCancel ? (
               <button type="button" onClick={() => onCancel(item)} aria-label={t('audioWork.result.cancel')} title={t('audioWork.result.cancel')}
-                className="rounded-md p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Square size={12} fill="currentColor" /></button>
+                className="rounded-[6px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Square size={12} fill="currentColor" /></button>
             ) : item.state === 'failed' && onRetry ? (
               <button type="button" onClick={() => onRetry(item)} aria-label={t('audioWork.result.retry')} title={t('audioWork.result.retry')}
-                className="rounded-md p-1 text-[var(--accent)] transition hover:bg-[var(--bg-hover)]"><RefreshCw size={13} /></button>
+                className="rounded-[6px] p-1 text-[var(--accent)] transition hover:bg-[var(--bg-hover)]"><RefreshCw size={13} /></button>
             ) : null}
             {item.state === 'running' ? null : (
               <button type="button" onClick={() => bin(item)} data-result-bin={key}
                 aria-label={armed ? t('audioWork.result.confirmRemove') : t('audioWork.result.remove')}
                 title={armed ? t('audioWork.result.confirmRemove') : t('audioWork.result.remove')}
-                className={`inline-flex items-center gap-1 rounded-md p-1 transition hover:bg-[var(--bg-hover)] ${armed
+                className={`inline-flex items-center gap-1 rounded-[6px] p-1 transition hover:bg-[var(--bg-hover)] ${armed
                   ? 'text-[var(--err)] opacity-100'
                   : 'text-[var(--text-muted)] opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}>
                 <Trash2 size={13} />
@@ -405,10 +405,10 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
           </div>
         ) : null}
         {item.state === 'failed' && item.error ? (
-          <div className="mt-1.5 whitespace-pre-wrap text-[11.5px] leading-relaxed text-[var(--err)]">{item.error}</div>
+          <div className="mt-1.5 whitespace-pre-wrap text-[12px] leading-relaxed text-[var(--err)]">{item.error}</div>
         ) : null}
         {open === item.id && item.from ? (
-          <div className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+          <div className="mt-1.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
             {t('audioWork.result.from')}: {item.from}
           </div>
         ) : null}
@@ -421,31 +421,31 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
       className="flex min-h-0 min-w-0 flex-col outline-none">
       {/* 批量移出：已选 N 项；和行里的垃圾桶一样，第一下武装、第二下才动手，文件留在磁盘上 */}
       {selected.size ? (
-        <div className="sticky top-0 z-10 mb-2 flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-raised)] px-2 py-1">
+        <div className="sticky top-0 z-10 mb-2 flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-raised)] px-2 py-1">
           <span className="min-w-0 flex-1 truncate text-[11px] tabular-nums text-[var(--text-muted)]">
             {t('audioWork.result.selectionCount').replace('{n}', String(selected.size))}
           </span>
           {canDragOutFiles() ? (
             <button type="button" onClick={() => void exportSelected()} title={t('audioWork.sfxLib.exportSelected')}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+              className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
               <Download size={11} />{t('audioWork.sfxLib.exportSelected')}
             </button>
           ) : null}
           <button type="button" onClick={removeSelected}
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)] ${batchArmed
+            className={`inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] transition hover:bg-[var(--bg-hover)] ${batchArmed
               ? 'text-[var(--err)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
             <Trash2 size={11} />{batchArmed ? t('audioWork.result.confirmRemove') : t('audioWork.result.remove')}
           </button>
           <button type="button" onClick={clearSelection} aria-label={t('audioWork.result.clearSelection')}
             title={t('audioWork.result.clearSelection')}
-            className="grid h-5 w-5 place-items-center rounded text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="grid h-5 w-5 place-items-center rounded-[6px] text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <X size={11} />
           </button>
         </div>
       ) : null}
       {exported ? (
-        <div className="mb-2 rounded-md border border-[var(--border)] bg-[var(--bg-raised)] px-2 py-1 text-[11px] text-[var(--text-muted)]">{exported}</div>
+        <div className="mb-2 rounded-[6px] border border-[var(--border)] bg-[var(--bg-raised)] px-2 py-1 text-[11px] text-[var(--text-muted)]">{exported}</div>
       ) : null}
       {shown ? (
         <div className="flex flex-col gap-2">
@@ -462,7 +462,7 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
           ) : (
             <div className="flex justify-end">
               <button type="button" onClick={() => { setCreating(true); setMadeName(''); }} data-result-new-folder
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                 <FolderPlus size={12} />{t('audioWork.result.folder.new')}
               </button>
             </div>
@@ -480,11 +480,11 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
                     setOver((cur) => (cur === section.id ? null : cur));
                   }}
                   onDrop={(e) => dropOnSection(e, section)}
-                  className={`group/sec flex items-center gap-1 rounded-md px-1 py-0.5 transition ${hot ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}>
+                  className={`group/sec flex items-center gap-1 rounded-[6px] px-1 py-0.5 transition ${hot ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}>
                   <button type="button" onClick={() => onFoldersChange(toggleSection(folders, section.id))}
                     aria-expanded={!folded}
                     aria-label={t(folded ? 'audioWork.result.folder.expand' : 'audioWork.result.folder.collapse')}
-                    className="grid h-5 w-5 shrink-0 place-items-center rounded text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                    className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                     <ChevronDown size={12} className={`transition-transform ${folded ? '-rotate-90' : ''}`} />
                   </button>
                   {renaming === section.id ? (
@@ -496,7 +496,7 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
                       }}
                       aria-label={t('audioWork.result.folder.name')} className={FIELD} />
                   ) : (
-                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-[var(--text-muted)]">
+                    <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[var(--text-muted)]">
                       {section.folder?.name ?? t(`audioWork.result.folder.${section.auto ?? 'other'}`)}
                     </span>
                   )}
@@ -505,10 +505,10 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
                     <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover/sec:opacity-100 focus-within:opacity-100">
                       <button type="button" onClick={() => { setRenaming(section.id); setRenameName(section.folder!.name); }}
                         aria-label={t('audioWork.result.folder.rename')} title={t('audioWork.result.folder.rename')}
-                        className="rounded p-0.5 text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Pencil size={11} /></button>
+                        className="rounded-[6px] p-0.5 text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"><Pencil size={11} /></button>
                       <button type="button" onClick={() => onFoldersChange(removeFolder(folders, section.id))}
                         aria-label={t('audioWork.result.folder.remove')} title={t('audioWork.result.folder.remove')}
-                        className="rounded p-0.5 text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--err)]"><Trash2 size={11} /></button>
+                        className="rounded-[6px] p-0.5 text-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--err)]"><Trash2 size={11} /></button>
                     </span>
                   ) : null}
                 </div>
@@ -522,7 +522,7 @@ export function AudioResultList({ domain, audioPlayer, items, folders, onFolders
           })}
         </div>
       ) : (
-        <p className="py-3 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('audioWork.result.none')}</p>
+        <p className="py-3 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('audioWork.result.none')}</p>
       )}
     </div>
   );

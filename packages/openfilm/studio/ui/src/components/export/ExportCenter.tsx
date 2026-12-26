@@ -625,7 +625,7 @@ export function ExportCenter(props: ExportCenterProps) {
                 type="button"
                 aria-pressed={on}
                 onClick={() => { patch('dest', d.id); setResult(null); }}
-                className={`flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
+                className={`flex items-start gap-2.5 rounded-[8px] px-2.5 py-2 text-left transition ${
                   on ? 'bg-[var(--bg-pressed)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
               >
@@ -640,7 +640,7 @@ export function ExportCenter(props: ExportCenterProps) {
             );
           })}
           </div>
-          <div className="shrink-0 border-t border-[var(--border)] px-5 py-3 text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+          <div className="shrink-0 border-t border-[var(--border)] px-5 py-3 text-[11px] leading-relaxed text-[var(--text-faint)]">
             {t('exportCenter.engineDesktop')}
           </div>
         </nav>
@@ -649,7 +649,7 @@ export function ExportCenter(props: ExportCenterProps) {
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex shrink-0 items-center gap-2 px-5 pb-1 pt-4">
             <div className="min-w-0 flex-1">
-              <h3 className="text-[14px] font-semibold text-[var(--text)]">{t(`exportCenter.dest.${dest}`)}</h3>
+              <h3 className="text-[13px] font-semibold text-[var(--text)]">{t(`exportCenter.dest.${dest}`)}</h3>
               <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-muted)]">{tApp(`exportCenter.destDesc.${dest}`)}</p>
             </div>
             <button
@@ -657,7 +657,7 @@ export function ExportCenter(props: ExportCenterProps) {
               onClick={onClose}
               disabled={Boolean(working)}
               aria-label={t('exportDialog.close')}
-              className="self-start rounded-lg p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+              className="self-start rounded-[8px] p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
             >
               <X size={16} />
             </button>
@@ -795,12 +795,12 @@ export function ExportCenter(props: ExportCenterProps) {
                             type="button"
                             aria-pressed={on}
                             onClick={() => patch('alpha', { source: b.clipId })}
-                            className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition ${
+                            className={`flex items-center gap-2.5 rounded-[8px] border px-3 py-2 text-left transition ${
                               on ? 'border-[var(--text)] bg-[var(--bg-hover)]' : 'border-[var(--border)] hover:border-[var(--text-faint)]'
                             }`}
                           >
                             <span className={`h-3.5 w-3.5 shrink-0 rounded-full border ${on ? 'border-[4px] border-[var(--text)]' : 'border-[var(--text-faint)]'}`} />
-                            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text)]">{b.label}</span>
+                            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text)]">{b.label}</span>
                             <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-faint)]">
                               {b.clipId === WHOLE_FILM ? t('exportCenter.alphaWholeHint') : `${formatFilmTime(b.startMs)} · ${formatFilmTime(b.durMs)}`}
                             </span>
@@ -971,7 +971,7 @@ export function ExportCenter(props: ExportCenterProps) {
                       <Toggle checked={s.audio.mix || !s.audio.stems} onChange={(mix) => patch('audio', { mix })} label={t('exportCenter.audioMix')} disabled={!s.audio.stems} />
                       <Toggle checked={s.audio.stems} onChange={(stems) => patch('audio', { stems })} label={t('exportCenter.audioStems')} />
                       {s.audio.stems && film && (
-                        <p className="pl-6 text-[11.5px] text-[var(--text-faint)]">
+                        <p className="pl-6 text-[12px] text-[var(--text-faint)]">
                           {STEM_KINDS.filter((k) => soundKinds.has(k)).map((k) => t(`exportCenter.stem.${k}`)).join(' · ') || t('exportCenter.noAudio')}
                         </p>
                       )}
@@ -1144,7 +1144,7 @@ export function ExportCenter(props: ExportCenterProps) {
           <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-3 border-t border-[var(--border)] px-5 py-3.5">
             <div className="flex min-w-[280px] max-w-[560px] flex-1 items-center gap-2">
               {toDrafts ? (
-                <span className="flex h-10 min-w-0 items-center gap-2 rounded-lg border border-[var(--border)] px-3 text-[13px] text-[var(--text-muted)]">
+                <span className="flex h-10 min-w-0 items-center gap-2 rounded-[8px] border border-[var(--border)] px-3 text-[13px] text-[var(--text-muted)]">
                   <Clapperboard size={15} className="shrink-0" />
                   <span className="truncate">{tApp('exportCenter.nleDraftTitle')}</span>
                 </span>
@@ -1152,7 +1152,7 @@ export function ExportCenter(props: ExportCenterProps) {
                 <span
                   title={folder}
                   aria-label={`${t('exportCenter.saveTo')}: ${folder || '—'}`}
-                  className="flex h-10 min-w-0 max-w-[45%] shrink-0 items-center gap-2 rounded-lg border border-[var(--border)] px-3 text-[13px] text-[var(--text)]"
+                  className="flex h-10 min-w-0 max-w-[45%] shrink-0 items-center gap-2 rounded-[8px] border border-[var(--border)] px-3 text-[13px] text-[var(--text)]"
                 >
                   <FolderOpen size={15} className="shrink-0 text-[var(--text-muted)]" />
                   <span className="min-w-0 truncate">{folderName(folder) || '—'}</span>
@@ -1171,7 +1171,7 @@ export function ExportCenter(props: ExportCenterProps) {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing && !disabled) { e.preventDefault(); void queue(requests); }
                   }}
-                  className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] px-3 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--text-faint)]"
+                  className="h-10 min-w-0 flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] px-3 text-[13px] text-[var(--text)] outline-none transition focus:border-[var(--text-faint)]"
                 />
               )}
             </div>
@@ -1200,7 +1200,7 @@ export function ExportCenter(props: ExportCenterProps) {
                 type="button"
                 onClick={() => void queue(requests)}
                 disabled={disabled}
-                className="flex h-10 shrink-0 items-center gap-2 rounded-xl bg-[var(--primary)] px-6 text-[13.5px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex h-10 shrink-0 items-center gap-2 rounded-[16px] bg-[var(--primary)] px-6 text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {working ? <Loader2 size={14} className="animate-spin" /> : null}
                 {primaryLabel}
@@ -1230,19 +1230,19 @@ function folderName(path: string): string {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-muted)]">{label}</span>
+      <span className="text-[12px] font-medium uppercase tracking-wide text-[var(--text-muted)]">{label}</span>
       {children}
     </div>
   );
 }
 
 function Hint({ children }: { children: React.ReactNode }) {
-  return <p className="text-[11.5px] leading-relaxed text-[var(--text-muted)]">{children}</p>;
+  return <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">{children}</p>;
 }
 
 function Callout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-field)] px-3 py-2.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
+    <div className="flex items-start gap-2 rounded-[16px] border border-[var(--border)] bg-[var(--bg-field)] px-3 py-2.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
       <AlertTriangle size={14} className="mt-0.5 shrink-0 text-[var(--warn)]" />
       <span>{children}</span>
     </div>
@@ -1258,11 +1258,11 @@ function OptionCard({ on, disabled, title, desc, onClick }: {
       aria-pressed={on}
       disabled={disabled}
       onClick={onClick}
-      className={`flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${
+      className={`flex flex-col items-start gap-0.5 rounded-[16px] border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${
         on ? 'border-[var(--border-strong)] bg-[var(--bg-pressed)]' : 'border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
       }`}
     >
-      <span className="text-[12.5px] font-medium text-[var(--text)]">{title}</span>
+      <span className="text-[13px] font-medium text-[var(--text)]">{title}</span>
       <span className="text-[11px] leading-snug text-[var(--text-muted)]">{desc}</span>
     </button>
   );
@@ -1310,11 +1310,11 @@ function Chips<V extends string | number>({ value, options, onChange }: {
             type="button"
             aria-pressed={on}
             onClick={() => onChange(o.value)}
-            className={`flex min-w-[56px] flex-col items-center rounded-lg border px-2.5 py-1.5 transition ${
+            className={`flex min-w-[56px] flex-col items-center rounded-[8px] border px-2.5 py-1.5 transition ${
               on ? 'border-[var(--text)] bg-[var(--bg-hover)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--text-faint)]'
             }`}
           >
-            <span className="text-[12.5px] font-medium tabular-nums">{o.label}</span>
+            <span className="text-[13px] font-medium tabular-nums">{o.label}</span>
             {o.sub ? <span className="text-[10px] tabular-nums text-[var(--text-faint)]">{o.sub}</span> : null}
           </button>
         );
@@ -1357,7 +1357,7 @@ function Toggle({ checked, onChange, label, disabled, locked }: {
 }) {
   const tone = disabled ? 'text-[var(--text-faint)]' : checked || locked ? 'text-[var(--text)]' : 'text-[var(--text-muted)]';
   return (
-    <label className={`flex select-none items-center gap-2.5 text-[12.5px] ${tone} ${disabled || locked ? 'cursor-default' : 'cursor-pointer'}`}>
+    <label className={`flex select-none items-center gap-2.5 text-[13px] ${tone} ${disabled || locked ? 'cursor-default' : 'cursor-pointer'}`}>
       <button
         type="button"
         role="switch"
@@ -1384,7 +1384,7 @@ function PartToggle({ checked, onChange, label, hint, size, disabled, locked }: 
         <Toggle checked={checked} onChange={onChange} label={label} disabled={disabled} locked={locked} />
         {size && <span className="ml-auto font-mono text-[11px] tabular-nums text-[var(--text-faint)]">{size}</span>}
       </div>
-      <p className="pl-[40px] text-[11.5px] leading-snug text-[var(--text-faint)]">{hint}</p>
+      <p className="pl-[40px] text-[12px] leading-snug text-[var(--text-faint)]">{hint}</p>
     </div>
   );
 }
@@ -1410,7 +1410,7 @@ function AspectGlyph({ frame, stage, fill = 'contain' }: { frame: FilmFrameId; s
   const w = Math.max(6, box.w * k);
   const h = Math.max(6, box.h * k);
   return (
-    <span className="relative inline-block shrink-0 overflow-hidden rounded-[2px] border border-[var(--text-faint)]" style={{ width: w, height: h }}>
+    <span className="relative inline-block shrink-0 overflow-hidden rounded-[6px] border border-[var(--text-faint)]" style={{ width: w, height: h }}>
       <span
         className="absolute bg-[var(--text-muted)] opacity-50"
         style={{
@@ -1446,7 +1446,7 @@ function FrameField({ value, fill, current, stage, onChange, onFill, t }: {
               type="button"
               aria-pressed={on}
               onClick={() => onChange(f === current ? 'current' : f)}
-              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition ${
+              className={`flex items-center gap-1.5 rounded-[8px] border px-2.5 py-1.5 text-[12px] font-medium transition ${
                 on ? 'border-[var(--text)] bg-[var(--bg-hover)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--text-faint)]'
               }`}
             >

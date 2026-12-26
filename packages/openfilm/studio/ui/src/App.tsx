@@ -47,7 +47,7 @@ const ProjectView = lazy(() => import('./components/ProjectView')
     const zh = document.documentElement.lang.startsWith('zh') || navigator.language.startsWith('zh');
     return <main role="alert" className="grid h-screen place-content-center gap-4 text-center">
       <p>{zh ? '剪辑器加载失败，请检查本地服务。' : 'Editor unavailable. Check the local service.'}</p>
-      <button type="button" className="rounded bg-white/10 px-4 py-2" onClick={() => location.reload()}>
+      <button type="button" className="rounded-[6px] bg-white/10 px-4 py-2" onClick={() => location.reload()}>
         {zh ? '重新加载' : 'Reload'}
       </button>
     </main>;
@@ -127,17 +127,17 @@ function LockedNotice() {
   const COMMAND = 'openfilm open';
   return (
     <div role="alert" className="fixed inset-0 z-[10050] flex items-center justify-center bg-[var(--bg-app)] p-6">
-      <div className="w-full max-w-[460px] rounded-2xl border border-[var(--border)] bg-[var(--bg-raised)] p-6 shadow-[var(--shadow-lg)]">
-        <p className="text-[16px] font-semibold text-[var(--text)]">{t('connection.lockedTitle')}</p>
+      <div className="w-full max-w-[460px] rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] p-6 shadow-[var(--shadow-lg)]">
+        <p className="text-[15px] font-semibold text-[var(--text)]">{t('connection.lockedTitle')}</p>
         <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-muted)]">{t('connection.lockedBody')}</p>
-        <p className="mt-3 rounded-lg bg-[var(--bg-field)] px-3 py-2 font-mono text-[12px] text-[var(--text-muted)]">{`${location.origin}/open?key=…`}</p>
+        <p className="mt-3 rounded-[8px] bg-[var(--bg-field)] px-3 py-2 font-mono text-[12px] text-[var(--text-muted)]">{`${location.origin}/open?key=…`}</p>
         {studioHost ? null : (
-          <div className="mt-4 flex items-center gap-2 text-[12.5px] text-[var(--text-muted)]">
+          <div className="mt-4 flex items-center gap-2 text-[13px] text-[var(--text-muted)]">
             <span>{t('connection.lockedHow')}</span>
             <button
               type="button"
               onClick={() => { void navigator.clipboard?.writeText(COMMAND).then(() => setCopied(true), () => {}); }}
-              className="rounded-md bg-[var(--bg-field)] px-2 py-0.5 font-mono text-[12px] text-[var(--text)] ring-1 ring-inset ring-[var(--border)] hover:bg-[var(--bg-hover)]"
+              className="rounded-[6px] bg-[var(--bg-field)] px-2 py-0.5 font-mono text-[12px] text-[var(--text)] ring-1 ring-inset ring-[var(--border)] hover:bg-[var(--bg-hover)]"
             >
               {copied ? t('connection.copied') : COMMAND}
             </button>
@@ -172,7 +172,7 @@ function ConnectionNotice() {
           <button
             type="button"
             onClick={() => { void navigator.clipboard?.writeText(COMMAND).then(() => setCopied(true), () => {}); }}
-            className="rounded-md bg-white/15 px-2 py-0.5 font-mono text-[12.5px] ring-1 ring-inset ring-white/30 hover:bg-white/25"
+            className="rounded-[6px] bg-white/15 px-2 py-0.5 font-mono text-[13px] ring-1 ring-inset ring-white/30 hover:bg-white/25"
           >
             {copied ? t('connection.copied') : COMMAND}
           </button>

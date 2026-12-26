@@ -236,7 +236,7 @@ function FrameLabel({ frame, text, bounds }: { frame: FrameGeometry; text: strin
   const top = bounds && below + LABEL_H > bounds.h ? Math.max(0, Math.min(below, bounds.h) - LABEL_H - LABEL_GAP) : below;
   return (
     <div
-      className="pointer-events-none absolute z-[7] -translate-x-1/2 whitespace-nowrap rounded-[3px] px-1 py-[1px] text-[10px] font-medium leading-[14px] text-white tabular-nums"
+      className="pointer-events-none absolute z-[7] -translate-x-1/2 whitespace-nowrap rounded-[6px] px-1 py-[1px] text-[10px] font-medium leading-[14px] text-white tabular-nums"
       style={{ left: frame.cx, top, background: FRAME_COLOR }}
     >
       {text}
@@ -248,7 +248,7 @@ function FrameLabel({ frame, text, bounds }: { frame: FrameGeometry; text: strin
 export function GestureHint({ x, y, text }: { x: number; y: number; text: string }) {
   return (
     <div
-      className="pointer-events-none absolute z-[8] whitespace-nowrap rounded-[4px] px-1.5 py-[2px] text-[10.5px] font-medium leading-[15px] text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,.25)]"
+      className="pointer-events-none absolute z-[8] whitespace-nowrap rounded-[6px] px-1.5 py-[2px] text-[11px] font-medium leading-[15px] text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,.25)]"
       style={{ left: x + 14, top: y + 16, background: 'rgba(30,30,30,.92)' }}
     >
       {text}

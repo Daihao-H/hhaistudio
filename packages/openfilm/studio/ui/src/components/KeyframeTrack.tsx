@@ -304,12 +304,12 @@ export function KeyframeTrack({
             {picked.length ? <span data-keyframe-picked-count="" className="text-[var(--accent)]">{picked.length}</span> : null}
             <button type="button" data-keyframe-nav="prev" disabled={disabled} aria-label={t('timeline.keyframe.prev')}
               title={t('timeline.keyframe.prev')} onClick={() => navigate(shown, -1)}
-              className="flex h-4 w-4 items-center justify-center rounded hover:bg-[var(--bg-hover)] disabled:opacity-40">
+              className="flex h-4 w-4 items-center justify-center rounded-[6px] hover:bg-[var(--bg-hover)] disabled:opacity-40">
               <ChevronLeft size={10} />
             </button>
             <button type="button" data-keyframe-nav="next" disabled={disabled} aria-label={t('timeline.keyframe.next')}
               title={t('timeline.keyframe.next')} onClick={() => navigate(shown, 1)}
-              className="flex h-4 w-4 items-center justify-center rounded hover:bg-[var(--bg-hover)] disabled:opacity-40">
+              className="flex h-4 w-4 items-center justify-center rounded-[6px] hover:bg-[var(--bg-hover)] disabled:opacity-40">
               <ChevronRight size={10} />
             </button>
           </span>

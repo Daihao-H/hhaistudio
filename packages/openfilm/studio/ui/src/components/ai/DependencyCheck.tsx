@@ -34,7 +34,7 @@ export function DependencyCheck({
   const t = useT();
   if (!report) {
     return (
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] p-2.5 text-[11.5px] text-[var(--text-muted)]" data-ai-deps="empty">
+      <div className="rounded-[16px] border border-[var(--border)] bg-[var(--bg-panel)] p-2.5 text-[12px] text-[var(--text-muted)]" data-ai-deps="empty">
         {loading ? t('ai.deps.checking') : (error ?? t('ai.deps.notYet'))}
       </div>
     );
@@ -42,9 +42,9 @@ export function DependencyCheck({
   const similar = report.missingModels.filter((one) => one.localSimilar);
   const notice = report.noticeCode === 'offline' ? t('ai.deps.offline') : report.notice;
   const column = (title: string, body: React.ReactNode, count: number) => (
-    <div className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] p-2" data-ai-deps-column={title}>
+    <div className="min-w-0 rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] p-2" data-ai-deps-column={title}>
       <div className="mb-1 flex items-center justify-between gap-1">
-        <span className="truncate text-[11.5px] font-semibold text-[var(--text)]">{title}</span>
+        <span className="truncate text-[12px] font-semibold text-[var(--text)]">{title}</span>
         <span className="shrink-0 text-[11px] text-[var(--text-faint)]">{count}</span>
       </div>
       {body}
@@ -54,10 +54,10 @@ export function DependencyCheck({
     items.length
       ? (
         <ul className="flex flex-col gap-0.5">
-          {items.map((one, at) => <li key={`${at}-${one}`} className="truncate text-[11.5px] text-[var(--text-muted)]" title={one}>· {one}</li>)}
+          {items.map((one, at) => <li key={`${at}-${one}`} className="truncate text-[12px] text-[var(--text-muted)]" title={one}>· {one}</li>)}
         </ul>
       )
-      : <p className="text-[11.5px] text-[var(--text-faint)]">{t('ai.deps.nothing')}</p>
+      : <p className="text-[12px] text-[var(--text-faint)]">{t('ai.deps.nothing')}</p>
   );
   return (
     <div className="flex flex-col gap-2" data-ai-deps="">
@@ -72,7 +72,7 @@ export function DependencyCheck({
             onClick={onRefresh}
             disabled={busy}
             data-ai-deps-refresh=""
-            className="flex h-[24px] items-center gap-1 rounded-md border border-[var(--border)] px-1.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50"
+            className="flex h-[24px] items-center gap-1 rounded-[6px] border border-[var(--border)] px-1.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50"
           >
             <RefreshCw size={11} />
             {busy ? t('ai.deps.refreshing') : t('ai.deps.refresh')}
@@ -80,19 +80,19 @@ export function DependencyCheck({
         ) : null}
       </div>
       {notice ? (
-        <p className="flex items-start gap-1 text-[11.5px] text-[var(--text-muted)]" data-ai-deps-notice="">
+        <p className="flex items-start gap-1 text-[12px] text-[var(--text-muted)]" data-ai-deps-notice="">
           <AlertTriangle size={12} className="mt-0.5 shrink-0 text-[var(--warn)]" />
           {notice}
         </p>
       ) : null}
-      {error ? <p className="text-[11.5px] text-[var(--err)]" data-ai-deps-error="">{error}</p> : null}
+      {error ? <p className="text-[12px] text-[var(--err)]" data-ai-deps-error="">{error}</p> : null}
       <div className="grid grid-cols-3 gap-1.5">
         {column(t('ai.deps.nodes'), list(report.missingNodes.map((one) => (one.repo ? `${one.name} — ${one.repo}` : one.name))), report.missingNodes.length)}
         {column(t('ai.deps.models'), list(report.missingModels.map((one) => one.fileName)), report.missingModels.length)}
         {column(t('ai.deps.similar'), list(similar.map((one) => `${one.fileName} — ${one.localSimilar?.name ?? ''}`)), similar.length)}
       </div>
       {report.unsupportedApiNodes.length ? (
-        <p className="text-[11.5px] text-[var(--text-muted)]" data-ai-deps-unsupported="">
+        <p className="text-[12px] text-[var(--text-muted)]" data-ai-deps-unsupported="">
           {t('ai.deps.unsupported')}：{report.unsupportedApiNodes.join('、')}
         </p>
       ) : null}
@@ -102,7 +102,7 @@ export function DependencyCheck({
           onClick={onPlan}
           disabled={busy}
           data-ai-deps-plan=""
-          className="h-[26px] self-start rounded-lg border border-[var(--border-strong)] px-2 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          className="h-[26px] self-start rounded-[8px] border border-[var(--border-strong)] px-2 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
         >
           {busy ? t('ai.deps.planning') : t('ai.deps.plan')}
         </button>

@@ -71,7 +71,7 @@ export function WhatsNew() {
         aria-modal="true"
         aria-labelledby="whats-new-title"
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[min(760px,88vh)] w-full max-w-[560px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
+        className="flex max-h-[min(760px,88vh)] w-full max-w-[560px] flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
       >
         <div className="flex items-start gap-3 px-6 pb-2 pt-6">
           <div className="min-w-0 flex-1">
@@ -81,7 +81,7 @@ export function WhatsNew() {
             </h2>
           </div>
           <button type="button" onClick={close} aria-label={t('whatsNew.close')}
-            className="-mr-2 -mt-1 rounded-lg p-1.5 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="-mr-2 -mt-1 rounded-[8px] p-1.5 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <X size={16} />
           </button>
         </div>
@@ -98,7 +98,7 @@ export function WhatsNew() {
             </a>
           ) : null}
           <button type="button" onClick={close} autoFocus
-            className="ml-auto inline-flex h-9 items-center justify-center rounded-[8px] bg-[var(--primary)] px-5 text-[14px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">
+            className="ml-auto inline-flex h-9 items-center justify-center rounded-[8px] bg-[var(--primary)] px-5 text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)]">
             {t('whatsNew.ok')}
           </button>
         </div>
@@ -119,20 +119,20 @@ function Release({ release }: { release: ReleaseNotes }) {
   const date = Number.isNaN(d.getTime()) ? release.date : d.toLocaleDateString(language, { year: 'numeric', month: 'long', day: 'numeric' });
   return (
     <section className="py-3">
-      <p className="mb-2.5 text-[12.5px] text-[var(--text-muted)]">{date}</p>
+      <p className="mb-2.5 text-[13px] text-[var(--text-muted)]">{date}</p>
       <div className="flex flex-col gap-3.5">
         {KINDS.map((kind) => {
           const items = notes.filter((n) => n.kind === kind);
           if (!items.length) return null;
           return (
             <div key={kind}>
-              <p className="mb-1.5 flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--text)]">
+              <p className="mb-1.5 flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text)]">
                 <span className="text-[var(--text-muted)]">{KIND_ICON[kind]}</span>
                 {t(`whatsNew.kind.${kind}`)}
               </p>
               <ul className="flex flex-col gap-1.5 pl-5">
                 {items.map((n, i) => (
-                  <li key={i} className="list-disc text-[13.5px] leading-[1.6] text-[var(--text-muted)] marker:text-[var(--text-faint)]">{n.text}</li>
+                  <li key={i} className="list-disc text-[13px] leading-[1.6] text-[var(--text-muted)] marker:text-[var(--text-faint)]">{n.text}</li>
                 ))}
               </ul>
             </div>

@@ -110,9 +110,9 @@ export function MenuSelect({
         /* the popover keeps focus where it was on a press: the keys need it here */
         onClick={(e) => e.currentTarget.focus()}
         onKeyDown={onKeyDown}
-        className={`flex min-w-0 flex-1 items-center gap-1.5 border border-[var(--border)] bg-[var(--bg-field)] text-left text-[var(--text)] ${size === 'md' ? 'h-9 rounded-lg pl-3 pr-2 text-[13px]' : 'h-7 rounded-md pl-2 pr-1.5 text-[11px]'} outline-none transition hover:border-[var(--text-faint)] focus-visible:border-[var(--accent)] disabled:opacity-50 ${open ? 'border-[var(--accent)]' : ''} ${className}`}
+        className={`flex min-w-0 flex-1 items-center gap-1.5 border border-[var(--border)] bg-[var(--bg-field)] text-left text-[var(--text)] ${size === 'md' ? 'h-9 rounded-[8px] pl-3 pr-2 text-[13px]' : 'h-7 rounded-[6px] pl-2 pr-1.5 text-[11px]'} outline-none transition hover:border-[var(--text-faint)] focus-visible:border-[var(--accent)] disabled:opacity-50 ${open ? 'border-[var(--accent)]' : ''} ${className}`}
       >
-        {prefix ? <span className="shrink-0 whitespace-nowrap text-[10.5px] text-[var(--text-faint)]">{prefix}</span> : null}
+        {prefix ? <span className="shrink-0 whitespace-nowrap text-[11px] text-[var(--text-faint)]">{prefix}</span> : null}
         <span className="min-w-0 flex-1 truncate">{current?.label ?? value}</span>
         <ChevronDown size={12} aria-hidden className={`shrink-0 text-[var(--text-faint)] transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -135,7 +135,7 @@ export function MenuSelect({
         {groups.map((group, g) => (
           <div key={group.label ?? g} role="group" aria-label={group.label}>
             {group.label ? (
-              <div className={`px-2 pb-1 text-[10.5px] font-medium text-[var(--text-faint)] ${g > 0 ? 'mt-1 border-t border-[var(--border)] pt-2' : 'pt-1'}`}>
+              <div className={`px-2 pb-1 text-[11px] font-medium text-[var(--text-faint)] ${g > 0 ? 'mt-1 border-t border-[var(--border)] pt-2' : 'pt-1'}`}>
                 {group.label}
               </div>
             ) : g > 0 ? <div className="mx-1 my-1 h-px bg-[var(--border)]" /> : null}
@@ -153,7 +153,7 @@ export function MenuSelect({
                   onMouseEnter={() => { setActive(i); show(choice); }}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(choice)}
-                  className={`flex w-full items-center gap-2 rounded-[5px] px-2 text-left text-[var(--text)] ${size === 'md' ? 'h-8 text-[13px]' : 'h-7 text-[11.5px]'} ${i === active ? 'bg-[var(--bg-hover)]' : ''}`}
+                  className={`flex w-full items-center gap-2 rounded-[6px] px-2 text-left text-[var(--text)] ${size === 'md' ? 'h-8 text-[13px]' : 'h-7 text-[12px]'} ${i === active ? 'bg-[var(--bg-hover)]' : ''}`}
                 >
                   <span className="min-w-0 flex-1 truncate">{choice.label}</span>
                   {chosen ? <Check size={12} aria-hidden className="shrink-0 text-[var(--accent)]" /> : null}

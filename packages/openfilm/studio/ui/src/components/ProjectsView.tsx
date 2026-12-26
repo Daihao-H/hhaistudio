@@ -286,7 +286,7 @@ export function ProjectsView({
                 <button type="button" aria-pressed={offline}
                   title={zh ? '跨文件夹查找失联工程' : 'Find missing projects in all folders'}
                   onClick={() => setOffline(value => !value)}
-                  className="h-8 shrink-0 rounded-lg px-2 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--bg-field)] aria-pressed:text-[var(--err)]">
+                  className="h-8 shrink-0 rounded-[8px] px-2 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-hover)] aria-pressed:bg-[var(--bg-field)] aria-pressed:text-[var(--err)]">
                   {zh ? '失联' : 'Missing'} {missingCount}
                 </button>
               )}
@@ -298,11 +298,11 @@ export function ProjectsView({
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={zh ? '搜索工程名或路径' : t('library.searchPlaceholder')}
-                  className="h-8 w-full rounded-lg bg-[var(--bg-field)] pl-8 pr-3 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--border-strong)]"
+                  className="h-8 w-full rounded-[8px] bg-[var(--bg-field)] pl-8 pr-3 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--border-strong)]"
                 />
               </label>
               <SortButton sort={sort} onSort={setSort} />
-              <div className="flex h-8 shrink-0 items-center gap-0.5 rounded-lg bg-[var(--bg-field)] px-[3px]" aria-label={t('library.viewLabel')}>
+              <div className="flex h-8 shrink-0 items-center gap-0.5 rounded-[8px] bg-[var(--bg-field)] px-[3px]" aria-label={t('library.viewLabel')}>
                 <ViewButton active={view === 'cards'} label={t('library.viewCards')} onClick={() => setView('cards')} icon={<LayoutGrid size={14} />} />
                 <ViewButton active={view === 'list'} label={t('library.viewList')} onClick={() => setView('list')} icon={<List size={14} />} />
               </div>
@@ -312,7 +312,7 @@ export function ProjectsView({
                   type="button"
                   aria-label={t('projects.newFolder')}
                   onClick={() => void newFolder()}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
                 >
                   <FolderPlus size={15} strokeWidth={1.9} />
                 </button>
@@ -324,7 +324,7 @@ export function ProjectsView({
               type="button"
               onClick={onClose}
               aria-label={t('project.close')}
-              className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+              className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
             >
               <X size={16} strokeWidth={1.75} />
             </button>
@@ -336,7 +336,7 @@ export function ProjectsView({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
         <div className="w-full flex-1 px-6 pb-6">
           {visible.length === 0 && !showNew && !(showFolders && levelFolders.length > 0) ? (
-            <div className="flex min-h-[42vh] items-center justify-center text-[14px] text-[var(--text-muted)]">
+            <div className="flex min-h-[42vh] items-center justify-center text-[13px] text-[var(--text-muted)]">
               {t('library.noMatches')}
             </div>
           ) : view === 'cards' ? (
@@ -365,7 +365,7 @@ export function ProjectsView({
         {selecting ? (
           <div className="pointer-events-none sticky bottom-0 z-20 flex justify-center pb-5">
             <div
-              className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-[var(--border)] bg-[var(--bg-raised)] py-1.5 pl-4 pr-1.5 shadow-[var(--shadow-lg)]"
+              className="pointer-events-auto flex items-center gap-1 rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] py-1.5 pl-4 pr-1.5 shadow-[var(--shadow-lg)]"
               style={{ animation: 'openfilm-rise 0.16s ease-out both' }}
             >
               <span className="text-[13px] font-medium tabular-nums text-[var(--text)]">
@@ -376,14 +376,14 @@ export function ProjectsView({
                 type="button"
                 onClick={toggleSelectAllVisible}
                 disabled={selectableIds.length === 0}
-                className="h-8 rounded-xl px-2.5 text-[12.5px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
+                className="h-8 rounded-[16px] px-2.5 text-[13px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40"
               >
                 {allVisibleSelected ? t('library.deselectAll') : t('library.selectAll')}
               </button>
               <button
                 type="button"
                 onClick={() => { if (selectedVisible.length) onDelete(selectedVisible); }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--err)] px-3 text-[12.5px] font-semibold text-[var(--on-accent)] transition hover:brightness-110"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[16px] bg-[var(--err)] px-3 text-[13px] font-semibold text-[var(--on-accent)] transition hover:brightness-110"
               >
                 <Trash2 size={13} />
                 {t('library.deleteSelected')}
@@ -393,7 +393,7 @@ export function ProjectsView({
                   type="button"
                   onClick={exitSelecting}
                   aria-label={t('library.cancelSelect')}
-                  className="flex h-8 w-8 items-center justify-center rounded-xl text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+                  className="flex h-8 w-8 items-center justify-center rounded-[16px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
                 >
                   <X size={15} />
                 </button>
@@ -448,7 +448,7 @@ function SelectionCheck({ selected }: { selected: boolean }) {
   return (
     <span
       aria-hidden
-      className={`flex h-5 w-5 items-center justify-center rounded-md border transition ${
+      className={`flex h-5 w-5 items-center justify-center rounded-[6px] border transition ${
         selected
           ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]'
           : 'border-white/60 bg-black/35 text-transparent backdrop-blur-sm hover:border-white'
@@ -481,7 +481,7 @@ function SelectToggle({
       }}
       aria-label={label}
       aria-pressed={selected}
-      className="absolute left-2 top-2 z-10 rounded-md"
+      className="absolute left-2 top-2 z-10 rounded-[6px]"
     >
       <SelectionCheck selected={selected} />
     </button>
@@ -518,7 +518,7 @@ function ProjectCardTitle({
   const textClass =
     size === 'card'
       ? 'text-[13px] font-semibold text-[var(--text)]'
-      : 'text-[14px] font-semibold text-[var(--text)]';
+      : 'text-[13px] font-semibold text-[var(--text)]';
 
   function commit() {
     if (committed.current) return;
@@ -598,7 +598,7 @@ function NewProjectCard({ creating, onNewProject, onOpenFolder, onGetFromGitHub 
         onClick={onNewProject}
         disabled={creating}
         aria-busy={creating}
-        className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] transition hover:border-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-60"
+        className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-[8px] border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] transition hover:border-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-60"
       >
         <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-field)] text-[var(--text)] transition group-hover:scale-105">
           <Plus size={18} strokeWidth={2.2} />
@@ -607,7 +607,7 @@ function NewProjectCard({ creating, onNewProject, onOpenFolder, onGetFromGitHub 
       </button>
       {/* where the other cards have their name: starting from a film that exists */}
       <div className="mt-2 flex">
-        {onOpenFolder && onGetFromGitHub ? <ImportMenu creating={creating} onOpenFolder={onOpenFolder} onGetFromGitHub={onGetFromGitHub} className="-ml-1.5 h-7 px-1.5 text-[12.5px]" /> : null}
+        {onOpenFolder && onGetFromGitHub ? <ImportMenu creating={creating} onOpenFolder={onOpenFolder} onGetFromGitHub={onGetFromGitHub} className="-ml-1.5 h-7 px-1.5 text-[13px]" /> : null}
       </div>
     </article>
   );
@@ -623,7 +623,7 @@ function NewProjectListRow({ creating, onNewProject, onOpenFolder, onGetFromGitH
         onClick={onNewProject}
         disabled={creating}
         aria-busy={creating}
-        className="flex aspect-video w-28 shrink-0 items-center justify-center rounded-md border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] transition hover:border-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-60 sm:w-36"
+        className="flex aspect-video w-28 shrink-0 items-center justify-center rounded-[6px] border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] transition hover:border-[var(--text-faint)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-60 sm:w-36"
         aria-label={t('projects.newProject')}
       >
         <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-field)] text-[var(--text)] transition group-hover:scale-105">
@@ -635,12 +635,12 @@ function NewProjectListRow({ creating, onNewProject, onOpenFolder, onGetFromGitH
           type="button"
           onClick={onNewProject}
           disabled={creating}
-          className="text-left text-[14px] font-medium text-[var(--text)] hover:underline disabled:opacity-60"
+          className="text-left text-[13px] font-medium text-[var(--text)] hover:underline disabled:opacity-60"
         >
           {t('projects.newProject')}
         </button>
       </div>
-      {onOpenFolder && onGetFromGitHub ? <ImportMenu creating={creating} onOpenFolder={onOpenFolder} onGetFromGitHub={onGetFromGitHub} className="h-8 px-2.5 text-[12.5px]" /> : null}
+      {onOpenFolder && onGetFromGitHub ? <ImportMenu creating={creating} onOpenFolder={onOpenFolder} onGetFromGitHub={onGetFromGitHub} className="h-8 px-2.5 text-[13px]" /> : null}
     </article>
   );
 }
@@ -662,7 +662,7 @@ function ImportMenu({ creating, onOpenFolder, onGetFromGitHub, className }: Requ
           const box = event.currentTarget.getBoundingClientRect();
           setAnchor((cur) => (cur ? null : { x: box.left, y: box.bottom + 4, top: box.top - 4 }));
         }}
-        className={`inline-flex shrink-0 items-center gap-1 rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-60 ${className}`}
+        className={`inline-flex shrink-0 items-center gap-1 rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-60 ${className}`}
       >
         {t('projects.importFrom')}
         <ChevronDown size={13} />
@@ -710,17 +710,17 @@ function ProjectCard({
         <button
           type="button"
           onClick={open}
-          className="relative block aspect-video w-full overflow-hidden rounded-lg bg-[var(--bg-field)] text-left ring-1 ring-[var(--border)] transition duration-200 hover:brightness-[1.04]"
+          className="relative block aspect-video w-full overflow-hidden rounded-[8px] bg-[var(--bg-field)] text-left ring-1 ring-[var(--border)] transition duration-200 hover:brightness-[1.04]"
           aria-label={title}
           aria-pressed={selecting ? selected : undefined}
         >
           <PosterMedia project={project} shade />
           {/* chosen: an outline drawn inside the card, over its picture, so the list's edge never cuts it */}
-          {selected ? <span aria-hidden className="pointer-events-none absolute inset-0 z-[1] rounded-lg ring-2 ring-inset ring-[var(--accent)]" /> : null}
+          {selected ? <span aria-hidden className="pointer-events-none absolute inset-0 z-[1] rounded-[8px] ring-2 ring-inset ring-[var(--accent)]" /> : null}
           {project.missing ? <span aria-hidden className="absolute inset-0 bg-black/45" /> : null}
           {project.duration && !project.missing ? (
-            <div className="absolute bottom-2 right-2 text-[10.5px] font-medium text-white/80">
-              <span className="flex items-center gap-1 rounded bg-black/40 px-1.5 py-0.5 tabular-nums backdrop-blur-sm">
+            <div className="absolute bottom-2 right-2 text-[11px] font-medium text-white/80">
+              <span className="flex items-center gap-1 rounded-[6px] bg-black/40 px-1.5 py-0.5 tabular-nums backdrop-blur-sm">
                 <Clock3 size={10} />
                 {formatDuration(project.duration)}
               </span>
@@ -745,7 +745,7 @@ function ProjectCard({
           <button
             type="button"
             onClick={open}
-            className="mt-0.5 flex w-full items-center gap-1.5 text-left text-[11.5px] text-[var(--text-faint)]"
+            className="mt-0.5 flex w-full items-center gap-1.5 text-left text-[12px] text-[var(--text-faint)]"
           >
             <Video size={11} />
             {formatDate(project.openedAt, language)}
@@ -846,11 +846,11 @@ function ProjectListRow({
         <button
           type="button"
           onClick={open}
-          className="relative block aspect-video w-28 overflow-hidden rounded-md bg-[var(--bg-field)] ring-1 ring-[var(--border)] sm:w-36"
+          className="relative block aspect-video w-28 overflow-hidden rounded-[6px] bg-[var(--bg-field)] ring-1 ring-[var(--border)] sm:w-36"
           aria-label={title}
         >
           <PosterMedia project={project} />
-          {selected ? <span aria-hidden className="pointer-events-none absolute inset-0 z-[1] rounded-md ring-2 ring-inset ring-[var(--accent)]" /> : null}
+          {selected ? <span aria-hidden className="pointer-events-none absolute inset-0 z-[1] rounded-[6px] ring-2 ring-inset ring-[var(--accent)]" /> : null}
         </button>
         <SelectToggle selecting={selecting} selected={selected} onToggle={onToggleSelect} label={t('library.toggleSelect')} />
       </div>
@@ -865,10 +865,10 @@ function ProjectListRow({
           onCancel={onCancelRename}
         />
         <button type="button" onClick={open} className="w-full text-left">
-          <p className="mt-1 line-clamp-2 break-all text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+          <p className="mt-1 line-clamp-2 break-all text-[13px] leading-relaxed text-[var(--text-muted)]">
             {project.path}
           </p>
-          <p className="mt-2 flex items-center gap-2 text-[11.5px] text-[var(--text-faint)]">
+          <p className="mt-2 flex items-center gap-2 text-[12px] text-[var(--text-faint)]">
             {formatDate(project.openedAt, language)}
             {project.missing ? <span className="text-[var(--err)]">· {t(project.missingReason === 'film' ? 'projects.missingFilm' : 'projects.missing')}</span> : null}
             {project.working ? <span className="text-[var(--accent)]">· {t('projects.agentRunning')}</span> : null}
@@ -938,7 +938,7 @@ function FolderFace({ posters, small = false }: { posters: FolderItemProps['post
   return (
     <div className={`absolute grid ${small ? 'inset-1.5 gap-1' : 'inset-3 gap-1.5'} ${posters.length === 1 ? 'grid-cols-1' : posters.length === 2 ? 'grid-cols-2' : 'grid-cols-2 grid-rows-2'}`}>
       {posters.slice(0, 4).map((cover, i) => (
-        <div key={cover.id} className={`relative overflow-hidden ${small ? 'rounded-[3px]' : 'rounded-[5px]'} bg-[var(--bg-pressed)] ${posters.length === 3 && i === 0 ? 'row-span-2' : ''}`}>
+        <div key={cover.id} className={`relative overflow-hidden ${small ? 'rounded-[6px]' : 'rounded-[6px]'} bg-[var(--bg-pressed)] ${posters.length === 3 && i === 0 ? 'row-span-2' : ''}`}>
           <MiniPoster id={cover.id} url={cover.poster} />
         </div>
       ))}
@@ -954,9 +954,9 @@ function FolderFace({ posters, small = false }: { posters: FolderItemProps['post
 function FolderFrame({ small = false, children }: { small?: boolean; children: React.ReactNode }) {
   return (
     <>
-      <span aria-hidden className={`absolute left-0 top-0 h-1/2 w-[38%] bg-[var(--folder-back)] ${small ? 'rounded-[5px]' : 'rounded-lg'}`} />
+      <span aria-hidden className={`absolute left-0 top-0 h-1/2 w-[38%] bg-[var(--folder-back)] ${small ? 'rounded-[6px]' : 'rounded-[8px]'}`} />
       <span
-        className={`absolute inset-x-0 bottom-0 overflow-hidden bg-[var(--bg-field)] ring-1 ring-[var(--border)] transition duration-200 group-hover/frame:bg-[var(--bg-pressed)] group-hover/frame:ring-[var(--border-strong)] ${small ? 'top-[9%] rounded-md' : 'top-[7%] rounded-lg'}`}
+        className={`absolute inset-x-0 bottom-0 overflow-hidden bg-[var(--bg-field)] ring-1 ring-[var(--border)] transition duration-200 group-hover/frame:bg-[var(--bg-pressed)] group-hover/frame:ring-[var(--border-strong)] ${small ? 'top-[9%] rounded-[6px]' : 'top-[7%] rounded-[8px]'}`}
       >
         {children}
       </span>
@@ -994,7 +994,7 @@ function FolderCard({
           <FolderFace posters={posters} />
           {/* the count: dark glass over covers; on the plain face a dark patch is too heavy, so the face's own style */}
           <span
-            className={`absolute bottom-2 right-2 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums ${
+            className={`absolute bottom-2 right-2 rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
               posters.length > 0
                 ? 'bg-black/45 text-white/90 backdrop-blur-sm'
                 : 'border border-[var(--border)] bg-[var(--bg-raised)] text-[var(--text-muted)]'
@@ -1015,7 +1015,7 @@ function FolderCard({
               initial={folder.name}
               onCommit={onCommitRename}
               onCancel={onCancelRename}
-              className="h-6 w-full rounded-md border border-[var(--text)] bg-[var(--bg-raised)] px-1.5 text-[13px] font-semibold text-[var(--text)] outline-none"
+              className="h-6 w-full rounded-[6px] border border-[var(--text)] bg-[var(--bg-raised)] px-1.5 text-[13px] font-semibold text-[var(--text)] outline-none"
             />
           ) : (
             <button
@@ -1029,7 +1029,7 @@ function FolderCard({
           <button
             type="button"
             onClick={onOpen}
-            className="mt-0.5 flex w-full items-center gap-1.5 text-left text-[11.5px] text-[var(--text-faint)]"
+            className="mt-0.5 flex w-full items-center gap-1.5 text-left text-[12px] text-[var(--text-faint)]"
           >
             <Clock3 size={11} />
             {formatDate(folder.createdAt, language)}
@@ -1095,21 +1095,21 @@ function FolderListRow({
             initial={folder.name}
             onCommit={onCommitRename}
             onCancel={onCancelRename}
-            className="h-7 w-[240px] rounded-md border border-[var(--text)] bg-[var(--bg-raised)] px-2 text-[14px] font-semibold text-[var(--text)] outline-none"
+            className="h-7 w-[240px] rounded-[6px] border border-[var(--text)] bg-[var(--bg-raised)] px-2 text-[13px] font-semibold text-[var(--text)] outline-none"
           />
         ) : (
           <button
             type="button"
             onClick={onOpen}
-            className="block max-w-full truncate text-left text-[14px] font-semibold text-[var(--text)]"
+            className="block max-w-full truncate text-left text-[13px] font-semibold text-[var(--text)]"
           >
             {folder.name}
           </button>
         )}
-        <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+        <p className="mt-1 text-[13px] leading-relaxed text-[var(--text-muted)]">
           {t(count === 1 ? 'projects.folderCountOne' : 'projects.folderCount').replace('{n}', String(count))}
         </p>
-        <p className="mt-2 text-[11.5px] text-[var(--text-faint)]">
+        <p className="mt-2 text-[12px] text-[var(--text-faint)]">
           {formatDate(folder.createdAt, language)}
         </p>
       </div>
@@ -1136,7 +1136,7 @@ function FolderMenu({ onRename, onMove, onDelete }: { onRename: () => void; onMo
           const box = event.currentTarget.getBoundingClientRect();
           setAnchor((cur) => (cur ? null : { x: box.right, y: box.bottom + 4, top: box.top - 4 }));
         }}
-        className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+        className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
       >
         <MoreHorizontal size={14} />
       </button>
@@ -1189,7 +1189,7 @@ function FolderCrumb({
   return (
     <h2 className="mr-auto flex min-w-0 items-center gap-1 text-[17px] font-semibold tracking-[-0.01em]">
       <button type="button" onClick={() => onGo(above.length ? above[above.length - 1]!.id : null)} aria-label={t('projects.folderUp')}
-        className="-ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+        className="-ml-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
         <ArrowLeft size={15} />
       </button>
       <button type="button" onClick={() => onGo(null)} className={`${step} shrink-0`}>{t('nav.projects')}</button>
@@ -1209,7 +1209,7 @@ function FolderCrumb({
             if (name && name !== folder.name) onRename(name);
           }}
           onCancel={() => setRenaming(false)}
-          className="h-8 w-[220px] rounded-lg border border-[var(--text)] bg-[var(--bg-raised)] px-2.5 text-[15px] font-semibold text-[var(--text)] outline-none"
+          className="h-8 w-[220px] rounded-[8px] border border-[var(--text)] bg-[var(--bg-raised)] px-2.5 text-[15px] font-semibold text-[var(--text)] outline-none"
         />
       ) : (
         <button
@@ -1221,7 +1221,7 @@ function FolderCrumb({
           {folder.name}
         </button>
       )}
-      <span className="shrink-0 text-[12.5px] font-normal tabular-nums text-[var(--text-faint)]">{count}</span>
+      <span className="shrink-0 text-[13px] font-normal tabular-nums text-[var(--text-faint)]">{count}</span>
       <FolderMenu onRename={() => setRenaming(true)} onMove={onMove} onDelete={onDelete} />
     </h2>
   );
@@ -1269,7 +1269,7 @@ function InlineNameInput({
       onBlur={commit}
       onFocus={(event) => event.currentTarget.select()}
       onClick={(event) => event.stopPropagation()}
-      className={className ?? 'h-8 w-[160px] rounded-lg border border-[var(--text)] bg-[var(--bg-raised)] px-2.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]'}
+      className={className ?? 'h-8 w-[160px] rounded-[8px] border border-[var(--text)] bg-[var(--bg-raised)] px-2.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]'}
     />
   );
 }
@@ -1348,19 +1348,19 @@ function FolderPicker({
           onClick={() => setPicked(id)}
           onDoubleClick={() => move(id)}
           style={{ paddingLeft: 6 + depth * 18 }}
-          className={`flex h-8 cursor-default select-none items-center gap-1.5 rounded-md pr-2.5 text-[13px] ${
+          className={`flex h-8 cursor-default select-none items-center gap-1.5 rounded-[6px] pr-2.5 text-[13px] ${
             isPicked ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'text-[var(--text)] hover:bg-[var(--bg-hover)]'
           }`}
         >
           {kids.length && id !== null ? (
             <button type="button" aria-label={label} onClick={(event) => { event.stopPropagation(); toggle(id); }}
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-70 hover:opacity-100">
+              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px] opacity-70 hover:opacity-100">
               <ChevronRight size={13} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
             </button>
           ) : <span className="w-4 shrink-0" />}
           <span className={`shrink-0 ${isPicked ? '' : 'text-[var(--text-muted)]'}`}>{icon}</span>
           <span className="min-w-0 flex-1 truncate">{label}</span>
-          {here ? <span className={`shrink-0 text-[11.5px] ${isPicked ? 'opacity-80' : 'text-[var(--text-faint)]'}`}>{t('projects.hereNow')}</span> : null}
+          {here ? <span className={`shrink-0 text-[12px] ${isPicked ? 'opacity-80' : 'text-[var(--text-faint)]'}`}>{t('projects.hereNow')}</span> : null}
         </div>
         {open ? (
           <>
@@ -1373,7 +1373,7 @@ function FolderPicker({
                   placeholder={t('projects.newFolderName')}
                   onCommit={(name) => void named(name)}
                   onCancel={() => setNaming(undefined)}
-                  className="h-6 min-w-0 flex-1 rounded border border-[var(--text)] bg-[var(--bg-raised)] px-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
+                  className="h-6 min-w-0 flex-1 rounded-[6px] border border-[var(--text)] bg-[var(--bg-raised)] px-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)]"
                 />
               </div>
             ) : null}
@@ -1395,7 +1395,7 @@ function FolderPicker({
       }}
     >
       <div
-        className="flex w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
+        className="flex w-full max-w-[460px] flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
         style={{ animation: 'openfilm-pop 0.16s ease-out both' }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && naming === undefined && canMove && !(event.target instanceof HTMLInputElement)) { event.preventDefault(); move(picked); }
@@ -1404,32 +1404,32 @@ function FolderPicker({
         <div className="flex items-start gap-3 px-5 pb-3 pt-4">
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-semibold text-[var(--text)]">{t('projects.moveToTitle').replace('{name}', title)}</p>
-            <p className="mt-0.5 text-[12.5px] text-[var(--text-muted)]">{t('projects.moveHint')}</p>
+            <p className="mt-0.5 text-[13px] text-[var(--text-muted)]">{t('projects.moveHint')}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label={t('confirm.cancel')}
-            className="-mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+            className="-mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
           >
             <X size={15} />
           </button>
         </div>
 
-        <div role="tree" tabIndex={0} className="mx-5 h-[260px] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg-panel)] p-1 outline-none">
+        <div role="tree" tabIndex={0} className="mx-5 h-[260px] overflow-y-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-panel)] p-1 outline-none">
           {place(null, 0, <LayoutGrid size={15} strokeWidth={1.7} />, t('nav.projects'))}
         </div>
 
         <div className="flex items-center gap-2 px-5 py-4">
           <button type="button" onClick={startNew}
-            className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-[12.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
+            className="flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border)] px-3 text-[13px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">
             <FolderPlus size={14} strokeWidth={1.8} />{t('projects.newFolder')}
           </button>
           <span className="flex-1" />
           <button type="button" onClick={onClose}
-            className="h-8 rounded-lg border border-[var(--border)] px-3 text-[12.5px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">{t('confirm.cancel')}</button>
+            className="h-8 rounded-[8px] border border-[var(--border)] px-3 text-[13px] text-[var(--text)] transition hover:bg-[var(--bg-hover)]">{t('confirm.cancel')}</button>
           <button type="button" disabled={!canMove} onClick={() => move(picked)}
-            className="h-8 rounded-lg bg-[var(--primary)] px-4 text-[12.5px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)] disabled:opacity-40">{t('projects.move')}</button>
+            className="h-8 rounded-[8px] bg-[var(--primary)] px-4 text-[13px] font-medium text-[var(--on-primary)] transition hover:bg-[var(--primary-hover)] disabled:opacity-40">{t('projects.move')}</button>
         </div>
       </div>
     </div>,
@@ -1539,7 +1539,7 @@ function SortButton({
           aria-haspopup="dialog"
           aria-expanded={anchor != null}
           aria-label={t('library.sortLabel')}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] transition ${
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-[var(--border)] transition ${
             anchor != null
               ? 'bg-[var(--bg-pressed)] text-[var(--text)]'
               : 'bg-[var(--bg-raised)] text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -1552,11 +1552,11 @@ function SortButton({
         ? createPortal(
           <div
             role="dialog"
-            className="fixed z-[10060] w-[200px] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-raised)] pb-1.5 shadow-[var(--shadow-lg)]"
+            className="fixed z-[10060] w-[200px] overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] pb-1.5 shadow-[var(--shadow-lg)]"
             style={{ left: anchor.left, top: anchor.top, animation: 'openfilm-rise 0.14s ease-out both' }}
             onClick={(event) => event.stopPropagation()}
           >
-            <p className="px-3 pb-1 pt-2 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">{t('library.sortLabel')}</p>
+            <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-faint)]">{t('library.sortLabel')}</p>
             {SORT_OPTIONS.map((option) => (
               <button key={option.id} type="button" onClick={() => onSort(option.id)} className={row(option.id === sort)}>
                 <Check size={14} className={option.id === sort ? 'text-[var(--text)]' : 'text-transparent'} />
@@ -1589,7 +1589,7 @@ function ViewButton({
         aria-label={label}
         aria-pressed={active}
         onClick={onClick}
-        className={`flex h-6 w-8 items-center justify-center rounded-[5px] transition ${
+        className={`flex h-6 w-8 items-center justify-center rounded-[6px] transition ${
           active
             ? 'bg-[var(--bg-pressed)] text-[var(--text)]'
             : 'text-[var(--text-faint)] hover:text-[var(--text)]'

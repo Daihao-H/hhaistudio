@@ -225,7 +225,7 @@ export function RangePicker({ projectId, totalMs, fps, stage, boundaries, value,
             {!folder && !failed && <div className="absolute inset-0 flex items-center justify-center"><Loader2 size={20} className="animate-spin text-white/60" /></div>}
             {failed && <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center text-[12px] text-white/70">
               {t('exportCenter.rangePreviewFailed')}
-              <button type="button" onClick={() => setAttempt((n) => n + 1)} className="rounded-lg border border-white/30 px-3 py-1">{t('exportCenter.rangeRetry')}</button>
+              <button type="button" onClick={() => setAttempt((n) => n + 1)} className="rounded-[8px] border border-white/30 px-3 py-1">{t('exportCenter.rangeRetry')}</button>
             </div>}
           </div>
           <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -239,7 +239,7 @@ export function RangePicker({ projectId, totalMs, fps, stage, boundaries, value,
               {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
             </button>
             <button type="button" onClick={() => add()} disabled={full}
-              className="ml-2 flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-[12.5px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50">
+              className="ml-2 flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border)] px-3 text-[13px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50">
               <Plus size={14} />{t('exportCenter.rangeAdd')}
             </button>
           </div>
@@ -265,14 +265,14 @@ export function RangePicker({ projectId, totalMs, fps, stage, boundaries, value,
           overlay={selectionOverlay}
         />
         <div className="-mt-1 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-          <p className="min-w-0 flex-1 basis-[260px] text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('exportCenter.rangeStripHint')}</p>
+          <p className="min-w-0 flex-1 basis-[260px] text-[12px] leading-relaxed text-[var(--text-faint)]">{t('exportCenter.rangeStripHint')}</p>
           {stripZoomMax(totalMs) > 1 && <FilmstripZoom view={view} totalMs={totalMs} setView={setView} anchor={cursor >= view.start && cursor <= view.start + span ? (cursor - view.start) / span : 0.5} t={t} />}
         </div>
         <div className="flex items-center justify-between gap-3 pt-1">
-          <span className="text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{t('exportCenter.rangeCount').replace('{n}', String(value.length))}</span>
+          <span className="text-[12px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{t('exportCenter.rangeCount').replace('{n}', String(value.length))}</span>
           {value.length > 0 && <button type="button" onClick={() => onChange([])} className="text-[12px] text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('exportCenter.moments.clear')}</button>}
         </div>
-        <p className="-mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('exportCenter.rangeCardsHint')}</p>
+        <p className="-mt-1.5 text-[12px] leading-relaxed text-[var(--text-faint)]">{t('exportCenter.rangeCardsHint')}</p>
         <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(136px, 1fr))' }}>
           {picks.map((part, index) => {
             const selected = active?.id === part.id;
@@ -283,11 +283,11 @@ export function RangePicker({ projectId, totalMs, fps, stage, boundaries, value,
                 {src && <img src={src} alt="" draggable={false} className="h-full w-full object-contain" />}
               </button>
               <div className="flex min-w-0 items-start gap-1.5 text-[11px] tabular-nums">
-                <span className={`min-w-5 shrink-0 rounded-md px-1 py-0.5 text-center text-[10px] font-medium ${selected ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'bg-[var(--bg-hover)] text-[var(--text-muted)]'}`}>{index + 1}</span>
+                <span className={`min-w-5 shrink-0 rounded-[6px] px-1 py-0.5 text-center text-[10px] font-medium ${selected ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'bg-[var(--bg-hover)] text-[var(--text-muted)]'}`}>{index + 1}</span>
                 <span className={`min-w-0 flex-1 leading-5 ${selected ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>
                   {part.read ? <><span className="block truncate">{formatTimecode(part.read.fromMs, { fps })}</span><span className="block truncate text-[var(--text-faint)]">{formatTimecode(part.read.toMs, { fps })}</span></> : t('exportCenter.rangeInvalidSegment')}
                 </span>
-                <button type="button" className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover:opacity-100" aria-label={t('exportCenter.rangeRemove').replace('{n}', String(index + 1))} onClick={() => onChange(value.filter((other) => other.id !== part.id))}><X size={13} /></button>
+                <button type="button" className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover:opacity-100" aria-label={t('exportCenter.rangeRemove').replace('{n}', String(index + 1))} onClick={() => onChange(value.filter((other) => other.id !== part.id))}><X size={13} /></button>
               </div>
             </div>;
           })}
@@ -297,24 +297,24 @@ export function RangePicker({ projectId, totalMs, fps, stage, boundaries, value,
 
       <aside className="flex min-w-0 flex-col gap-5">
         {active && <div className="flex flex-col gap-3">
-          <span className="text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{t('exportCenter.rangeSegment').replace('{n}', String(activeIndex + 1))}</span>
+          <span className="text-[12px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{t('exportCenter.rangeSegment').replace('{n}', String(activeIndex + 1))}</span>
           <div className="flex flex-col gap-1.5">
             <ExportTimeInput compact label={t('exportCenter.rangeFrom')} boundaryLabel={t('exportCenter.rangeBoundary')} value={active.from} fps={fps} marks={boundaries.starts} invalid={!activeRange} onChange={(from) => typeEdge('from', from)} />
-            <button type="button" onClick={() => setEdge('from', snapToFrame(cursor, fps))} className="self-start text-[11.5px] text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('exportCenter.rangeSetStart')}</button>
+            <button type="button" onClick={() => setEdge('from', snapToFrame(cursor, fps))} className="self-start text-[12px] text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('exportCenter.rangeSetStart')}</button>
           </div>
           <div className="flex flex-col gap-1.5">
             <ExportTimeInput compact label={t('exportCenter.rangeTo')} boundaryLabel={t('exportCenter.rangeBoundary')} value={active.to} fps={fps} marks={boundaries.ends} invalid={!activeRange} onChange={(to) => typeEdge('to', to)} />
-            <button type="button" onClick={() => setEdge('to', Math.min(snapToFrame(cursor, fps), totalMs))} className="self-start text-[11.5px] text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('exportCenter.rangeSetEnd')}</button>
+            <button type="button" onClick={() => setEdge('to', Math.min(snapToFrame(cursor, fps), totalMs))} className="self-start text-[12px] text-[var(--text-muted)] transition hover:text-[var(--text)]">{t('exportCenter.rangeSetEnd')}</button>
           </div>
-          <p className="text-[11.5px] leading-relaxed text-[var(--text-faint)]">{t('exportCenter.rangeHint')}</p>
+          <p className="text-[12px] leading-relaxed text-[var(--text-faint)]">{t('exportCenter.rangeHint')}</p>
         </div>}
         {error && <p role="alert" className="text-[12px] text-[var(--warn)]">{error}</p>}
         <div className="flex flex-col gap-2">
-          <span className="text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{t('exportCenter.rangeDelivery')}</span>
+          <span className="text-[12px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{t('exportCenter.rangeDelivery')}</span>
           <div className="grid gap-2" role="group" aria-label={t('exportCenter.rangeDelivery')}>
             {(['separate', 'merged'] as const).map((mode) => <button key={mode} type="button" aria-pressed={delivery === mode} onClick={() => onDelivery(mode)}
-              className={`flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2.5 text-left transition ${delivery === mode ? 'border-[var(--text)] bg-[var(--bg-hover)]' : 'border-[var(--border)] hover:border-[var(--text-faint)]'}`}>
-              <span className="text-[12.5px] font-medium text-[var(--text)]">{t(mode === 'separate' ? 'exportCenter.rangeSeparate' : 'exportCenter.rangeMerged')}</span>
+              className={`flex flex-col items-start gap-0.5 rounded-[16px] border px-3 py-2.5 text-left transition ${delivery === mode ? 'border-[var(--text)] bg-[var(--bg-hover)]' : 'border-[var(--border)] hover:border-[var(--text-faint)]'}`}>
+              <span className="text-[13px] font-medium text-[var(--text)]">{t(mode === 'separate' ? 'exportCenter.rangeSeparate' : 'exportCenter.rangeMerged')}</span>
               <span className="text-[11px] leading-snug text-[var(--text-faint)]">{t(mode === 'separate' ? 'exportCenter.rangeSeparateHint' : 'exportCenter.rangeMergedHint')}</span>
             </button>)}
           </div>

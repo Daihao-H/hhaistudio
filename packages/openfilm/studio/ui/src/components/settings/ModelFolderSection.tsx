@@ -46,12 +46,12 @@ export function ModelFolderSection({ kind, rootPath, extraFolders, onPickRoot, o
       <p className="mb-1 text-[12px] text-[var(--text-faint)]">{t('settings.local.rootDir.ggufOnly')}</p>
       <div className="flex flex-col divide-y divide-[var(--border)] border-y border-[var(--border)]">
         <div className="flex items-center gap-3 py-3">
-          <div className="min-w-0 flex-1 truncate text-[14.5px] font-medium text-[var(--text)]">{rootPath}</div>
+          <div className="min-w-0 flex-1 truncate text-[15px] font-medium text-[var(--text)]">{rootPath}</div>
           <SettingsButton onClick={onPickRoot}>{t('settings.local.rootDir.change')}</SettingsButton>
         </div>
         {extraFolders.map((folder) => (
           <div key={folder} className="flex items-center gap-3 py-3">
-            <div className="min-w-0 flex-1 truncate text-[14px] text-[var(--text-muted)]">{folder}</div>
+            <div className="min-w-0 flex-1 truncate text-[13px] text-[var(--text-muted)]">{folder}</div>
             <SettingsButton variant="quiet" onClick={() => onRemoveFolder(folder)}>{t('settings.local.rootDir.remove')}</SettingsButton>
           </div>
         ))}
@@ -61,7 +61,7 @@ export function ModelFolderSection({ kind, rootPath, extraFolders, onPickRoot, o
         {t('settings.local.rootDir.selectForKind').replace('{kind}', name)}
       </label>
       <select id={selectId} value={selectedId ?? ''} disabled={scanning || none} onChange={(e) => onSelect(e.target.value === '' ? null : e.target.value)}
-        className="mt-1 h-10 w-full min-w-0 rounded-[8px] border border-[var(--border)] bg-transparent px-3 text-[14px] text-[var(--text)] outline-none transition hover:border-[var(--border-strong)] focus:border-[var(--text-muted)] disabled:opacity-50">
+        className="mt-1 h-10 w-full min-w-0 rounded-[8px] border border-[var(--border)] bg-transparent px-3 text-[13px] text-[var(--text)] outline-none transition hover:border-[var(--border-strong)] focus:border-[var(--text-muted)] disabled:opacity-50">
         {scanning || none ? <option value="">{scanning ? t('settings.local.rootDir.scanning') : t('settings.local.rootDir.title')}</option> : (
           <>
             <optgroup label={t('settings.local.rootDir.groupDownloaded')}>
@@ -76,9 +76,9 @@ export function ModelFolderSection({ kind, rootPath, extraFolders, onPickRoot, o
         )}
       </select>
 
-      {selectedLost ? <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--text-muted)]">{t('settings.local.rootDir.missingAfterRestart')}</p> : null}
+      {selectedLost ? <p className="mt-2 text-[13px] leading-relaxed text-[var(--text-muted)]">{t('settings.local.rootDir.missingAfterRestart')}</p> : null}
       {none && !scanning ? (
-        <p className={`mt-2 text-[13.5px] leading-relaxed ${rootExists ? 'text-[var(--text-faint)]' : 'text-[var(--text-muted)]'}`}>
+        <p className={`mt-2 text-[13px] leading-relaxed ${rootExists ? 'text-[var(--text-faint)]' : 'text-[var(--text-muted)]'}`}>
           {rootExists ? t('settings.local.rootDir.empty') : t('settings.local.rootDir.unreachable')}
         </p>
       ) : null}

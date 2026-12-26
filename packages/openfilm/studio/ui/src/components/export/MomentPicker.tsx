@@ -168,7 +168,7 @@ export function MomentPicker(props: MomentPickerProps) {
   return (
     <div ref={rootRef} tabIndex={0} onKeyDown={onKey} className="flex min-w-0 flex-col gap-3 outline-none">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{t('exportCenter.moments.quick')}</span>
+        <span className="mr-1 text-[12px] font-medium uppercase tracking-wide text-[var(--text-faint)]">{t('exportCenter.moments.quick')}</span>
         {playhead != null && <button type="button" className={quick} onClick={() => set([playhead])}>{t('exportCenter.moments.playhead')}</button>}
         <button type="button" className={quick} onClick={() => set(sceneMiddles(props.scenes, totalMs, fps, max))}>{t('exportCenter.moments.scenes')}</button>
         {markers.length > 0 && <button type="button" className={quick} onClick={() => set(markers)}>{t('exportCenter.moments.markers')}</button>}
@@ -193,7 +193,7 @@ export function MomentPicker(props: MomentPickerProps) {
           type="button"
           onClick={() => add(cursor)}
           disabled={picked || full}
-          className="flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-[12.5px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+          className="flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--border)] px-3 text-[13px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
         >
           {picked ? <Check size={14} /> : <Plus size={14} />}
           {t(picked ? 'exportCenter.moments.added' : 'exportCenter.moments.add')}
@@ -220,7 +220,7 @@ export function MomentPicker(props: MomentPickerProps) {
         label={t('exportCenter.moments.strip')}
       />
       <div className="-mt-1 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <p className="min-w-0 flex-1 basis-[260px] text-[11.5px] leading-relaxed text-[var(--text-faint)]">
+        <p className="min-w-0 flex-1 basis-[260px] text-[12px] leading-relaxed text-[var(--text-faint)]">
           {t('exportCenter.moments.hint')}
           {props.note ? <span className="block">{props.note}</span> : null}
         </p>
@@ -230,7 +230,7 @@ export function MomentPicker(props: MomentPickerProps) {
       </div>
 
       <div className="flex items-center justify-between gap-3 pt-1">
-        <span className="text-[11.5px] font-medium uppercase tracking-wide text-[var(--text-faint)]">
+        <span className="text-[12px] font-medium uppercase tracking-wide text-[var(--text-faint)]">
           {t('exportCenter.moments.picked').replace('{n}', String(value.length))}
           {full ? <span className="ml-2 normal-case tracking-normal text-[var(--warn)]">{t('exportCenter.moments.limit').replace('{n}', String(max))}</span> : null}
         </span>
@@ -240,7 +240,7 @@ export function MomentPicker(props: MomentPickerProps) {
           </button>
         )}
       </div>
-      <p className="-mt-1.5 text-[11.5px] leading-relaxed text-[var(--text-faint)]">
+      <p className="-mt-1.5 text-[12px] leading-relaxed text-[var(--text-faint)]">
         {t(value.length ? 'exportCenter.moments.selectHint' : 'exportCenter.moments.none')}
       </p>
       <div className="grid gap-2.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(136px, 1fr))' }}>
@@ -263,7 +263,7 @@ export function MomentPicker(props: MomentPickerProps) {
                 <Framed box={box} src={frames.get(url(ms))} />
               </button>
               <div className="flex min-w-0 items-center gap-1.5 text-[11px] tabular-nums">
-                <span className={`min-w-5 shrink-0 rounded-md px-1 py-0.5 text-center text-[10px] font-medium ${on ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'bg-[var(--bg-hover)] text-[var(--text-muted)]'}`}>
+                <span className={`min-w-5 shrink-0 rounded-[6px] px-1 py-0.5 text-center text-[10px] font-medium ${on ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'bg-[var(--bg-hover)] text-[var(--text-muted)]'}`}>
                   {i + 1}
                 </span>
                 <span className={`min-w-0 truncate ${on ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>{formatTimecode(ms, { fps })}</span>
@@ -271,7 +271,7 @@ export function MomentPicker(props: MomentPickerProps) {
                   type="button"
                   onClick={() => remove(ms)}
                   aria-label={t('exportCenter.moments.remove')}
-                  className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover:opacity-100"
+                  className="ml-auto flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] opacity-0 transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:opacity-100 group-hover:opacity-100"
                 >
                   <X size={13} />
                 </button>
@@ -477,7 +477,7 @@ function Strip({ stripRef, stripW, view, setView, msPerPx, cells, cellStep, tota
   return (
     <div className="relative select-none">
       {/* the ruler, and the selected frame's dot */}
-      <div className="relative h-5 overflow-hidden text-[10.5px] tabular-nums text-[var(--text-faint)]">
+      <div className="relative h-5 overflow-hidden text-[11px] tabular-nums text-[var(--text-faint)]">
         {ticks.map((ms) => (
           <span key={ms} className="absolute bottom-0 flex items-end" style={{ left: x(ms) }}>
             <span className="h-1.5 w-px bg-[var(--border-strong,var(--border))]" />
@@ -549,7 +549,7 @@ function Strip({ stripRef, stripW, view, setView, msPerPx, cells, cellStep, tota
         )}
         {hover != null && (
           <span className="pointer-events-none absolute inset-y-0 w-px bg-white/45" style={{ left: x(hover) }}>
-            <span className="absolute left-1 top-1 whitespace-nowrap rounded bg-black/75 px-1 py-px font-mono text-[10.5px] tabular-nums text-white">
+            <span className="absolute left-1 top-1 whitespace-nowrap rounded-[6px] bg-black/75 px-1 py-px font-mono text-[11px] tabular-nums text-white">
               {formatTimecode(hover, { fps })}
             </span>
           </span>

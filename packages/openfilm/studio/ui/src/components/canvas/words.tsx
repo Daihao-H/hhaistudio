@@ -41,7 +41,7 @@ function inline(line: string, key: string): React.ReactNode[] {
     const bit = m[0];
     const k = `${key}-${i++}`;
     if (bit.startsWith('**') || bit.startsWith('__')) out.push(<strong key={k} className="font-semibold">{inline(bit.slice(2, -2), k)}</strong>);
-    else if (bit.startsWith('`')) out.push(<code key={k} className="rounded-[4px] bg-[var(--cv-chip)] px-1 py-px font-mono text-[0.9em]">{bit.slice(1, -1)}</code>);
+    else if (bit.startsWith('`')) out.push(<code key={k} className="rounded-[6px] bg-[var(--cv-chip)] px-1 py-px font-mono text-[0.9em]">{bit.slice(1, -1)}</code>);
     else if (bit.startsWith('~~')) out.push(<s key={k} className="text-[var(--cv-ink-2)]">{inline(bit.slice(2, -2), k)}</s>);
     else if (bit.startsWith('[')) out.push(<span key={k} className="underline decoration-[var(--cv-ink-3)] underline-offset-2">{bit.slice(1, bit.indexOf(']('))}</span>);
     else out.push(<em key={k}>{inline(bit.slice(1, -1), k)}</em>);
@@ -67,7 +67,7 @@ export function Words({ text }: { text: string }) {
       const body: string[] = [];
       let end = n + 1;
       while (end < lines.length && !/^\s*```/.test(lines[end]!)) body.push(lines[end++]!);
-      out.push(<pre key={n} className="my-1 select-text overflow-hidden whitespace-pre-wrap rounded-[8px] bg-[var(--cv-chip)] px-3 py-2 font-mono text-[12.5px] leading-[1.55]">{body.join('\n')}</pre>);
+      out.push(<pre key={n} className="my-1 select-text overflow-hidden whitespace-pre-wrap rounded-[8px] bg-[var(--cv-chip)] px-3 py-2 font-mono text-[13px] leading-[1.55]">{body.join('\n')}</pre>);
       n = end;
       continue;
     }
@@ -84,7 +84,7 @@ export function Words({ text }: { text: string }) {
       const depth = Math.min(4, Math.floor(item[1]!.replace(/\t/g, '  ').length / 2));
       const task = item[3] ? /\[[xX]\]/.test(item[3]) : null;
       const mark = task !== null
-        ? <span className={`mt-[0.35em] flex h-[13px] w-[13px] shrink-0 items-center justify-center rounded-[3px] border ${task ? 'border-[var(--cv-ink-2)] bg-[var(--cv-ink-2)] text-[var(--cv-bg)]' : 'border-[var(--cv-ink-3)]'}`}>{task ? <span className="text-[9px] leading-none">✓</span> : null}</span>
+        ? <span className={`mt-[0.35em] flex h-[13px] w-[13px] shrink-0 items-center justify-center rounded-[6px] border ${task ? 'border-[var(--cv-ink-2)] bg-[var(--cv-ink-2)] text-[var(--cv-bg)]' : 'border-[var(--cv-ink-3)]'}`}>{task ? <span className="text-[10px] leading-none">✓</span> : null}</span>
         : /\d/.test(item[2]!) ? <span className="shrink-0 tabular-nums text-[var(--cv-ink-2)]">{item[2]!.replace(')', '.')}</span>
           : <span className="mt-[0.62em] h-[5px] w-[5px] shrink-0 rounded-full bg-[var(--cv-ink-2)]" />;
       out.push(
@@ -133,15 +133,15 @@ export function WritingBar({ area, onChange, onLarger }: {
     const end = start + next.length;
     return { text: text.slice(0, start) + next + text.slice(stop), from: end, to: end };
   });
-  const btn = 'flex h-7 min-w-7 items-center justify-center gap-1 rounded-[6px] px-1.5 text-[12.5px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-float-hover)]';
+  const btn = 'flex h-7 min-w-7 items-center justify-center gap-1 rounded-[6px] px-1.5 text-[13px] text-[var(--cv-ink)] transition hover:bg-[var(--cv-float-hover)]';
   /* pressed without taking the focus from the words */
   const keep = (event: React.MouseEvent) => event.preventDefault();
   return (
-    <div className="nodrag nopan flex items-center gap-0.5 rounded-[10px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]" onMouseDown={keep}>
+    <div className="nodrag nopan flex items-center gap-0.5 rounded-[8px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]" onMouseDown={keep}>
       <span className="relative">
         <button type="button" className={btn} onClick={() => setLevels((v) => !v)}><TypeIcon size={13} />{t('canvas.words.body')}<ChevronDown size={11} /></button>
         {levels ? (
-          <span className="absolute left-0 top-9 z-10 flex w-[120px] flex-col rounded-[10px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
+          <span className="absolute left-0 top-9 z-10 flex w-[120px] flex-col rounded-[8px] bg-[var(--cv-float)] p-1 shadow-[var(--cv-float-shadow)]">
             {([0, 1, 2, 3] as const).map((n) => (
               <button key={n} type="button" className={`${btn} !justify-start`} onClick={() => { level(n); setLevels(false); }}>
                 {n ? t('canvas.words.heading').replace('{n}', String(n)) : t('canvas.words.body')}

@@ -145,10 +145,10 @@ export function SettingsModal({ open, onClose, section: opening, projectId }: Se
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
-        className={`relative flex ${LARGE_DIALOG_SIZE} overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-topbar-popover)] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5),0_4px_16px_rgba(0,0,0,0.14)]`}
+        className={`relative flex ${LARGE_DIALOG_SIZE} overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-topbar-popover)] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5),0_4px_16px_rgba(0,0,0,0.14)]`}
       >
         <nav aria-label={t('settings.title')} className="flex w-[264px] shrink-0 flex-col overflow-y-auto border-r border-[var(--border)] px-3 pb-4 pt-3">
-          <label className="mb-3 flex h-10 shrink-0 items-center gap-2.5 rounded-[9px] border border-[var(--border)] px-3 text-[var(--text-muted)] transition focus-within:border-[var(--text-muted)]">
+          <label className="mb-3 flex h-10 shrink-0 items-center gap-2.5 rounded-[8px] border border-[var(--border)] px-3 text-[var(--text-muted)] transition focus-within:border-[var(--text-muted)]">
             <Search size={17} strokeWidth={1.75} className="shrink-0" aria-hidden />
             <input
               ref={search}
@@ -181,7 +181,7 @@ export function SettingsModal({ open, onClose, section: opening, projectId }: Se
               })}
             </div>
           ))}
-          {found.length === 0 ? <p className="px-2.5 pt-4 text-[14px] text-[var(--text-faint)]">{t('settings.noResults')}</p> : null}
+          {found.length === 0 ? <p className="px-2.5 pt-4 text-[13px] text-[var(--text-faint)]">{t('settings.noResults')}</p> : null}
         </nav>
 
         <div className="relative flex min-w-0 flex-1 flex-col">
@@ -458,7 +458,7 @@ function AboutGroup({ onSection }: { onSection: (section: SettingsSection) => vo
             : t('settings.about.how')}
           control={(
             <>
-              <code className="select-all rounded-md bg-[var(--bg-field)] px-2 py-1 font-mono text-[12px] text-[var(--text)]">npx -y hhai-studio@latest update</code>
+              <code className="select-all rounded-[6px] bg-[var(--bg-field)] px-2 py-1 font-mono text-[12px] text-[var(--text)]">npx -y hhai-studio@latest update</code>
               <SettingsButton variant="primary" disabled={!web.update || web.update.status === 'updating'} onClick={web.start}>
                 {web.update?.status === 'updating' ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}
                 {t('update.webUpdate')}
@@ -489,7 +489,7 @@ function WhatsNewLink() {
   const t = useT();
   return (
     <button type="button" onClick={() => showWhatsNew()}
-      className="mb-2 text-[13.5px] text-[var(--text-muted)] underline underline-offset-2 transition hover:text-[var(--text)]">
+      className="mb-2 text-[13px] text-[var(--text-muted)] underline underline-offset-2 transition hover:text-[var(--text)]">
       {t('settings.about.whatsNew')}
     </button>
   );
@@ -553,7 +553,7 @@ function AppAboutGroup({ onSection }: { onSection: (section: SettingsSection) =>
     <SettingsGroup title={t('settings.about.group')}>
       <SettingsItem
         title={`HHAIStudio ${s?.version ?? ''}`.trim()}
-        badge={s?.channel === 'beta' ? <span className="rounded-full bg-[var(--bg-field)] px-2 py-0.5 text-[11.5px] text-[var(--text-muted)]">beta</span> : null}
+        badge={s?.channel === 'beta' ? <span className="rounded-full bg-[var(--bg-field)] px-2 py-0.5 text-[12px] text-[var(--text-muted)]">beta</span> : null}
         description={description}
         control={control}
       >

@@ -654,7 +654,7 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
         {!shown && !error ? <div className="cover"><span role="status" className="text-sweep">{t('project.previewStageMount')}</span></div> : null}
         {stale ? <div aria-hidden className="pointer-events-none absolute inset-0 z-[2] bg-black/50" /> : null}
         {stale ? (
-          <span role="status" data-preview-updating="" className="pointer-events-none absolute bottom-2 right-2 z-[3] rounded-[4px] bg-black/70 px-2 py-1 text-[11px] text-white/85">
+          <span role="status" data-preview-updating="" className="pointer-events-none absolute bottom-2 right-2 z-[3] rounded-[6px] bg-black/70 px-2 py-1 text-[11px] text-white/85">
             <span className="text-sweep">{t('project.previewUpdating')}</span>
           </span>
         ) : updating ? (
@@ -666,7 +666,7 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
               {/* in Safari or Firefox the likely reason is the browser: films are drawn and exported in Chromium */}
               {!chromiumBased() ? <p className="mt-1.5">{t('project.previewBrowser')}</p> : null}
               {/* what went wrong as the film said it, for whoever wants it */}
-              <details className="mt-1.5 text-[11.5px] text-white/45">
+              <details className="mt-1.5 text-[12px] text-white/45">
                 <summary className="cursor-pointer select-none hover:text-white/70">{t('project.previewDetails')}</summary>
                 <p className="mt-1 break-words text-left">{error}</p>
               </details>

@@ -31,7 +31,7 @@ export function LibraryCategoriesGroup() {
         {(category) => (
           <>
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[8px] bg-[var(--bg-field)] text-[var(--text)]"><CategoryIcon id={category.id as never} on={false} size={16} /></span>
-            <span className="min-w-0 flex-1 truncate text-[14px] text-[var(--text)]">{t(`assetDrawer.cat_${category.id}`)}</span>
+            <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--text)]">{t(`assetDrawer.cat_${category.id}`)}</span>
             <SettingsSwitch checked={category.on} disabled={category.id === FIRST_CATEGORY} label={t(`assetDrawer.cat_${category.id}`)}
               onChange={(on) => keep(now.map((item) => item.id === category.id ? { ...item, on } : item))} />
           </>

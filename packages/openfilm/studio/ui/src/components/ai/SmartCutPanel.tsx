@@ -78,7 +78,7 @@ export function SmartCutPanel({
   };
 
   return (
-    <div className="flex min-h-0 flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-panel)] p-2.5" data-smart-cut="">
+    <div className="flex min-h-0 flex-col gap-2 rounded-[16px] border border-[var(--border)] bg-[var(--bg-panel)] p-2.5" data-smart-cut="">
       <div className="flex shrink-0 items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text)]">
           <Sparkles size={12} />
@@ -89,20 +89,20 @@ export function SmartCutPanel({
           onClick={onClose}
           aria-label={t('ai.cuts.close')}
           data-smart-cut-close=""
-          className="shrink-0 rounded p-0.5 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+          className="shrink-0 rounded-[6px] p-0.5 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
         >
           <X size={13} />
         </button>
       </div>
-      {!clips.length ? <p className="text-[11.5px] text-[var(--text-muted)]">{t('ai.cuts.noClips')}</p> : null}
+      {!clips.length ? <p className="text-[12px] text-[var(--text-muted)]">{t('ai.cuts.noClips')}</p> : null}
       {clips.length ? (
-        <label className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+        <label className="flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
           <span className="shrink-0">{t('ai.cuts.which')}</span>
           <select
             value={clipId}
             onChange={(event) => { setClipId(event.target.value); setPreview(null); setCuts([]); }}
             data-smart-cut-clip=""
-            className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[11.5px] text-[var(--text)]"
+            className="min-w-0 flex-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[12px] text-[var(--text)]"
           >
             {clips.map((one) => (
               <option key={one.id} value={one.id}>
@@ -120,7 +120,7 @@ export function SmartCutPanel({
             onClick={() => { setMode(one); setPreview(null); setCuts([]); }}
             aria-pressed={mode === one}
             data-smart-cut-mode={one}
-            className={`h-[22px] rounded-md border px-1.5 text-[11px] transition ${
+            className={`h-[22px] rounded-[6px] border px-1.5 text-[11px] transition ${
               mode === one ? 'border-[var(--border-strong)] text-[var(--text)]' : 'border-[var(--border)] text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
             }`}
           >
@@ -133,7 +133,7 @@ export function SmartCutPanel({
         onClick={() => void detect()}
         disabled={busy || !chosen}
         data-smart-cut-detect=""
-        className="h-[26px] self-start rounded-lg border border-[var(--border-strong)] px-2 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+        className="h-[26px] self-start rounded-[8px] border border-[var(--border-strong)] px-2 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
       >
         {busy ? t('ai.cuts.detecting') : t('ai.cuts.detect')}
       </button>
@@ -146,7 +146,7 @@ export function SmartCutPanel({
           busy={busy}
           error={error}
         />
-      ) : error ? <p className="text-[11.5px] text-[var(--err)]" data-smart-cut-error="">{error}</p> : null}
+      ) : error ? <p className="text-[12px] text-[var(--err)]" data-smart-cut-error="">{error}</p> : null}
     </div>
   );
 }

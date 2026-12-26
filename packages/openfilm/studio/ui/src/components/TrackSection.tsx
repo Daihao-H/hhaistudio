@@ -166,7 +166,7 @@ export function TrackSection({ host }: { host: TrackSectionHost }) {
           }} />
         {roi ? <div data-tracking-roi="" className="pointer-events-none absolute border border-[var(--accent)] bg-[var(--accent)]/15"
           style={{ left: `${roi.x * 100}%`, top: `${roi.y * 100}%`, width: `${roi.w * 100}%`, height: `${roi.h * 100}%` }} /> : null}
-        {!roi && !running ? <span className="pointer-events-none absolute inset-x-2 bottom-2 rounded-[4px] bg-black/55 px-2 py-1 text-center text-[10.5px] text-white">{t('tracking.choose')}</span> : null}
+        {!roi && !running ? <span className="pointer-events-none absolute inset-x-2 bottom-2 rounded-[6px] bg-black/55 px-2 py-1 text-center text-[11px] text-white">{t('tracking.choose')}</span> : null}
       </div>
       <span id={hintId} className="sr-only">{t('tracking.keyboard')}</span>
       <Segmented label={t('tracking.mode')} value={mode} options={[
@@ -175,10 +175,10 @@ export function TrackSection({ host }: { host: TrackSectionHost }) {
       ]} onChange={(value) => setMode(value as TrackingMode)} />
       <div className="flex gap-1.5">
         <button type="button" data-tracking-start="" onClick={() => void start()} disabled={running || !source || !roi || !trackingRoiReady(roi, source)}
-          className="flex h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-[5px] bg-[var(--accent)] px-2 text-[11px] font-medium text-white disabled:opacity-40">
+          className="flex h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-[6px] bg-[var(--accent)] px-2 text-[11px] font-medium text-white disabled:opacity-40">
           <Crosshair size={12} />{t(running ? 'tracking.running' : 'tracking.start')}
         </button>
-        {running ? <button type="button" data-tracking-cancel="" onClick={cancel} className="flex h-7 items-center gap-1 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)]"><X size={12} />{t('tracking.cancel')}</button> : null}
+        {running ? <button type="button" data-tracking-cancel="" onClick={cancel} className="flex h-7 items-center gap-1 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)]"><X size={12} />{t('tracking.cancel')}</button> : null}
       </div>
       {running ? <div role="progressbar" aria-label={t('tracking.running')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
         className="h-1 overflow-hidden rounded-full bg-[var(--bg-field)]"><div className="h-full bg-[var(--accent)]" style={{ width: `${pct}%` }} /></div> : null}
@@ -186,7 +186,7 @@ export function TrackSection({ host }: { host: TrackSectionHost }) {
       {lowConfidence > 0 ? <p className="text-[11px] text-[var(--text-muted)]">{t('tracking.lowConfidence').replace('{n}', String(lowConfidence))}</p> : null}
       {key ? (
         <>
-          <div className="flex items-center justify-between text-[10.5px] text-[var(--text-muted)]">
+          <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
             <span>{t('tracking.key').replace('{n}', String(selected + 1)).replace('{total}', String(host.keys.length))}</span>
             <input aria-label={t('tracking.seek')} type="range" min={0} max={Math.max(0, host.keys.length - 1)} step={1} value={selected} onChange={(event) => setSelected(Number(event.target.value))} />
           </div>
@@ -198,7 +198,7 @@ export function TrackSection({ host }: { host: TrackSectionHost }) {
         </>
       ) : null}
       {host.keys.length > 1 ? <button type="button" data-tracking-stabilize="" onClick={() => host.put(stabilizeTranslate(host.keys))} disabled={running}
-        className="h-7 rounded-[5px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] disabled:opacity-40">{t('tracking.stabilizePath')}</button> : null}
+        className="h-7 rounded-[6px] bg-[var(--bg-field)] px-2 text-[11px] text-[var(--text)] disabled:opacity-40">{t('tracking.stabilizePath')}</button> : null}
     </Section>
   );
 }

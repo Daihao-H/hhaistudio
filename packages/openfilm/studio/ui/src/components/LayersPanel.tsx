@@ -304,12 +304,12 @@ export function LayersPanel(p: LayersPanelProps) {
                 p.onMenu({ clipId: line.clipId, ...(line.row ? { loc: line.row.loc } : {}) }, { x: e.clientX, y: e.clientY });
               }} />
           ))}
-          {rangeBox ? <div aria-hidden className="pointer-events-none absolute inset-x-1 z-10 rounded border border-[var(--accent)] bg-[var(--accent-soft)]" style={rangeBox} /> : null}
+          {rangeBox ? <div aria-hidden className="pointer-events-none absolute inset-x-1 z-10 rounded-[6px] border border-[var(--accent)] bg-[var(--accent-soft)]" style={rangeBox} /> : null}
           {drag ? (
             <div aria-hidden className="pointer-events-none absolute right-2 h-0.5 rounded-full bg-[var(--accent)]"
               style={{ top: drag.y - 1, left: 8 + drag.mover.depth * INDENT }}>
               {groupMoved ? (
-                <span className="absolute right-0 top-1 max-w-[80%] truncate rounded bg-[var(--accent)] px-1.5 py-px text-[11px] text-[var(--on-accent)]">
+                <span className="absolute right-0 top-1 max-w-[80%] truncate rounded-[6px] bg-[var(--accent)] px-1.5 py-px text-[11px] text-[var(--on-accent)]">
                   {t('layers.movesGroup').replace('{name}', groupMoved)}
                 </span>
               ) : null}
@@ -351,13 +351,13 @@ function LayerLineRow({ line, top, t, clipOf, tone, joinUp, joinDown, dragging, 
   const fill = selected ? 'bg-[var(--bg-selected)] text-[var(--text)]'
     : tone === 'in' ? 'bg-[var(--accent-soft)] text-[var(--text)] hover:shadow-[inset_0_0_0_1px_var(--border-strong)]'
       : 'text-[var(--text-muted)] hover:shadow-[inset_0_0_0_1px_var(--border-strong)]';
-  const corners = tone ? `${joinUp ? '' : 'rounded-t-[5px]'} ${joinDown ? '' : 'rounded-b-[5px]'}` : 'rounded-[5px]';
+  const corners = tone ? `${joinUp ? '' : 'rounded-t-[5px]'} ${joinDown ? '' : 'rounded-b-[5px]'}` : 'rounded-[6px]';
   const flag = (what: 'hidden' | 'locked', on: boolean, OnIcon: typeof Eye, OffIcon: typeof Eye, onLabel: string, offLabel: string) => (
     <Tooltip label={on ? onLabel : offLabel} side="bottom">
       <button type="button" aria-label={on ? onLabel : offLabel} aria-pressed={on}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => { e.stopPropagation(); onToggle(what); }}
-        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] ${on ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}>
+        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] ${on ? '' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}`}>
         {on ? <OnIcon size={12} /> : <OffIcon size={12} />}
       </button>
     </Tooltip>
@@ -366,7 +366,7 @@ function LayerLineRow({ line, top, t, clipOf, tone, joinUp, joinDown, dragging, 
     <div role="treeitem" aria-level={line.depth + 1} aria-selected={selected} aria-expanded={line.canOpen ? line.open : undefined}
       data-layer-key={line.key}
       data-layer-tone={tone ?? undefined}
-      className={`group absolute inset-x-1 flex items-center gap-1 pr-1 text-[12.5px] ${corners} ${fill} ${dragging ? 'opacity-50' : ''}`}
+      className={`group absolute inset-x-1 flex items-center gap-1 pr-1 text-[13px] ${corners} ${fill} ${dragging ? 'opacity-50' : ''}`}
       style={{ top, height: ROW_H, paddingLeft: 4 + line.depth * INDENT }}
       title={row?.off && !row.hidden ? t('layers.notNow') : undefined}
       /* its outline on the picture while the pointer is on the row, and gone as it leaves (to another row: that one's) */
@@ -375,7 +375,7 @@ function LayerLineRow({ line, top, t, clipOf, tone, joinUp, joinDown, dragging, 
         <button type="button" aria-label={t(line.open ? 'layers.collapse' : 'layers.expand')}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => { e.stopPropagation(); onToggleOpen(); }}
-          className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--text-faint)] hover:text-[var(--text)]">
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-faint)] hover:text-[var(--text)]">
           <ChevronRight size={12} className={`transition-transform ${line.open ? 'rotate-90' : ''}`} />
         </button>
       ) : <span className="w-4 shrink-0" />}
@@ -386,7 +386,7 @@ function LayerLineRow({ line, top, t, clipOf, tone, joinUp, joinDown, dragging, 
           <button type="button" aria-label={t('layers.delete')}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => { e.stopPropagation(); onDelete(); }}
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-hover)] hover:text-[var(--err)] focus-visible:opacity-100 group-hover:opacity-100">
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] opacity-0 hover:bg-[var(--bg-hover)] hover:text-[var(--err)] focus-visible:opacity-100 group-hover:opacity-100">
             <Trash2 size={12} />
           </button>
         </Tooltip>

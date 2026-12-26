@@ -38,7 +38,7 @@ export function Card({
   return (
     <div
       {...(role ? { role } : {})}
-      className={`relative rounded-[12px] border border-[var(--border)] bg-[var(--bg-raised)] px-3.5 pb-3 pt-3 shadow-[0_8px_24px_-12px_rgba(0,0,0,0.35)] ${className}`}
+      className={`relative rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] px-3.5 pb-3 pt-3 shadow-[0_8px_24px_-12px_rgba(0,0,0,0.35)] ${className}`}
     >
       {onClose ? (
         <div className="absolute right-2 top-2 flex items-center gap-0.5">
@@ -46,7 +46,7 @@ export function Card({
             type="button"
             onClick={onClose}
             aria-label={closeLabel ?? t('project.close')}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
+            className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]"
           >
             <X size={14} strokeWidth={1.75} />
           </button>
@@ -56,7 +56,7 @@ export function Card({
         {icon ? <span className="mt-[2px] shrink-0 text-[var(--text-muted)]">{icon}</span> : null}
         <div className="min-w-0 flex-1">
           <h3 className="text-[13px] font-medium leading-snug text-[var(--text)]">{title}</h3>
-          {body ? <div className="mt-1 whitespace-pre-line break-words text-[12.5px] leading-relaxed text-[var(--text-muted)]">{body}</div> : null}
+          {body ? <div className="mt-1 whitespace-pre-line break-words text-[13px] leading-relaxed text-[var(--text-muted)]">{body}</div> : null}
         </div>
       </div>
       {children}
@@ -86,7 +86,7 @@ export const CardButton = React.forwardRef<
       {...props}
       ref={ref}
       type={type}
-      className={`inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-[12px] font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-[var(--text)]/30 disabled:pointer-events-none disabled:opacity-50 ${WEIGHT[weight]} ${className}`}
+      className={`inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12px] font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-[var(--text)]/30 disabled:pointer-events-none disabled:opacity-50 ${WEIGHT[weight]} ${className}`}
     />
   );
 });

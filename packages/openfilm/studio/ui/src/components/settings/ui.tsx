@@ -10,7 +10,7 @@ import React from 'react';
 export function SettingsPage({ note, children }: { note?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="flex flex-col">
-      {note ? <p className="mb-8 text-[14.5px] leading-relaxed text-[var(--text-muted)]">{note}</p> : null}
+      {note ? <p className="mb-8 text-[15px] leading-relaxed text-[var(--text-muted)]">{note}</p> : null}
       {children}
     </div>
   );
@@ -22,7 +22,7 @@ export function SettingsGroup({ title, footnote, children }: { title?: React.Rea
     <section className="mb-10 last:mb-0">
       {title ? <h3 className="mb-1 text-[17px] font-semibold tracking-[-0.01em] text-[var(--text)]">{title}</h3> : null}
       <div className="flex flex-col divide-y divide-[var(--border)]">{children}</div>
-      {footnote ? <p className="pt-2 text-[13.5px] leading-relaxed text-[var(--text-faint)]">{footnote}</p> : null}
+      {footnote ? <p className="pt-2 text-[13px] leading-relaxed text-[var(--text-faint)]">{footnote}</p> : null}
     </section>
   );
 }
@@ -45,7 +45,7 @@ export function SettingsItem({ mark, title, badge, description, control, childre
             <span className="text-[15px] text-[var(--text)]">{title}</span>
             {badge}
           </div>
-          {description ? <div className="mt-1 text-[14px] leading-[1.55] text-[var(--text-muted)]">{description}</div> : null}
+          {description ? <div className="mt-1 text-[13px] leading-[1.55] text-[var(--text-muted)]">{description}</div> : null}
         </div>
         {control ? <div className="flex shrink-0 items-center gap-2">{control}</div> : null}
       </div>
@@ -57,7 +57,7 @@ export function SettingsItem({ mark, title, badge, description, control, childre
 /** "Connected", with a green dot and whatever tells which connection it is. */
 export function SettingsStatus({ tone = 'ok', children }: { tone?: 'ok' | 'muted'; children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[13.5px] text-[var(--text-muted)]">
+    <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
       <span className={`h-1.5 w-1.5 rounded-full ${tone === 'ok' ? 'bg-[var(--ok)]' : 'bg-[var(--text-faint)]'}`} aria-hidden />
       {children}
     </span>
@@ -75,7 +75,7 @@ type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: k
 export function SettingsButton({ variant = 'default', className = '', ...props }: ButtonProps) {
   return (
     <button type="button" {...props}
-      className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[14px] font-medium transition disabled:pointer-events-none disabled:opacity-50 ${BUTTON[variant]} ${className}`} />
+      className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[13px] font-medium transition disabled:pointer-events-none disabled:opacity-50 ${BUTTON[variant]} ${className}`} />
   );
 }
 
@@ -83,7 +83,7 @@ export function SettingsButton({ variant = 'default', className = '', ...props }
 export function SettingsLinkButton({ className = '', ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) {
   return (
     <a target="_blank" rel="noreferrer" {...props}
-      className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[14px] font-medium transition ${BUTTON.default} ${className}`} />
+      className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3.5 text-[13px] font-medium transition ${BUTTON.default} ${className}`} />
   );
 }
 
@@ -105,12 +105,12 @@ export function SettingsSegmented<T extends string>({ label, value, options, onC
   onChange: (value: T) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 gap-0.5 rounded-[10px] bg-[var(--bg-field)] p-[3px]">
+    <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 gap-0.5 rounded-[8px] bg-[var(--bg-field)] p-[3px]">
       {options.map((option) => {
         const on = option.value === value;
         return (
           <button key={option.value} type="button" role="radio" aria-checked={on} onClick={() => { if (!on) onChange(option.value); }}
-            className={`inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-[7px] px-3 text-[14px] transition ${
+            className={`inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-[8px] px-3 text-[13px] transition ${
               on ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-[var(--border)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'
             }`}>
             {option.icon ? <span className="flex shrink-0">{option.icon}</span> : null}
@@ -126,14 +126,14 @@ export function SettingsSegmented<T extends string>({ label, value, options, onC
 export const SettingsField = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(function SettingsField({ className = '', ...props }, ref) {
   return (
     <input ref={ref} {...props}
-      className={`h-10 w-full min-w-0 rounded-[8px] border border-[var(--border)] bg-transparent px-3 text-[14px] text-[var(--text)] outline-none transition placeholder:text-[var(--text-faint)] hover:border-[var(--border-strong)] focus:border-[var(--text-muted)] ${className}`} />
+      className={`h-10 w-full min-w-0 rounded-[8px] border border-[var(--border)] bg-transparent px-3 text-[13px] text-[var(--text)] outline-none transition placeholder:text-[var(--text-faint)] hover:border-[var(--border-strong)] focus:border-[var(--text-muted)] ${className}`} />
   );
 });
 
 /** A form that opened under a row. */
 export function SettingsInset({ children }: { children: React.ReactNode }) {
-  return <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--border)] p-4">{children}</div>;
+  return <div className="flex flex-col gap-2.5 rounded-[8px] border border-[var(--border)] p-4">{children}</div>;
 }
 
 export const settingsLink = 'inline-flex items-center gap-1 text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text)] hover:underline';
-export const settingsError = 'text-[13.5px] leading-relaxed text-[var(--err)]';
+export const settingsError = 'text-[13px] leading-relaxed text-[var(--err)]';

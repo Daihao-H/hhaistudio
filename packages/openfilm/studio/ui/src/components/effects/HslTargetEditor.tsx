@@ -108,7 +108,7 @@ function BandSlider({
         }}
         onPointerCancel={cancel}
         onLostPointerCapture={() => { if (dragging.current) cancel(); }}
-        className="relative h-[12px] min-w-0 flex-1 cursor-pointer touch-none rounded bg-[var(--bg-field)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+        className="relative h-[12px] min-w-0 flex-1 cursor-pointer touch-none rounded-[6px] bg-[var(--bg-field)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
         style={{ background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${((shown - min) / (max - min || 1)) * 100}%, var(--border) ${((shown - min) / (max - min || 1)) * 100}%, var(--border) 100%)` }}>
       </div>
       <span data-fx-hsl-slider-value={paramKey} className="w-[34px] shrink-0 text-right text-[10px] tabular-nums text-[var(--text)]">

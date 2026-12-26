@@ -330,7 +330,7 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
               style={{ left: x, top: y, transform: 'translate(-50%, -50%)', color }}
             >
               {ICONS[cmd.id]}
-              <span className={`font-medium leading-none ${crowded ? 'text-[10px]' : 'text-[10.5px]'}`}>{heard ?? t(cmd.labelKey)}</span>
+              <span className={`font-medium leading-none ${crowded ? 'text-[10px]' : 'text-[11px]'}`}>{heard ?? t(cmd.labelKey)}</span>
             </div>
           );
         })}
@@ -339,8 +339,8 @@ export function ClipDisc({ at, resolve, anchorKey, blocks, clicked, locked, tran
           className="pointer-events-none absolute flex w-[76px] flex-col items-center justify-center gap-0.5 text-center"
           style={{ left: size / 2, top: size / 2, transform: 'translate(-50%, -50%)' }}
         >
-          <span className="max-w-[70px] truncate text-[10.5px] leading-tight text-[var(--text)]">{title}</span>
-          <span className="text-[9.5px] leading-none text-[var(--text-faint)]">1–{sectors.length}</span>
+          <span className="max-w-[70px] truncate text-[11px] leading-tight text-[var(--text)]">{title}</span>
+          <span className="text-[10px] leading-none text-[var(--text-faint)]">1–{sectors.length}</span>
         </div>
       </div>
 

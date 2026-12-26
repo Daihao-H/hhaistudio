@@ -64,7 +64,7 @@ export function Transcript({ vtt, timeMs, onSeek, onCut, onDone }: {
     <div className="flex min-h-0 flex-col gap-2">
       <div className="flex items-start gap-2 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2">
         <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-[var(--text-muted)]">{t('captionTrack.transcriptHint')}</p>
-        <button type="button" data-transcript-done="" onClick={onDone} className="shrink-0 text-[11.5px] font-medium text-[var(--accent)] hover:underline">{t('captionTrack.transcriptDone')}</button>
+        <button type="button" data-transcript-done="" onClick={onDone} className="shrink-0 text-[12px] font-medium text-[var(--accent)] hover:underline">{t('captionTrack.transcriptDone')}</button>
       </div>
       <div ref={box} tabIndex={0} data-transcript="" role="listbox" aria-multiselectable="true" aria-label={t('captionTrack.cutMode')}
         onKeyDown={(e) => {
@@ -94,7 +94,7 @@ export function Transcript({ vtt, timeMs, onSeek, onCut, onDone }: {
                       press.current = { at: i, moved: e.shiftKey };
                     }}
                     onPointerEnter={() => { if (press.current && anchor.current != null) { press.current.moved = true; setPicked(span(anchor.current, i)); } }}
-                    className={`cursor-text rounded-[3px] ${on ? 'bg-[color-mix(in_srgb,var(--accent)_32%,transparent)] text-[var(--text)]' : now ? 'text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'}`}>
+                    className={`cursor-text rounded-[6px] ${on ? 'bg-[color-mix(in_srgb,var(--accent)_32%,transparent)] text-[var(--text)]' : now ? 'text-[var(--accent)]' : 'hover:bg-[var(--bg-hover)]'}`}>
                     {w.text}
                   </span>
                 </React.Fragment>
@@ -109,7 +109,7 @@ export function Transcript({ vtt, timeMs, onSeek, onCut, onDone }: {
           {ranges.length ? t('captionTrack.transcriptPicked').replace('{n}', String(ranges.length)).replace('{s}', seconds.toFixed(1)) : t('captionTrack.transcriptNone')}
         </span>
         <button type="button" data-transcript-cut="" disabled={!ranges.length || busy} onClick={() => void cut()}
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] bg-[var(--primary)] px-2.5 text-[11.5px] font-medium text-[var(--on-primary)] hover:bg-[var(--primary-hover)]">
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] bg-[var(--primary)] px-2.5 text-[12px] font-medium text-[var(--on-primary)] hover:bg-[var(--primary-hover)]">
           {busy ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}{t('captionTrack.transcriptCut')}
         </button>
       </div>
@@ -137,14 +137,14 @@ export function WordEffects({ vtt, onWrite }: { vtt: Vtt; onWrite: (next: Vtt, s
     <section data-word-effects="" className="flex flex-col gap-2">
       <style>{DEMO_CSS}</style>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11.5px] font-semibold text-[var(--text)]">{t('captionTrack.wordFx')}</span>
-        <span className="truncate text-[10.5px] text-[var(--text-faint)]">{t('captionTrack.wordFxTrack')}</span>
+        <span className="text-[12px] font-semibold text-[var(--text)]">{t('captionTrack.wordFx')}</span>
+        <span className="truncate text-[11px] text-[var(--text-faint)]">{t('captionTrack.wordFxTrack')}</span>
       </div>
       {!timed ? (
         <div className="flex items-center gap-2 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2">
-          <p className="min-w-0 flex-1 text-[10.5px] leading-snug text-[var(--text-muted)]">{t('captionTrack.wordsUntimed')}</p>
+          <p className="min-w-0 flex-1 text-[11px] leading-snug text-[var(--text-muted)]">{t('captionTrack.wordsUntimed')}</p>
           <button type="button" data-word-time="" onClick={() => onWrite({ ...vtt, cues: vtt.cues.map((c) => ({ ...c, text: timedText(cuePlain(c.text), c.start, c.end) })) }, 'captionTrack.stepWordTimes')}
-            className="flex shrink-0 items-center gap-1 rounded-[5px] bg-[var(--bg-raised)] px-2 py-1 text-[11px] text-[var(--text)] shadow-[inset_0_0_0_1px_var(--border)] hover:bg-[var(--bg-hover)]">
+            className="flex shrink-0 items-center gap-1 rounded-[6px] bg-[var(--bg-raised)] px-2 py-1 text-[11px] text-[var(--text)] shadow-[inset_0_0_0_1px_var(--border)] hover:bg-[var(--bg-hover)]">
             <Wand2 size={12} />{t('captionTrack.wordTimeGo')}
           </button>
         </div>
@@ -179,12 +179,12 @@ function Tile({ fx, units, on, label, color, onPick }: { fx: WordEffect; units: 
       onPointerEnter={() => setStep(0)} onPointerLeave={() => setStep(null)}
       className="group min-w-0 text-left">
       <span data-wfx={fx.id} style={{ '--wfx-color': color || WORD_COLOR } as React.CSSProperties}
-        className={`grid h-11 place-items-center overflow-hidden rounded-[6px] bg-[#2b2b30] px-1 text-[12.5px] font-semibold text-white ${on ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-transparent group-hover:ring-[var(--text-faint)]'}`}>
+        className={`grid h-11 place-items-center overflow-hidden rounded-[6px] bg-[#2b2b30] px-1 text-[13px] font-semibold text-white ${on ? 'ring-2 ring-[var(--accent)]' : 'ring-1 ring-transparent group-hover:ring-[var(--text-faint)]'}`}>
         <span className="whitespace-nowrap">
           {units.map((u, i) => <span key={`${i}:${step == null ? 's' : 'p'}:${i < said}`} className={i < said ? 'past' : 'future'}>{u}</span>)}
         </span>
       </span>
-      <span className={`mt-1 block truncate text-center text-[10.5px] ${on ? 'font-medium text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}>{label}</span>
+      <span className={`mt-1 block truncate text-center text-[11px] ${on ? 'font-medium text-[var(--accent)]' : 'text-[var(--text-muted)]'}`}>{label}</span>
     </button>
   );
 }

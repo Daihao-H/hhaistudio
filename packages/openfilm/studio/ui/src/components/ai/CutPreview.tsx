@@ -50,22 +50,22 @@ export function CutPreview({
     <div className="flex flex-col gap-1.5" data-ai-cut-preview="">
       {preview ? (
         <div className="flex flex-wrap items-center gap-1" data-ai-cut-summary="">
-          <span className="text-[11.5px] text-[var(--text-muted)]">{t('ai.cuts.found')} {found.length}</span>
+          <span className="text-[12px] text-[var(--text-muted)]">{t('ai.cuts.found')} {found.length}</span>
           {perSource.map((one) => (
             <span key={one.name} data-ai-cut-count={one.name}
-              className="rounded bg-[var(--bg-field)] px-1.5 py-[1px] text-[10.5px] text-[var(--text-muted)]">
+              className="rounded-[6px] bg-[var(--bg-field)] px-1.5 py-[1px] text-[11px] text-[var(--text-muted)]">
               {t(`ai.cuts.source.${one.name}`)} {one.count}
             </span>
           ))}
           <span title={diagnostics} data-ai-cut-diagnostics=""
-            className="ml-auto shrink-0 cursor-help text-[10.5px] text-[var(--text-faint)]">
+            className="ml-auto shrink-0 cursor-help text-[11px] text-[var(--text-faint)]">
             {t('ai.cuts.details')}
           </span>
         </div>
       ) : null}
       <ul className="flex flex-col gap-0.5" data-ai-cut-list="">
         {sorted.map((at) => (
-          <li key={at} className="flex items-center gap-1 text-[11.5px] text-[var(--text-muted)]" data-ai-cut={at}>
+          <li key={at} className="flex items-center gap-1 text-[12px] text-[var(--text-muted)]" data-ai-cut={at}>
             <span className="w-14 shrink-0 tabular-nums text-[var(--text)]">{at.toFixed(2)}s</span>
             <span className="shrink-0 text-[var(--text-faint)]">{t(`ai.cuts.source.${source(at)}`)}</span>
             <button
@@ -73,14 +73,14 @@ export function CutPreview({
               aria-label={t('ai.cuts.remove')}
               onClick={() => take(at)}
               data-ai-cut-remove={at}
-              className="ml-auto shrink-0 rounded p-0.5 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--err)]"
+              className="ml-auto shrink-0 rounded-[6px] p-0.5 text-[var(--text-faint)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--err)]"
             >
               <Trash2 size={11} />
             </button>
           </li>
         ))}
       </ul>
-      {!sorted.length ? <p className="text-[11.5px] text-[var(--text-faint)]">{t('ai.cuts.none')}</p> : null}
+      {!sorted.length ? <p className="text-[12px] text-[var(--text-faint)]">{t('ai.cuts.none')}</p> : null}
       <div className="flex items-center gap-1">
         <input
           type="number"
@@ -90,25 +90,25 @@ export function CutPreview({
           onChange={(event) => setAdded(event.target.value)}
           placeholder={t('ai.cuts.addAt')}
           data-ai-cut-add=""
-          className="h-[24px] w-24 rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[11.5px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
+          className="h-[24px] w-24 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[12px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
         />
         <button
           type="button"
           onClick={add}
           disabled={busy}
           data-ai-cut-add-do=""
-          className="h-[24px] rounded-md border border-[var(--border)] px-1.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50"
+          className="h-[24px] rounded-[6px] border border-[var(--border)] px-1.5 text-[11px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50"
         >
           {t('ai.cuts.add')}
         </button>
       </div>
-      {error ? <p className="text-[11.5px] text-[var(--err)]" data-ai-cut-error="">{error}</p> : null}
+      {error ? <p className="text-[12px] text-[var(--err)]" data-ai-cut-error="">{error}</p> : null}
       <button
         type="button"
         onClick={onApply}
         disabled={busy || !sorted.length}
         data-ai-cut-apply=""
-        className="flex h-[26px] self-start items-center gap-1.5 rounded-lg border border-[var(--border-strong)] px-2 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+        className="flex h-[26px] self-start items-center gap-1.5 rounded-[8px] border border-[var(--border-strong)] px-2 text-[12px] font-medium text-[var(--text)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
       >
         <Scissors size={12} />
         {busy ? t('ai.cuts.applying') : `${t('ai.cuts.apply')} (${sorted.length})`}

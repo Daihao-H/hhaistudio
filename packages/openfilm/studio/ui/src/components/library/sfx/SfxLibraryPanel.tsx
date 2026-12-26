@@ -746,37 +746,37 @@ export function SfxLibraryPanel({ audioPlayer, onAdd, scope = 'sfx' }: { audioPl
         <span className="flex shrink-0 items-center gap-0.5">
           <button type="button" aria-pressed={view === 'grid'} title={t('media.viewGrid')} aria-label={t('media.viewGrid')}
             onClick={() => pickView('grid')}
-            className={`grid h-8 w-7 place-items-center rounded-md ${view === 'grid' ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
+            className={`grid h-8 w-7 place-items-center rounded-[6px] ${view === 'grid' ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
             <LayoutGrid size={13} />
           </button>
           <button type="button" aria-pressed={view === 'list'} title={t('media.viewList')} aria-label={t('media.viewList')}
             onClick={() => pickView('list')}
-            className={`grid h-8 w-7 place-items-center rounded-md ${view === 'list' ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
+            className={`grid h-8 w-7 place-items-center rounded-[6px] ${view === 'list' ? 'bg-[var(--bg-pressed)] text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
             <List size={13} />
           </button>
         </span>
         <button type="button" onClick={scan} disabled={scanning || !roots.length} title={t('audioWork.sfxLib.refresh')} aria-label={t('audioWork.sfxLib.refresh')}
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:bg-transparent">
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:bg-transparent">
           <RotateCw size={14} className={scanning ? 'animate-spin motion-reduce:animate-none' : ''} />
         </button>
         <button type="button" onClick={choose} title={t('audioWork.sfxLib.referenceFolder')} aria-label={t('audioWork.sfxLib.referenceFolder')}
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
           <FolderPlus size={15} />
         </button>
         {/* 复制进来的入口：系统多选文件对话框；拖进来的文件走列表上方的高亮区 */}
         <button type="button" onClick={chooseImport} disabled={!roots.length || importing}
           title={t('audioWork.sfxLib.importFilesHint')} aria-label={t('audioWork.sfxLib.importFilesHint')}
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:bg-transparent">
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40 disabled:hover:bg-transparent">
           <Upload size={15} />
         </button>
       </div>
       {typing ? (
         <form className="flex shrink-0 items-center gap-1.5 px-3 pb-2" onSubmit={(e) => { e.preventDefault(); if (path.trim()) keep(path.trim()); }}>
           <input autoFocus value={path} onChange={(e) => setPath(e.target.value)} placeholder={t('audioWork.sfxLib.pathPlaceholder')} aria-label={t('audioWork.sfxLib.pathAriaLabel')}
-            className="h-8 min-w-0 flex-1 rounded-md bg-[var(--bg-field)] px-2.5 text-[12.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
-          <button type="submit" className="h-8 shrink-0 rounded-md bg-[var(--accent)] px-2.5 text-[12px] font-medium text-[var(--on-accent)] hover:brightness-110">{t('audioWork.sfxLib.add')}</button>
+            className="h-8 min-w-0 flex-1 rounded-[6px] bg-[var(--bg-field)] px-2.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]" />
+          <button type="submit" className="h-8 shrink-0 rounded-[6px] bg-[var(--accent)] px-2.5 text-[12px] font-medium text-[var(--on-accent)] hover:brightness-110">{t('audioWork.sfxLib.add')}</button>
           <button type="button" aria-label={t('audioWork.sfxLib.cancel')} onClick={() => { setTyping(false); setPath(''); setNote(null); }}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
             <X size={14} />
           </button>
         </form>

@@ -112,7 +112,7 @@ export function SfxMatchPopover({
       data-sfx-match-popover=""
       style={pos ?? undefined}
       onKeyDown={onKeyDown}
-      className="flex w-[340px] flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
+      className="flex w-[340px] flex-col overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] shadow-[var(--shadow-lg)]"
     >
       {degraded ? <StatusNote tone="warn" text={t('audioWork.sfxLib.semanticFallback')} /> : null}
       <div className="shrink-0 px-2 pt-2">
@@ -122,7 +122,7 @@ export function SfxMatchPopover({
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder={t('audioWork.sfxLib.searchPlaceholder')}
           aria-label={t('audioWork.sfxLib.searchPlaceholder')}
-          className="w-full rounded-md bg-[var(--bg-field)] px-2 py-1 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]"
+          className="w-full rounded-[6px] bg-[var(--bg-field)] px-2 py-1 text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-faint)] focus:ring-1 focus:ring-[var(--accent)]"
         />
       </div>
       <p className="shrink-0 px-3 pb-1 pt-2 text-[12px] font-medium text-[var(--text)]">
@@ -135,7 +135,7 @@ export function SfxMatchPopover({
           <StatusNote tone="error" text={error} />
           {onRetry ? (
             <button type="button" onClick={onRetry}
-              className="mx-3 mb-2 w-fit rounded-md bg-[var(--bg-hover)] px-2 py-1 text-[11.5px] text-[var(--text)] hover:bg-[var(--bg-pressed)]">
+              className="mx-3 mb-2 w-fit rounded-[6px] bg-[var(--bg-hover)] px-2 py-1 text-[12px] text-[var(--text)] hover:bg-[var(--bg-pressed)]">
               {t('audioWork.sfxMatch.retry')}
             </button>
           ) : null}

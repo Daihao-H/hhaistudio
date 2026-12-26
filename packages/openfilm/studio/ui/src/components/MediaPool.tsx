@@ -902,7 +902,7 @@ export function MediaPool({
         {/* one field throughout: opened over the bar it is restyled, not made again, so it keeps the focus; there, its
             see-through fill is laid on the pane's own, so the buttons under it do not show */}
         {bar.field || searching ? (
-          <label className={`flex h-7 min-w-0 items-center gap-1.5 rounded-md bg-[var(--bg-hover)] px-2 text-[12.5px] text-[var(--text-muted)] ${searching ? `absolute top-2.5 z-10 ${tight ? 'inset-x-2' : 'inset-x-2.5'} [background:linear-gradient(var(--bg-hover),var(--bg-hover)),var(--bg-panel)]` : 'flex-1'}`}>
+          <label className={`flex h-7 min-w-0 items-center gap-1.5 rounded-[6px] bg-[var(--bg-hover)] px-2 text-[13px] text-[var(--text-muted)] ${searching ? `absolute top-2.5 z-10 ${tight ? 'inset-x-2' : 'inset-x-2.5'} [background:linear-gradient(var(--bg-hover),var(--bg-hover)),var(--bg-panel)]` : 'flex-1'}`}>
             <Search size={13} className="shrink-0" />
             <input autoFocus={!bar.field} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={hint}
               onFocus={() => { if (bar.cramped) setSearchOpen(true); }}
@@ -924,7 +924,7 @@ export function MediaPool({
           /* the field down to its icon, still filling the room: clicked, it opens over the bar */
           <Tooltip label={t('media.search')} side="bottom">
             <button type="button" aria-label={t('media.search')} onClick={() => setSearchOpen(true)}
-              className="flex h-7 min-w-7 flex-1 items-center justify-center rounded-md bg-[var(--bg-hover)] text-[var(--text-muted)] transition hover:text-[var(--text)]">
+              className="flex h-7 min-w-7 flex-1 items-center justify-center rounded-[6px] bg-[var(--bg-hover)] text-[var(--text-muted)] transition hover:text-[var(--text)]">
               <Search size={13} />
             </button>
           </Tooltip>
@@ -933,7 +933,7 @@ export function MediaPool({
         <Tooltip label={t('media.import')} side="bottom">
           <button type="button" aria-label={t('media.import')} aria-haspopup={onPick && onBring ? 'menu' : undefined}
             onClick={(e) => (onPick && onBring ? (links ? barMenu(e, importMenu) : void bringFrom('copy', false)) : inputRef.current?.click())}
-            className={`flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md bg-[var(--bg-pressed)] text-[12.5px] font-medium text-[var(--text)] transition hover:bg-[var(--border-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-strong)] ${bar.uploadWord ? 'px-2.5' : 'w-7'}`}>
+            className={`flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-[6px] bg-[var(--bg-pressed)] text-[13px] font-medium text-[var(--text)] transition hover:bg-[var(--border-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-strong)] ${bar.uploadWord ? 'px-2.5' : 'w-7'}`}>
             <Upload size={13} strokeWidth={2.2} />
             {bar.uploadWord ? uploadWord : null}
           </button>
@@ -962,7 +962,7 @@ export function MediaPool({
       {/* 放大镜不止管工程素材：打上字就多一行，按下去搜这台电脑（Everything），只列图片 / 音频 / 视频 */}
       {computer && query.trim() && !machine ? (
         <button type="button" data-media-machine-entry="" onClick={() => setMachine(true)}
-          className="mx-2.5 mb-1 flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] px-2 py-1 text-left text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+          className="mx-2.5 mb-1 flex shrink-0 items-center gap-1.5 rounded-[6px] border border-[var(--border)] px-2 py-1 text-left text-[12px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
           <Search size={12} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t('media.searchMachineEntry').replace('{q}', query.trim())}</span>
           <span className="shrink-0 text-[11px] text-[var(--text-faint)]">{t('media.searchMachineEntryNote')}</span>
@@ -970,7 +970,7 @@ export function MediaPool({
       ) : null}
 
       {/* where you are: All, then the folders you went into (drop a file on one to move it there) */}
-      <div className={`flex h-7 shrink-0 items-center gap-0.5 overflow-hidden px-2.5 text-[12.5px] ${machine ? 'hidden' : ''}`}>
+      <div className={`flex h-7 shrink-0 items-center gap-0.5 overflow-hidden px-2.5 text-[13px] ${machine ? 'hidden' : ''}`}>
         {flat ? (
           <span className="truncate text-[var(--text-muted)]">
             {view.filter !== 'all' ? t(`media.filter_${view.filter}`) : t('media.results')}
@@ -978,7 +978,7 @@ export function MediaPool({
         ) : (
           <>
             <button type="button" onClick={() => setAt('')} {...dropProps('')}
-              className={`shrink-0 rounded px-1 ${at ? 'text-[var(--text-muted)] hover:text-[var(--text)]' : 'font-medium text-[var(--text)]'} ${dropTarget === '' ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}>
+              className={`shrink-0 rounded-[6px] px-1 ${at ? 'text-[var(--text-muted)] hover:text-[var(--text)]' : 'font-medium text-[var(--text)]'} ${dropTarget === '' ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}>
               {topName}
             </button>
             {crumbs.map((name, i) => {
@@ -988,7 +988,7 @@ export function MediaPool({
                 <React.Fragment key={rel}>
                   <ChevronRight size={12} className="shrink-0 text-[var(--text-faint)]" />
                   <button type="button" onClick={() => setAt(rel)} {...dropProps(rel)}
-                    className={`min-w-0 truncate rounded px-1 ${last ? 'font-medium text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'} ${dropTarget === rel ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}>
+                    className={`min-w-0 truncate rounded-[6px] px-1 ${last ? 'font-medium text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'} ${dropTarget === rel ? 'bg-[var(--bg-hover)] ring-1 ring-[var(--accent)]' : ''}`}>
                     {name}
                   </button>
                 </React.Fragment>
@@ -999,7 +999,7 @@ export function MediaPool({
       </div>
 
       {notice ? (
-        <div className="mx-2.5 mb-2 flex shrink-0 items-start gap-2 rounded-md bg-[var(--bg-hover)] px-2 py-1.5 text-[12px] text-[var(--text-muted)]">
+        <div className="mx-2.5 mb-2 flex shrink-0 items-start gap-2 rounded-[6px] bg-[var(--bg-hover)] px-2 py-1.5 text-[12px] text-[var(--text-muted)]">
           <span className="min-w-0 flex-1">{notice}</span>
           <button type="button" aria-label={t('media.dismiss')} onClick={() => setNotice(null)}><X size={12} /></button>
         </div>
@@ -1032,7 +1032,7 @@ export function MediaPool({
         ) : (
           <>
         {marquee ? (
-          <div className="pointer-events-none absolute z-20 rounded-[2px] border border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)]"
+          <div className="pointer-events-none absolute z-20 rounded-[6px] border border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)]"
             style={{ left: marquee.left, top: marquee.top, width: marquee.right - marquee.left, height: marquee.bottom - marquee.top }} />
         ) : null}
         {items && !items.length && !creating && !(flat ? [] : uploads.filter((u) => u.into === at)).length ? (
@@ -1042,7 +1042,7 @@ export function MediaPool({
               <div className="text-[13px] font-medium text-[var(--text)]">{t(at ? 'media.emptyFolder' : inSaved ? 'saved.emptyTitle' : 'media.emptyTitle')}</div>
               {at ? null : <p className="max-w-[30ch] text-[12px] leading-relaxed text-[var(--text-muted)]">{t(inSaved ? 'saved.emptyBody' : 'media.emptyBody')}</p>}
               <button type="button" onClick={() => (onPick && onBring ? void bringFrom('copy', false) : inputRef.current?.click())}
-                className="mt-1 inline-flex h-7 items-center gap-1.5 rounded-md border border-[var(--border)] px-2.5 text-[12.5px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)]">
+                className="mt-1 inline-flex h-7 items-center gap-1.5 rounded-[6px] border border-[var(--border)] px-2.5 text-[13px] text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)]">
                 <Plus size={13} />{t('media.import')}
               </button>
             </div>
@@ -1117,7 +1117,7 @@ export function MediaPool({
 
       {/* over a folder, the folder shows where they go */}
       {osDrag && dropTarget == null ? (
-        <div className="pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-lg border-2 border-dashed border-[var(--accent)] bg-[var(--bg-raised)]/80 text-[13px] text-[var(--text)]">
+        <div className="pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-[8px] border-2 border-dashed border-[var(--accent)] bg-[var(--bg-raised)]/80 text-[13px] text-[var(--text)]">
           {t('media.dropHint')}
         </div>
       ) : null}
@@ -1158,7 +1158,7 @@ function BarButton({ label, on, onClick, children }: { label: string; on?: boole
     <Tooltip label={label} side="bottom">
       <button type="button" aria-label={label} onClick={onClick}
         /* two states, on and off: hovered, only the ground lights; an on button keeps its color */
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition hover:bg-[var(--bg-hover)] ${on ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] transition hover:bg-[var(--bg-hover)] ${on ? 'text-[var(--accent)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
         {children}
       </button>
     </Tooltip>
@@ -1175,7 +1175,7 @@ function NameInput({ value, onDone, onCancel }: { value: string; onDone: (name: 
       onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => { if (e.key === 'Enter') onDone(e.currentTarget.value); if (e.key === 'Escape') onCancel(); }}
       onBlur={(e) => onDone(e.currentTarget.value)}
-      className="w-full min-w-0 rounded bg-[var(--bg-hover)] px-1 text-[12px] text-[var(--text)] outline-none ring-1 ring-[var(--accent)]"
+      className="w-full min-w-0 rounded-[6px] bg-[var(--bg-hover)] px-1 text-[12px] text-[var(--text)] outline-none ring-1 ring-[var(--accent)]"
     />
   );
 }
@@ -1183,7 +1183,7 @@ function NameInput({ value, onDone, onCancel }: { value: string; onDone: (name: 
 const TILE_BOX = 'relative aspect-video overflow-hidden rounded-md ring-2 transition';
 /** A row of the list view, and its small picture. */
 const ROW = 'group flex h-9 min-w-0 cursor-default select-none items-center gap-2 rounded-md px-1.5';
-const ROW_THUMB = 'relative aspect-video h-[26px] shrink-0 overflow-hidden rounded-[4px] bg-[var(--bg-hover)] ring-1 ring-[var(--border)]';
+const ROW_THUMB = 'relative aspect-video h-[26px] shrink-0 overflow-hidden rounded-[6px] bg-[var(--bg-hover)] ring-1 ring-[var(--border)]';
 /* the list's columns of facts, right of the name, as many as the pane is wide for (a container query on the list):
    the length always (a folder's count there), the size, the kind and the picture's size as it widens */
 const COL = 'shrink-0 truncate text-right text-[11px] tabular-nums text-[var(--text-faint)]';
@@ -1247,7 +1247,7 @@ function FolderTile(p: {
         </span>
         <span className="min-w-0 flex-1">
           {p.renaming ? <NameInput value={p.name} onDone={p.onRename} onCancel={p.onCancelRename} />
-            : <span className={`block truncate text-[12.5px] font-medium ${on ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`} style={KEEP_SPACES}>{p.name}</span>}
+            : <span className={`block truncate text-[13px] font-medium ${on ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`} style={KEEP_SPACES}>{p.name}</span>}
         </span>
         <span className={COL_TYPE} />
         <span className={COL_DIMS} />
@@ -1276,7 +1276,7 @@ function FolderTile(p: {
           ) : <FolderGlyph open={p.target} />}
           <span className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/55 to-transparent" />
           {p.progress != null ? <UploadBar ratio={p.progress} /> : null}
-          <span className="pointer-events-none absolute bottom-1 left-1.5 flex items-center gap-1 text-[10.5px] font-medium text-white/90">
+          <span className="pointer-events-none absolute bottom-1 left-1.5 flex items-center gap-1 text-[11px] font-medium text-white/90">
             {p.target ? <FolderOpen size={11} /> : p.linked ? <FolderSymlink size={11} /> : <Folder size={11} />}
             <span className="tabular-nums">{p.count ? String(p.count) : ''}</span>
           </span>
@@ -1300,7 +1300,7 @@ function NewFolderTile({ label, onDone, onCancel, row = false }: { label: string
         </span>
         <span className="min-w-0 flex-1">
           {onDone ? <NameInput value={label} onDone={onDone} onCancel={onCancel ?? (() => {})} />
-            : <span className="block truncate text-[12.5px] font-medium text-[var(--text)]" style={KEEP_SPACES}>{label}</span>}
+            : <span className="block truncate text-[13px] font-medium text-[var(--text)]" style={KEEP_SPACES}>{label}</span>}
         </span>
       </div>
     );
@@ -1392,7 +1392,7 @@ function FileTile(p: {
               : (
                 <span className="flex min-w-0 items-center gap-1" title={p.linkLabel}>
                   {p.file.link ? (p.file.link.missing ? <Unlink size={12} className="shrink-0 text-[var(--err)]" /> : <Link2 size={12} className="shrink-0 text-[var(--text-faint)]" />) : null}
-                  <span className={`block truncate text-[12.5px] ${p.file.link?.missing ? 'text-[var(--text-faint)]' : p.selected ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`} style={KEEP_SPACES}>{p.file.name}</span>
+                  <span className={`block truncate text-[13px] ${p.file.link?.missing ? 'text-[var(--text-faint)]' : p.selected ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'}`} style={KEEP_SPACES}>{p.file.name}</span>
                 </span>
               )}
             {p.where ? <span className="block truncate text-left text-[11px] text-[var(--text-faint)]" dir="rtl"><bdi>{p.where}</bdi></span> : null}
@@ -1409,31 +1409,31 @@ function FileTile(p: {
           {p.file.kind === 'mg' ? <PagePoster file={p.file} sources={p.sources} /> : <MediaPreview file={p.file} sources={p.sources} />}
           {/* a link to media kept elsewhere: marked; one that cannot be reached (a NAS that is off) says so over it */}
           {p.file.link?.missing ? (
-            <span className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 bg-black/65 text-[10.5px] text-white/85" title={p.linkLabel}>
+            <span className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 bg-black/65 text-[11px] text-white/85" title={p.linkLabel}>
               <Unlink size={16} />{p.linkLabel}
             </span>
           ) : p.file.link ? (
-            <span className="absolute bottom-1 left-1 z-10 flex h-4 w-4 items-center justify-center rounded bg-black/65 text-white" title={p.linkLabel}><Link2 size={10} /></span>
+            <span className="absolute bottom-1 left-1 z-10 flex h-4 w-4 items-center justify-center rounded-[6px] bg-black/65 text-white" title={p.linkLabel}><Link2 size={10} /></span>
           ) : null}
           {/* heavy footage's proxy: its making along the bottom, then a mark. Footage this browser does not decode is
               marked while it is prepared to play, or when it could not be */}
           {p.file.proxy?.state === 'ready' ? (
-            <span className="absolute right-1 top-1 z-10 rounded bg-black/65 px-1 text-[9.5px] font-semibold uppercase leading-[15px] tracking-wide text-white/90" title={p.proxyLabel}>{p.proxyMark}</span>
+            <span className="absolute right-1 top-1 z-10 rounded-[6px] bg-black/65 px-1 text-[10px] font-semibold uppercase leading-[15px] tracking-wide text-white/90" title={p.proxyLabel}>{p.proxyMark}</span>
           ) : null}
           {p.file.proxy?.needed && p.file.proxy.state !== 'ready' ? (
-            <span className={`absolute right-1 top-1 z-10 rounded px-1 text-[9.5px] font-semibold leading-[15px] text-white/90 ${p.file.proxy.state === 'failed' ? 'bg-[var(--err)]' : 'bg-black/65'}`} title={p.proxyLabel}>{p.proxyMark}</span>
+            <span className={`absolute right-1 top-1 z-10 rounded-[6px] px-1 text-[10px] font-semibold leading-[15px] text-white/90 ${p.file.proxy.state === 'failed' ? 'bg-[var(--err)]' : 'bg-black/65'}`} title={p.proxyLabel}>{p.proxyMark}</span>
           ) : null}
           {p.file.proxy && p.file.proxy.state !== 'ready' && p.file.proxy.state !== 'failed' ? (
             <span className="absolute inset-x-0 bottom-0 z-10 h-1" title={p.proxyLabel}><UploadBar ratio={p.file.proxy.state === 'making' ? p.file.proxy.ratio ?? 0 : -1} /></span>
           ) : null}
           {/* a bundle of Saved: a component, and how many clips a group holds */}
           {p.componentMark ? (
-            <span className="absolute left-1 top-1 z-10 flex items-center gap-0.5 rounded bg-black/65 px-1 text-[9.5px] font-semibold leading-[15px] text-white/90"><ComponentIcon size={9} />{p.componentMark}</span>
+            <span className="absolute left-1 top-1 z-10 flex items-center gap-0.5 rounded-[6px] bg-black/65 px-1 text-[10px] font-semibold leading-[15px] text-white/90"><ComponentIcon size={9} />{p.componentMark}</span>
           ) : null}
           {bundle?.kind === 'group' && bundle.count ? (
-            <span className="absolute bottom-1 left-1 z-10 flex items-center gap-0.5 rounded bg-black/65 px-1 text-[10.5px] tabular-nums leading-[16px] text-white"><Layers size={10} />{bundle.count}</span>
+            <span className="absolute bottom-1 left-1 z-10 flex items-center gap-0.5 rounded-[6px] bg-black/65 px-1 text-[11px] tabular-nums leading-[16px] text-white"><Layers size={10} />{bundle.count}</span>
           ) : null}
-          {p.duration ? <span className="absolute bottom-1 right-1 z-10 rounded bg-black/65 px-1 text-[10.5px] tabular-nums leading-[16px] text-white">{p.duration}</span> : null}
+          {p.duration ? <span className="absolute bottom-1 right-1 z-10 rounded-[6px] bg-black/65 px-1 text-[11px] tabular-nums leading-[16px] text-white">{p.duration}</span> : null}
         </div>
       </div>
       <div className="mt-1 min-w-0 px-0.5">
@@ -1467,7 +1467,7 @@ function UploadTile({ upload, row }: { upload: Upload; row: boolean }) {
     return (
       <div className={ROW} data-media-upload="">
         <span className={ROW_THUMB}>{picture}<UploadBar ratio={upload.ratio} /></span>
-        <span className="block min-w-0 flex-1 truncate text-[12.5px] text-[var(--text-muted)]" style={KEEP_SPACES}>{upload.name}</span>
+        <span className="block min-w-0 flex-1 truncate text-[13px] text-[var(--text-muted)]" style={KEEP_SPACES}>{upload.name}</span>
         <span className={COL_DUR}>{pct}</span>
       </div>
     );

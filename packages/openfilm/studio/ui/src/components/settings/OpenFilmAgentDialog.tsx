@@ -46,7 +46,7 @@ export function OpenFilmAgentDialog({ agent, onClose, actions, connectionStatus,
   const modelWords = (key: string, name: string) => t(`settings.agents.${key}`).replace('{name}', name);
   return createPortal(
     <dialog ref={dialog} aria-labelledby={titleId} aria-modal="true"
-      className="m-auto max-h-[85vh] overflow-hidden rounded-[14px] border border-[var(--border)] bg-[var(--bg-raised)] p-0 text-[var(--text)] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)] backdrop:bg-black/50 open:flex open:flex-col"
+      className="m-auto max-h-[85vh] overflow-hidden rounded-[16px] border border-[var(--border)] bg-[var(--bg-raised)] p-0 text-[var(--text)] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.5)] backdrop:bg-black/50 open:flex open:flex-col"
       style={{ width: 'min(640px, calc(100vw - 32px))' }}
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } }}
@@ -61,7 +61,7 @@ export function OpenFilmAgentDialog({ agent, onClose, actions, connectionStatus,
           actions={actions} status={connectionStatus} />
       </div>
       <div className="min-h-0 overflow-y-auto px-7 py-5">
-        <p className="text-[14px] leading-relaxed text-[var(--text-muted)]">{t('settings.agents.openfilmShared')}</p>
+        <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">{t('settings.agents.openfilmShared')}</p>
         {connectionError ? <p role="alert" className={`${settingsError} mt-3`}>{connectionError}</p> : null}
         <h4 className="mb-1 mt-6 text-[15px] font-medium">{t('settings.agents.openfilmModels')}</h4>
         <p className="mb-3 text-[13px] leading-relaxed text-[var(--text-muted)]">{t(pendingService ? 'settings.agents.openfilmModelsPendingInfo' : 'settings.agents.openfilmModelsHint')}</p>
@@ -70,7 +70,7 @@ export function OpenFilmAgentDialog({ agent, onClose, actions, connectionStatus,
           {(model) => (
             <>
               <span className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)]"><ProviderMark id={model.id.startsWith('anthropic/') ? 'claude' : model.id.startsWith('openai/') ? 'openai' : 'deepseek'} size={17} /></span>
-              <span className={`min-w-0 flex-1 text-[14px] ${model.shown ? '' : 'text-[var(--text-faint)]'}`}>{model.name}</span>
+              <span className={`min-w-0 flex-1 text-[13px] ${model.shown ? '' : 'text-[var(--text-faint)]'}`}>{model.name}</span>
               {pendingService && !model.available ? <span className="shrink-0 text-[12px] text-[var(--text-muted)]">{t('settings.agents.openfilmModelsPending')}</span> : null}
               <SettingsSwitch checked={model.shown} disabled={busy || model.shown && visible === 1} label={modelWords('openfilmModelShow', model.name)}
                 onChange={(shown) => setModels((was) => was.map((m) => m.id === model.id ? { ...m, shown } : m))} />

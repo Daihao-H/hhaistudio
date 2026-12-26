@@ -18,7 +18,7 @@ export function EffectAddMenu({ open, disabled = false }: { open: boolean; disab
   return (
     <button type="button" data-fx-catalog-trigger="" aria-haspopup="dialog" aria-expanded={open}
       aria-label={t('effects.add.label')} title={t('effects.catalog.title')} disabled={disabled}
-      className="flex h-5 items-center gap-0.5 rounded-[4px] px-1 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40">
+      className="flex h-5 items-center gap-0.5 rounded-[6px] px-1 text-[10px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-40">
       <Plus size={11} />
       <span className="truncate">{t('effects.add.label')}</span>
     </button>
