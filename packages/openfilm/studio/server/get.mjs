@@ -140,6 +140,9 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
     dir: 'assets/image', timeoutSec: 900,
     options: { out, prompt, ratio: { value: 'ratio', choices: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9'], default: '3:2' },
       quality: { value: 'level', choices: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'low' },
+      /* 本机 Ideogram 4.6 的步数（官方 12 步；面板想快就传更少，见 providers/local.mjs 的 ideogramStepsFor）。
+         其它提供方忽略这个旗标。 */
+      steps: { value: 'n', min: 1, max: 64, integer: true },
       size: { value: 'size', choices: ['1k', '2k', '4k'], default: '1k' }, transparent: {},
       ref: { value: 'path', path: 'picture', repeat: true }, mask: { value: 'path', path: 'picture' }, markup: { value: 'path', path: 'picture' },
       /* Ideogram 4.6 的两个开关（画布的 Ideogram 节点会传）：Magic Prompt 先改写提示词，Snapback 只贴回改动区域 */

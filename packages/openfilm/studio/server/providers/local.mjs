@@ -144,9 +144,36 @@ export function videoStepsFor(tier, explicit = undefined) {
   return VIDEO_STEPS[tier === 'speed' ? 'speed' : 'quality'];
 }
 
+/**
+ * 画质档位对应的 Ideogram 4.6 步数。官方三个工作流都是 12 步，这是「成品」档；
+ * 2026-12-27 在 2060 12 GB 上实测（960×640、同种子同提示词）：12 步 61 s、8 步 42 s，
+ * 差别只在毛皮丝缕、书脊小字这类细纹理；6 步背景明显发虚（1024² 实测），所以最低停在 8。
+ */
+export const IDEOGRAM_STEPS = /** @type {Record<string, number>} */ ({ low: 8, medium: 10, high: 12, xhigh: 14, max: 16 });
+
+/** 没给画质档位时按 8 步走：比官方 12 步省三分之一时间，肉眼差别最小。 */
+export const IDEOGRAM_STEPS_DEFAULT = IDEOGRAM_STEPS.low;
+
+/** 上限：超过官方 12 步只会更慢，实测 16 步起画面开始过冲（纹理变硬），所以卡在 16。 */
+export const MAX_IDEOGRAM_STEPS = 16;
+
+/**
+ * Ideogram 4.6 的采样步数。优先级：显式步数 > HHAI_IDEOGRAM_STEPS 环境变量 > 画质档位 > 默认 8。
+ * 显式步数与环境变量都被夹在 [1, MAX_IDEOGRAM_STEPS] 之间，未知档位落到默认值。
+ * @param {unknown} quality @param {unknown} [explicit] @param {string | undefined} [env]
+ */
+export function ideogramStepsFor(quality, explicit = undefined, env = process.env.HHAI_IDEOGRAM_STEPS) {
+  const asked = number(explicit);
+  if (asked !== null) return Math.max(1, Math.min(MAX_IDEOGRAM_STEPS, Math.round(asked)));
+  const fixed = number(env);
+  if (fixed !== null && fixed > 0) return Math.max(1, Math.min(MAX_IDEOGRAM_STEPS, Math.round(fixed)));
+  const tier = typeof quality === 'string' ? quality.trim().toLowerCase() : '';
+  const byTier = IDEOGRAM_STEPS[tier];
+  return byTier === undefined ? IDEOGRAM_STEPS_DEFAULT : byTier;
+}
+
 /** The engines that speak and clone voices on this computer, as they were found last time (refresh() asks again). */
 let voices = /** @type {{ id: string, name: string, kinds: string[], available: boolean }[]} */ ([]);
-
 /**
  * The weight file a `scan:` id names, or null: the shared registry (`src/model-registry.mjs`) resolves the id's
  * `{ root, relPath }` inside its root and refuses anything that climbs out, so this module needs no path logic of its
@@ -413,10 +440,11 @@ export default {
         const run = imageRequest({
           ratio: args.ratio, quality: args.quality, width: args.width, height: args.height, steps: args.steps, cfg: args.cfg,
         }, profile);
-        /* Ideogram 4.6 的参考通路是 12 步的调度（官方三个工作流一致）：面板没显式给步数就按 12 走，
+        /* Ideogram 4.6 的步数见 ideogramStepsFor：官方 12 步在本机一步约 5.2 s（960×640），
+           8 步只丢细纹理、6 步背景开始发虚，所以没给档位时按 8 走，选 high 才回到官方 12。
            不沿用 MOSS 的 30–50 步，否则白等三四倍时间。 */
         const stepsAsked = number(args.steps);
-        const runSteps = model.id === IDEOGRAM_ID && stepsAsked === null ? 12 : run.steps;
+        const runSteps = model.id === IDEOGRAM_ID ? ideogramStepsFor(args.quality, stepsAsked) : run.steps;
         ctx.say(`Making a picture on this computer with ${model.name}…`);
         /* 图生图：面板上传的参考图（绝对路径）与强度；相对路径按项目根解析 */
         /* 参考图：一张走 img2img（可配 mask 局部重绘），多张走模型原生的 reference_latents（多图参考） */
