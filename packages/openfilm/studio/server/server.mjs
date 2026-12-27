@@ -68,7 +68,7 @@ import { dubScriptRoute } from './dub-script.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { seedvcRoute, dispose as disposeSeedvc } from './seedvc.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
-import { aceMusicRoute, aceMusicHealth, releaseAceLease, resetAceLm, stopAceMusic, dispose as disposeAceMusic } from './ace-music.mjs';
+import { aceMusicRoute, aceMusicHealth, releaseAceLease, resetAceAhead, resetAceLm, stopAceMusic, dispose as disposeAceMusic } from './ace-music.mjs';
 import { setAceMusicProbe } from '../../src/local-engines.mjs';
 import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram, startMoss } from './moss.mjs';
 import { engineScanRoute } from './engine-scan.mjs';
@@ -767,6 +767,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
            （INT8 ↔ INT4 只在加载时生效，换个档不重启就等于没换） */
         if (saved.aceBits !== before.aceBits) {
           resetAceLm();
+          /* 「120 秒内不重复热」也要忘掉：否则换完档点「准备模型」只会回 recent，什么也不做 */
+          resetAceAhead();
           void stopAceMusic().catch(() => { /* 没在跑就是没在跑 */ });
         }
         return json(res, 200, saved);
