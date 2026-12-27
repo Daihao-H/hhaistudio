@@ -4546,6 +4546,7 @@ export const en = {
       ttsAi: 'AI voice',
       ttsCloud: 'Cloud voices',
     },
+    modeMenu: 'Another way of making it',
     mode: {
       generate: 'Generate',
       remix: 'Remix',

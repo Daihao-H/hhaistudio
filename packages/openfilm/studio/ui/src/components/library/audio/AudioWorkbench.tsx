@@ -15,9 +15,10 @@
  * it is the same request, the same cancel, the same place the file lands.
  */
 import React from 'react';
-import { ChevronDown, Search, Sparkles, Square } from 'lucide-react';
+import { Check, ChevronDown, MoreHorizontal, Search, Sparkles, Square } from 'lucide-react';
 import { api, type AceSongInfo, type BreezeStatus, type BreezeVoice } from '@/api';
 import { useT } from '@/i18n';
+import { Popover } from '../../Popover';
 import type { AudioFileFacts, AudioPurpose } from '@/lib/audio-files';
 import {
   GENERATED_PREFIX, readResultFolders, writeResultFolders, type AudioDomain, type ResultFolders,
@@ -255,6 +256,8 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
      音乐再多一个「在线」：用已登录的服务商（如 Mozart AI）出歌（./OnlineMusicPanel） */
   const tabs: Array<'make' | 'online' | 'script' | 'shelf'> = domain === 'music' ? ['make', 'online', 'shelf'] : domain === 'tts' ? ['make', 'script', 'shelf'] : ['make', 'shelf'];
   const [source, setSource] = React.useState<'make' | 'online' | 'script' | 'shelf'>('make');
+  /* the modes' menu (⋯ beside the name of the one in force) */
+  const [modesOpen, setModesOpen] = React.useState(false);
   const [words, setWords] = React.useState('');
   const [style, setStyle] = React.useState('');
   /* 纯音乐：只有 yue2 的音乐表单显示这个勾；勾上时服务端走「先写谱、再搬旋律」的两段式 */
@@ -949,21 +952,38 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
         {source === 'make' ? (
           <>
             {modes.length > 1 ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-[8px] bg-[var(--bg-field)] p-0.5" role="tablist">
-                  {modes.map((one) => {
-                    const off = aceModeOff(one.id);
-                    return (
-                      <button key={one.id} type="button" role="tab" data-audio-mode={one.id}
-                        aria-selected={one.id === mode.id} aria-disabled={off || undefined}
-                        disabled={off} title={off ? t('aiAudio.acemusicModesOff') : undefined}
-                        onClick={() => { if (off) return; setModeId(one.id); setProblem(null); setFiles([]); }}
-                        className={`h-6 rounded-[6px] px-2.5 text-[12px] font-medium transition ${off ? 'cursor-not-allowed text-[var(--text-faint)]' : one.id === mode.id ? 'bg-[var(--bg-panel)] text-[var(--text)] shadow-sm' : 'text-[var(--text-muted)] hover:text-[var(--text)]'}`}>
-                        {t(`audioWork.mode.${one.word}`)}
-                      </button>
-                    );
-                  })}
-                </div>
+              /* the modes used to stand as four tabs of their own, a whole row for a choice made once: they sit in a
+                 ⋯ menu now, and the row names the one in force beside it, so the state still reads at a glance */
+              <div className="flex items-center justify-between gap-2">
+                <span data-audio-mode-current="" className="min-w-0 truncate text-[11px] font-medium text-[var(--text-muted)]">
+                  {t(`audioWork.mode.${mode.word}`)}
+                </span>
+                <Popover open={modesOpen} onOpenChange={setModesOpen} placement="auto" align="end"
+                  trigger={(
+                    <button type="button" data-audio-modes-toggle="" aria-label={t('audioWork.modeMenu')}
+                      aria-haspopup="listbox" aria-expanded={modesOpen}
+                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-[6px] outline-none transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${modesOpen ? 'bg-[var(--bg-hover)] text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>
+                      <MoreHorizontal size={14} aria-hidden />
+                    </button>
+                  )}>
+                  <div role="listbox" aria-label={t('audioWork.modeMenu')}
+                    className="min-w-[168px] rounded-[8px] border border-[var(--border)] bg-[var(--bg-raised)] p-1 shadow-[var(--shadow-lg)]">
+                    {modes.map((one) => {
+                      const off = aceModeOff(one.id);
+                      const chosen = one.id === mode.id;
+                      return (
+                        <button key={one.id} type="button" role="option" data-audio-mode={one.id}
+                          aria-selected={chosen} aria-disabled={off || undefined}
+                          disabled={off} title={off ? t('aiAudio.acemusicModesOff') : undefined}
+                          onClick={() => { if (off) return; setModeId(one.id); setProblem(null); setFiles([]); setModesOpen(false); }}
+                          className={`flex h-7 w-full items-center gap-2 rounded-[6px] px-2 text-left text-[12px] transition ${off ? 'cursor-not-allowed text-[var(--text-faint)]' : chosen ? 'text-[var(--text)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)]'}`}>
+                          <span className="min-w-0 flex-1 truncate">{t(`audioWork.mode.${one.word}`)}</span>
+                          {chosen ? <Check size={12} aria-hidden className="shrink-0 text-[var(--accent)]" /> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Popover>
               </div>
             ) : null}
             {aceChosen ? (

@@ -74,3 +74,15 @@ test('ACE Music：复刻/续写放行（源歌表单，不用参考音频），�
   assert.match(zh, /acemusicModesOff: '/);
   assert.doesNotMatch(panel.slice(lyricsAt, lyricsAt + 500), /SparkleMenu/, '歌词框永远不挂提示词助手');
 });
+
+test('音乐/音效的四个模式收进 ⋯ 菜单：当前模式在行内点名，菜单里带勾与置灰理由', () => {
+  assert.match(workbench, /data-audio-modes-toggle=""/, '⋯ 是唯一的模式入口');
+  assert.match(workbench, /data-audio-mode-current=""/, '行内仍点名当前模式');
+  assert.match(workbench, /<Popover open=\{modesOpen\} onOpenChange=\{setModesOpen\} placement="auto" align="end"/);
+  assert.match(workbench, /role="option" data-audio-mode=\{one\.id\}/, '菜单项仍是 data-audio-mode，键盘与旧脚本都认');
+  assert.match(workbench, /aria-selected=\{chosen\} aria-disabled=\{off \|\| undefined\}/);
+  assert.match(workbench, /\{chosen \? <Check size=\{12\}/, '选中的那项带勾');
+  assert.doesNotMatch(workbench, /role="tablist"[\s\S]{0,200}data-audio-mode/, '模式不再是横排 tab');
+  assert.match(en, /modeMenu: '/);
+  assert.match(zh, /modeMenu: '/);
+});

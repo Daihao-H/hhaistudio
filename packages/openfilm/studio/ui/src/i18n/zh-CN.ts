@@ -4549,6 +4549,7 @@ export const zhCN: Words = {
       ttsAi: 'AI 配音',
       ttsCloud: '云端音色',
     },
+    modeMenu: '换一种做法',
     mode: {
       generate: '生成',
       remix: '复刻',
