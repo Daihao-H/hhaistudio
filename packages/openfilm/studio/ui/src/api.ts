@@ -783,7 +783,8 @@ export const api = {
   indexttsSetFolder: (path: string) => call<IndexTtsStatus>('local-indextts/folder', { method: 'PUT', json: { path } }),
   /** ACE Music V1 Flash（本机服务，server/ace-music.mjs）：它在哪、是否运行/就绪、端口 */
   aceMusicStatus: () => call<AceMusicStatus>('ace-music/status'),
-  aceMusicPrepare: () => call<{ accepted: boolean }>('ace-music/prepare', { method: 'POST', json: {} }),
+  /* 提前热：冷着且卡空着就后台起（action='start'，不等它）；已在跑/刚热过则 action='none' 并给出 reason */
+  aceMusicPrepare: () => call<{ accepted: boolean; action?: 'wake' | 'start' | 'none'; reason?: string }>('ace-music/prepare', { method: 'POST', json: {} }),
   /** 启动它（服务没起就起，等 readiness=ready，最长 20 分钟：首次要联网自举约 2.2 GB） */
   aceMusicStart: () => call<AceMusicStatus & { ok: true }>('ace-music/start', { method: 'POST', json: {} }),
   /** 停掉 Studio 自己启动的那一个（走它的 /api/shutdown；别人启动的不动） */

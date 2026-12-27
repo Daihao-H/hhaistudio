@@ -13,7 +13,7 @@ import {
   ACE_MUSIC_ID, DEFAULT_PORT, FALLBACK_PORT, SERVICE_BACKEND_ARGS, SERVICE_ENV, buildSessionBody, durationFromEvents,
   portOfServiceJson, portsToTry, sessionBudgetMs, readinessError, runArgs, serviceStartArgs, songRecordPath, aceModelsFolder,
   aceRuntimeReady, portableAceRuntime, prepareAceRuntime, aceDeviceDecision, aceTorchPool, acePythonBase, DEVICE_PROBE,
-  serviceBackendArgs, aceLmDecision, TRITON_PROBE,
+  serviceBackendArgs, aceLmDecision, TRITON_PROBE, aceAheadDecision, AHEAD_GAP_MS,
 } from './ace-music.mjs';
 import { LocalError } from '../../src/local-errors.mjs';
 
@@ -758,4 +758,21 @@ test('a MX that carries a standalone CPython boots the venv from it instead of C
     if (was === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = was;
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('打开面板的提前热只在卡真的空着时发生，别把别人正在跑的图挤下卡', () => {
+  /* 卡空着、服务冷着、没任务：该热 */
+  assert.deepEqual(aceAheadDecision({}), { accepted: true, reason: 'cold' });
+  assert.deepEqual(aceAheadDecision({ sinceHintMs: AHEAD_GAP_MS + 1 }), { accepted: true, reason: 'cold' });
+  /* 已经起来 / 正在加载：什么都不做（再问也是白问） */
+  assert.equal(aceAheadDecision({ up: true, ready: true }).accepted, false);
+  assert.equal(aceAheadDecision({ up: true, readiness: 'warming' }).reason, 'warming');
+  /* 有歌在做、或者有图/视频在跑、或者重活排着队：不许动 */
+  assert.deepEqual(aceAheadDecision({ busy: true }), { accepted: false, reason: 'busy' });
+  assert.deepEqual(aceAheadDecision({ active: 1 }), { accepted: false, reason: 'gpu-busy' });
+  assert.deepEqual(aceAheadDecision({ heavyQueued: true }), { accepted: false, reason: 'gpu-busy' });
+  /* 用户自己选了「跑完立刻释放」：提前热违背他的意思 */
+  assert.deepEqual(aceAheadDecision({ mode: 'always' }), { accepted: false, reason: 'mode-always' });
+  /* 刚热过一次：面板开关几下不反复搬 9 GB 权重 */
+  assert.deepEqual(aceAheadDecision({ sinceHintMs: 1000 }), { accepted: false, reason: 'recent' });
 });

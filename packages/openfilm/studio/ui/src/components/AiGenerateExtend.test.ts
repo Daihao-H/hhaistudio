@@ -134,6 +134,13 @@ test('准备模型：未就绪才显示一条 + 按钮（Q6 不自动弹），�
   assert.match(panel, /data-ai-audio-reading-models=""/);
 });
 
+test('打开音乐面板就先在后台热（不等它），服务端只在卡空着时才动', () => {
+  assert.match(panel, /const aheadAsked = React\.useRef\(false\)/, '每次挂载只问一次');
+  assert.match(panel, /if \(aheadAsked\.current \|\| verb !== 'music' \|\| !ace\) return;/, '只有音乐面板、且选中了 ACE');
+  assert.match(panel, /void api\.aceMusicPrepare\(\)\.catch\(\(\) => \{\}\)/, '提前热走 prepare（后台，不等回答）');
+  assert.match(api, /aceMusicPrepare: \(\) => call<\{ accepted: boolean; action\?: 'wake' \| 'start' \| 'none'; reason\?: string \}>\('ace-music\/prepare'/);
+});
+
 test('api.ts 的四个新端点封装都在，形状与 §6.5 一致', () => {
   assert.match(api, /aceMusicWake: \(\) => call<\{ ok: boolean; readiness: string; ms: number \}>\('ace-music\/wake', \{ method: 'POST', json: \{\} \}\)/);
   assert.match(api, /aceMusicCoverStatus: \(\) => call<\{ ready: boolean; folder: string; device: string; error\?: string \}>\('ace-music\/cover'\)/);

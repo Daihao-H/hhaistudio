@@ -56,7 +56,8 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { rootsForKind, walkFolders } from './discover.mjs';
-import { claimEngine, finishJob, retainForWarmup } from './gpu-lease.mjs';
+import { claimEngine, finishJob, leaseState, retainForWarmup } from './gpu-lease.mjs';
+import { globalResourceBroker } from '../../src/resource-broker.mjs';
 let activeAceJobs = 0;
 async function finishAceJob(keepWarmPort = -1) {
   if (--activeAceJobs !== 0) return;
@@ -379,6 +380,60 @@ export async function hintAceWarmup() {
     await wakeOnce(health.port);
     return {accepted:wakes.has(health.port)};
   } finally { await finishAceJob(health.port); }
+}
+
+/* ---------- 打开面板就先热（read ahead）：省掉「点生成才开始加载」的那一次等待 ---------- */
+
+/** 两次提前热之间至少隔这么久：面板开关几下不该反复把 9 GB 权重搬上卡。 */
+export const AHEAD_GAP_MS = 120_000;
+/** 上一次提前热的时间点（performance.now）。 */
+let aheadAt = -Infinity;
+
+/**
+ * 要不要替这个人先把模型热起来（纯判断，方便单测）。
+ *
+ * 前置条件只有一条：**这张卡现在真的空着**。有任务在跑、有重任务在排队、或者用户自己就选了
+ * 「跑完立刻释放」（releaseAfterJob=always），都不许动——提前热把别人正在跑的图挤下卡是最坏的结果。
+ * @param {{ up?: boolean, ready?: boolean, readiness?: string, busy?: boolean, active?: number,
+ *   heavyQueued?: boolean, mode?: string, sinceHintMs?: number }} [said]
+ * @returns {{ accepted: boolean, reason: string }}
+ */
+export function aceAheadDecision({ up = false, ready = false, readiness = 'cold', busy = false,
+  active = 0, heavyQueued = false, mode = 'idle', sinceHintMs = Infinity } = {}) {
+  if (busy) return { accepted: false, reason: 'busy' };
+  if (up) return { accepted: false, reason: ready ? 'ready' : (readiness || 'up') };
+  if (active > 0 || heavyQueued) return { accepted: false, reason: 'gpu-busy' };
+  if (mode === 'always') return { accepted: false, reason: 'mode-always' };
+  if (sinceHintMs < AHEAD_GAP_MS) return { accepted: false, reason: 'recent' };
+  return { accepted: true, reason: 'cold' };
+}
+
+/**
+ * 后台把服务起起来并热到 ready，**不等它**：面板一打开就调用，用户写提示词的时间正好用来加载。
+ * 失败只写日志（真正的生成会自己再试一次并把原因说出来）。
+ * @returns {Promise<{ accepted: boolean, reason: string }>}
+ */
+export async function startAceAhead() {
+  if (process.env.HHAI_ACEMUSIC_URL) return { accepted: false, reason: 'external-service' };
+  const health = await aceMusicHealth().catch(() => ({ up: false, ready: false, readiness: 'cold' }));
+  const snap = globalResourceBroker()?.snapshot?.() ?? null;
+  const decision = aceAheadDecision({
+    up: health.up, ready: health.ready, readiness: health.readiness,
+    busy: activeAceJobs > 0,
+    active: snap ? snap.active.length : 0,
+    heavyQueued: Boolean(snap?.hasHeavyQueue),
+    mode: leaseState().mode,
+    sinceHintMs: performance.now() - aheadAt,
+  });
+  if (!decision.accepted) return decision;
+  aheadAt = performance.now();
+  activeAceJobs++;
+  logLine('read ahead: 面板打开，后台先热（不占前台等待）');
+  void startAceShared(START_BUDGET_MS)
+    .then(() => logLine('read ahead: ready'))
+    .catch((e) => logLine(`read ahead 没热起来：${e instanceof Error ? e.message : String(e)}`))
+    .finally(() => { void finishAceJob(); });
+  return decision;
 }
 
 /** @param {number[]} ports */
@@ -1895,7 +1950,14 @@ export async function aceMusicRoute(req, res, parts) {
   try {
     if (parts.length === 1 && parts[0] === 'status' && req.method === 'GET') return json(res, 200, await aceMusicStatus());
     if (parts.length === 1 && parts[0] === 'start' && req.method === 'POST') return json(res, 200, await startAceMusic());
-    if (parts.length === 1 && parts[0] === 'prepare' && req.method === 'POST') return json(res, 200, await hintAceWarmup());
+    /* 提前热：冷着但卡空着就后台起（不等回答），正在跑/排队/刚热过则什么都不做。
+       面板打开就调它，用户写提示词的时间正好用来加载，点生成时几乎立刻开始。 */
+    if (parts.length === 1 && parts[0] === 'prepare' && req.method === 'POST') {
+      const hinted = await hintAceWarmup();
+      if (hinted.accepted) return json(res, 200, { accepted: true, action: 'wake' });
+      const ahead = await startAceAhead();
+      return json(res, 200, { accepted: ahead.accepted, action: ahead.accepted ? 'start' : 'none', reason: ahead.reason });
+    }
     if (parts.length === 1 && parts[0] === 'stop' && req.method === 'POST') return json(res, 200, await stopAceMusic());
     if (parts.length === 1 && parts[0] === 'folder' && req.method === 'PUT') {
       const body = await readJson(req);

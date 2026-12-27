@@ -413,6 +413,15 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
     const timer = window.setInterval(() => void tick(), 3000);
     return () => { stopped = true; window.clearInterval(timer); };
   }, [ace]);
+  /* 打开音乐面板就先在后台热起来：服务端只在卡空着、没任务在跑时才动（aceAheadDecision），
+     用户写提示词的这几十秒正好用来加载 5 GB 权重，点生成时几乎立刻开始。每次挂载只问一次。 */
+  const aheadAsked = React.useRef(false);
+  React.useEffect(() => {
+    if (aheadAsked.current || verb !== 'music' || !ace) return;
+    if (aceStatus?.ready || aceStatus?.readiness === 'warming') { aheadAsked.current = true; return; }
+    aheadAsked.current = true;
+    void api.aceMusicPrepare().catch(() => {});
+  }, [verb, ace, aceStatus?.ready, aceStatus?.readiness]);
   // Warm only on deliberate typing. Restored form state and hidden tabs stay idle.
   const [musicEdit, setMusicEdit] = React.useState(0);
   const consumedEdit = React.useRef(0);
