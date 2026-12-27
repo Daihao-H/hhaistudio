@@ -15,6 +15,7 @@
  * 边界：扫描不完整（partial）时只写标记、不改配置，宁可少接也不接错。
  */
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /** 库根标记的文件名（放在 MX 根上，只有几百字节，跟着库一起搬）。 */
@@ -374,19 +375,60 @@ export function ensureLibraryDir(root) {
 }
 
 /**
- * 这台机器上现在挂着的盘符（Windows：A–Z 里探得通的那些）。
+ * `net use` 的输出 → 映射成盘符的那些字母（大写）。
  *
- * 为什么不是「读一下 prefs 里的 Z:」：MX 在公共服务器上，每台机器映射到的盘符都不一样（Z: / Y: / X: …），
+ * 各家语言的状态列不一样（`OK` / `Unavailable` / `不可用`），表头也不同，所以只认「一个令牌 + 盘符: + \\server\share」
+ * 的行；状态本身不影响结论 —— `Unavailable` 的断盘更不该去探。
+ * @param {string} said @returns {Set<string>}
+ */
+export function mappedLettersFrom(said) {
+  const out = new Set();
+  for (const line of String(said ?? '').split(/\r?\n/)) {
+    const hit = /^\s*\S*\s*([A-Za-z]):\s+(\\\\\S+)/.exec(line);
+    if (hit) out.add(hit[1].toUpperCase());
+  }
+  return out;
+}
+
+/**
+ * 映射成盘符的网络共享（`net use` 里那几行），进程内只问一次。
+ *
+ * 为什么要问：自动找库要遍历 A–Z，而**断开的 SMB 映射盘上 `statSync` 会卡几十秒**（2026-12-27：旧共享
+ * `Z:` / `Y:` 停用后，扫描前先走 `libraryRootNow()` 就会在断盘上干等）。映射盘一律不探。
+ * @type {Set<string> | null}
+ */
+let mappedDrives = null;
+/** @returns {Set<string>} */
+export function networkDriveLetters() {
+  if (mappedDrives) return mappedDrives;
+  mappedDrives = new Set();
+  if (process.platform !== 'win32') return mappedDrives;
+  try {
+    const said = spawnSync('net', ['use'], { encoding: 'utf8', timeout: 4000, windowsHide: true }).stdout ?? '';
+    mappedDrives = mappedLettersFrom(said);
+  } catch {
+    /* 问不到就按「都是本地盘」处理：原来的探测逻辑还在，只是可能慢一点 */
+  }
+  return mappedDrives;
+}
+
+/**
+ * 这台机器上现在挂着的盘符（Windows：A–Z 里探得通的那些，**跳过网络映射盘**）。
+ *
+ * 为什么不是「读一下 prefs 里的 Z:」：库可能放在任意一台机器的任意盘符上（Z: / Y: / X: / F: …），
  * 用户要的是「装好就能用，点一下扫描」，所以只能每次现探。
  * @param {string} [platform] 测试用
- * @returns {string[]} 例如 ['C', 'D', 'Z']
+ * @param {{ skipNetwork?: boolean }} [options] `skipNetwork: false` 时连映射盘一起探（手工指定共享盘用得上）
+ * @returns {string[]} 例如 ['C', 'D', 'F']
  */
-export function driveLetters(platform = process.platform) {
+export function driveLetters(platform = process.platform, { skipNetwork = true } = {}) {
   if (platform !== 'win32') return ['/'];
+  const mapped = skipNetwork ? networkDriveLetters() : new Set();
   /** @type {string[]} */
   const out = [];
   for (let i = 65; i <= 90; i++) {
     const letter = String.fromCharCode(i);
+    if (mapped.has(letter)) continue;
     try {
       if (statSync(`${letter}:\\`).isDirectory()) out.push(letter);
     } catch {

@@ -21,7 +21,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { assignToEngineJob } from '../../src/job-guard/job-guard.mjs';
-import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -546,6 +546,52 @@ export function extraModelPaths(root) {
   modelSections(root).forEach((section, i) => { lines.push(...yamlSection(i, section)); });
   writeFileSync(at, lines.join('\n'), 'utf8');
   return at;
+}
+
+/**
+ * 把 ComfyUI 目录里自带的 `extra_model_paths.yaml` **底稿**按当前库根重写一遍（2026-12-27）。
+ *
+ * 为什么要有：这份底稿是「有人直接起 ComfyUI」或自定义节点读的那一份，以前写死过 `F:/HMXK/...`；
+ * 库搬盘、换到新电脑以后它就指向不存在的目录，模型看起来全"消失"。Studio 自己的生成走 studioHome 下那份
+ * （{@link extraModelPaths}，以 `--extra-model-paths-config` 传入），不依赖这个文件，所以这里只是顺手把
+ * 底稿对齐当前库根：库内那份 + 本机运行时副本那份（如果 ComfyUI 是从副本起的）。写不进去
+ * （只读共享、文件被占用）就跳过，不影响生成。
+ * @param {string} root 扫描出来的库根
+ * @returns {string[]} 实际重写了内容的文件（已经一致的不算）
+ */
+export function refreshComfyDraft(root) {
+  const at = String(root ?? '').trim();
+  if (!at) return [];
+  const lines = [
+    '# HHAIStudio 生成：库内 ComfyUI 的权重外挂路径底稿（每次「扫描模型总目录」按当前库根重写）',
+    '# 应用生成时用 %USERPROFILE%\\.hhai-studio\\moss-extra-model-paths.yaml（--extra-model-paths-config 传入），',
+    '# 这个文件是给「直接起 ComfyUI」或自定义节点用的底稿。',
+  ];
+  modelSections(at).forEach((section, i) => { lines.push(...yamlSection(i, section)); });
+  const text = lines.join('\n');
+  /** @type {string[]} */
+  const targets = [join(at, 'runtime', 'comfyui', 'ComfyUI', 'extra_model_paths.yaml')];
+  /* 本机运行时副本（`%LOCALAPPDATA%` 下的那套，见 runtimeRoot）也是同一份底稿，一起对齐。
+     刻意不用 mossFolder()：它最后会兜底到库根，那就成了同一个文件写两遍。 */
+  try {
+    const copy = comfyRootIn(runtimeRoot());
+    if (copy) {
+      const local = join(copy, 'extra_model_paths.yaml');
+      if (!targets.some((one) => resolve(one).toLowerCase() === resolve(local).toLowerCase())) targets.push(local);
+    }
+  } catch { /* 只是「本机副本在哪」的猜测，问不到就只管库内那份 */ }
+  /** @type {string[]} */
+  const done = [];
+  for (const target of targets) {
+    try {
+      if (!existsSync(dirname(target))) continue;
+      const before = existsSync(target) ? readFileSync(target, 'utf8') : '';
+      if (before === text) continue;
+      writeFileSync(target, text, 'utf8');
+      done.push(target);
+    } catch { /* 只读盘、文件被占用：底稿不改也不影响生成 */ }
+  }
+  return done;
 }
 
 /** What ComfyUI's own error means for the person, in one line: never its traceback. @param {unknown} raw */

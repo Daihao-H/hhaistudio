@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { DEFAULT_PREFS } from './prefs.mjs';
-import { findLibraryRoots, LIBRARY_FILE, pickLibraryRoot, readLibraryMark, rebaseToRoot, relTo, wireLibrary } from './library-wiring.mjs';
+import { findLibraryRoots, LIBRARY_FILE, mappedLettersFrom, networkDriveLetters, driveLetters, pickLibraryRoot, readLibraryMark, rebaseToRoot, relTo, wireLibrary } from './library-wiring.mjs';
 
 /** 造一个和 Z:\MX 同构的库：服务两份、ComfyUI 运行时、提示词助手资产、缓存、图片权重。 */
 function library() {
@@ -112,6 +112,38 @@ test('relTo 只给库内的相对路径，库外的给空', () => {
 
 /* 换台电脑换个盘符：MX 在公共服务器上，每台机器映射到的字母都不一样 —— 扫描不能要求手输路径。
    这两个判据就是「点一下扫描就找到它」：按名字认出库，再按「上次用的 / 有标记 / 东西齐」挑一个。 */
+/* 2026-12-27：旧共享盘（Z: / Y:）停用以后，自动找库不能再去 statSync 断开的 SMB 映射盘 ——
+   那一下会卡几十秒。判据从 `net use` 拿，中英文输出都要认，断盘（Unavailable / 不可用）也算映射盘。 */
+test('net use 的输出能认出映射成盘符的网络共享（中英文都认）', () => {
+  const en = [
+    'New connections will be remembered.',
+    '',
+    'Status       Local     Remote                    Network',
+    '-------------------------------------------------------------------------------',
+    'OK           Z:        \\\\Andaserver1\\项目资料      Microsoft Windows Network',
+    'Unavailable  Y:        \\\\Andaserver1\\共享资料      Microsoft Windows Network',
+    'The command completed successfully.',
+  ].join('\r\n');
+  assert.deepEqual([...mappedLettersFrom(en)].sort(), ['Y', 'Z']);
+  const zh = [
+    '新网络连接',
+    '',
+    '    状态       本地        远程                      网络',
+    '    OK           Z:        \\\\Andaserver1\\项目资料     Microsoft Windows Network',
+    '    不可用       Y:        \\\\Andaserver1\\共享资料     Microsoft Windows Network',
+  ].join('\r\n');
+  assert.deepEqual([...mappedLettersFrom(zh)].sort(), ['Y', 'Z']);
+  assert.equal(mappedLettersFrom('\r\n记录在案的新建连接。\r\n').size, 0, '没有映射就是空的');
+});
+
+test('自动找库的盘符列表里不出现网络映射盘', () => {
+  if (process.platform !== 'win32') return;
+  const mapped = networkDriveLetters();
+  for (const letter of driveLetters('win32')) {
+    assert.ok(!mapped.has(letter), `${letter}: 是网络映射盘，不该被探`);
+  }
+});
+
 test('findLibraryRoots 按盘符把 MX 认出来，不看盘符叫什么', () => {
   const outer = mkdtempSync(join(tmpdir(), 'hhai-drives-'));
   /* 两台「机器」：C 盘没有库，Y 盘是 MX，另有一个空的 MX 目录（没标记、没布局，不算库） */

@@ -50,7 +50,7 @@ import { saveFile } from './saved.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { cutoutProgress } from '../../src/cutout-progress.mjs';
 import { activeTasks, taskProgress } from '../../src/task-progress.mjs';
-import { mossActive } from './moss.mjs';
+import { mossActive, refreshComfyDraft } from './moss.mjs';
 import { logRun } from '../../src/local-log.mjs';
 import { voiceModels } from '../../src/local-engines.mjs';
 import { selfCheck } from './selfcheck.mjs';
@@ -1212,6 +1212,9 @@ async function discoverAndWireLibrary(root, { auto = false, searched = [], signa
   const patch = { ...rebased, ...wire.patch };
   if (added.length || chosen) patch.modelFoldersByKind = byKind;
   if (Object.keys(patch).length) writePrefs(patch);
+  /* 库内 ComfyUI 自带的 extra_model_paths.yaml 底稿按当前库根重写（换盘/换机器后它不能还指着旧盘；
+     写不进去只跳过，不影响生成——生成走的是 studioHome 下那份动态 yaml） */
+  refreshComfyDraft(root);
   const promptAt = typeof wire.patch.promptFolder === 'string'
     ? wire.patch.promptFolder
     : (typeof prefs.promptFolder === 'string' && looksLikePromptAssets(prefs.promptFolder) ? prefs.promptFolder : '');

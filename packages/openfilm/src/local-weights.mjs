@@ -219,17 +219,26 @@ export function engineCandidates() {
   const dirs = [];
   const named = String(process.env[ENV_ENGINE] ?? '').trim();
   if (named) dirs.push(named);
-  const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
-  if (resources) dirs.push(join(resources, PACKAGED_ENGINE));
-  /* 总仓/库里那份排在老目录之前：模型根（例如 F:\HMXK）下的 runtime\audiocpp，以及它下面按显卡分的子目录
-     （cuda12.4 / vulkan）。库里有就先用库里的，老安装目录只当兜底。 */
+  /* 总仓/库里那份：模型根（例如 F:\HMXK）下的 runtime\audiocpp，以及它下面按显卡分的子目录（cuda12.4 / vulkan）。 */
   const { modelRoot, folders } = prefsRoots();
+  /** @type {string[]} */
+  const library = [];
   for (const root of [modelRoot ?? defaultModelRoot(), ...folders]) {
     if (!root) continue;
-    dirs.push(join(root, 'runtime', 'audiocpp'));
-    dirs.push(join(root, 'runtime', 'audiocpp', 'cuda12.4'));
-    dirs.push(join(root, 'runtime', 'audiocpp', 'vulkan'));
+    library.push(join(root, 'runtime', 'audiocpp'));
+    library.push(join(root, 'runtime', 'audiocpp', 'cuda12.4'));
+    library.push(join(root, 'runtime', 'audiocpp', 'vulkan'));
   }
+  /* **库里的 CUDA 那份排在安装包自带的引擎之前**（2026-12-27）：安装包只随了一个 CPU/Vulkan 版 cli，
+     CUDA 版靠「按需 CUDA 包」另下。新电脑只做「装包 + 扫模型库」两步时没有按需包，本来会先用包里的 Vulkan ——
+     有 N 卡却退到 Vulkan，音乐/音效慢一截。库里的 runtime\audiocpp 只要带 ggml-cuda.dll 就直接用它
+     （它同目录还有配套的 audiocpp_server.exe，见 local-audio-server.mjs 的 serverBinaryFor）。
+     库内没有 CUDA 版、或这台机器没有 N 卡时，顺序与老版一致：包里那份 → 库里其它（Vulkan）→ 老目录 → PATH。 */
+  const hasCuda = (/** @type {string} */ dir) => CUDA_LIBS.some((lib) => existsSync(join(resolve(dir), lib)));
+  dirs.push(...library.filter(hasCuda));
+  const resources = typeof process.resourcesPath === 'string' ? process.resourcesPath : '';
+  if (resources) dirs.push(join(resources, PACKAGED_ENGINE));
+  dirs.push(...library.filter((dir) => !hasCuda(dir)));
   dirs.push(...stillThere(LEGACY_ENGINES));
   dirs.push(...String(process.env.PATH ?? '').split(delimiter).map((d) => d.trim()).filter(Boolean));
   return [...new Set(dirs)].map((dir) => ({ dir: resolve(dir), exe: join(resolve(dir), EXE) }));
