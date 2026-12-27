@@ -433,14 +433,14 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
     return () => window.clearTimeout(timer);
   }, [musicEdit,ace,busy,waking,aceStatus?.running,aceStatus?.readiness]);
   /* 预热中每半秒走一下表：显示「已等 N 秒」这种真实信息，不编进度条（X11）；
-     自己点的用真实起点，别处已经预热着的只显示「正在准备…首次约 7 分钟」，不编一个从零开始的秒数 */
+     自己点的用真实起点，别处已经预热着的只显示「正在准备…首次约 2 分钟」，不编一个从零开始的秒数 */
   React.useEffect(() => {
     if (!warming) return undefined;
     setWakeClock(Date.now());
     const timer = window.setInterval(() => setWakeClock(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, [warming]);
-  /** 现在准备：预热完成才回答（首次约 7 分钟）；失败的原因由状态轮询如实显示，按钮随即可用。 */
+  /** 现在准备：预热完成才回答（首次约 2 分钟，走 nanovllm+INT8；整段 warmup 是服务自带的）；失败的原因由状态轮询如实显示，按钮随即可用。 */
   const wakeNow = async () => {
     if (waking !== null) return;
     setWaking(Date.now());
@@ -619,7 +619,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
           className="mt-2 flex flex-wrap items-center gap-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
           <span className="min-w-0 flex-1">
             {warming
-              ? `${t('aiAudio.wake.busy').replace('{n}', '7')}${waited !== null ? ` · ${waited} s` : ''}`
+              ? `${t('aiAudio.wake.busy').replace('{n}', '2')}${waited !== null ? ` · ${waited} s` : ''}`
               : aceStatus.readiness === 'failed'
                 ? (aceStatus.error || t('aiAudio.wake.failed'))
                 : t('aiAudio.wake.cold')}

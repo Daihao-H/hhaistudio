@@ -790,7 +790,7 @@ export const api = {
   aceMusicStop: () => call<{ ok: true; stopped: boolean; status: AceMusicStatus }>('ace-music/stop', { method: 'POST', json: {} }),
   /** 指定它的目录（校验 acemusic-windows-amd64\acemusic.exe 与 models） */
   aceMusicSetFolder: (path: string) => call<AceMusicStatus>('ace-music/folder', { method: 'PUT', json: { path } }),
-  /** 预热模型：服务没起就起，冷着的就唤醒，等到 ready 才回答（首次约 7 分钟，暖启约 2 分钟；不等它也能生成） */
+  /** 预热模型：服务没起就起，冷着的就唤醒，等到 ready 才回答（本机实测冷启约 90 s、INT8+nanovllm 之后；不等它也能生成） */
   aceMusicWake: () => call<{ ok: boolean; readiness: string; ms: number }>('ace-music/wake', { method: 'POST', json: {} }),
   /** SheetSage2（复刻无谱歌的转谱器）：装了没有、装在哪、用哪块卡 */
   aceMusicCoverStatus: () => call<{ ready: boolean; folder: string; device: string; error?: string }>('ace-music/cover'),
