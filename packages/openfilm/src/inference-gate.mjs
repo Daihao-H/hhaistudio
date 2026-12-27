@@ -71,10 +71,10 @@ import { globalResourceBroker } from './resource-broker.mjs';
 
 const localInferenceGate = createInferenceGate();
 export const inferenceGate = {
-  /** @param {string} kind @param {ReturnType<typeof allocation>} [cost] @param {AbortSignal} [signal] */
-  enter(kind, cost = allocation(kind), signal) {
+  /** @param {string} kind @param {ReturnType<typeof allocation>} [cost] @param {AbortSignal} [signal] @param {string} [keepWarm] 本任务要保留的 broker 常驻热模型 holder */
+  enter(kind, cost = allocation(kind), signal, keepWarm) {
     const broker = globalResourceBroker();
-    if (broker) return broker.acquire(kind, cost, { signal }).then((release) => release);
+    if (broker) return broker.acquire(kind, cost, { signal, ...(keepWarm ? { keepWarm } : {}) }).then((release) => release);
     return localInferenceGate.enter(kind, cost, signal);
   },
   /** @template T @param {string} kind @param {ReturnType<typeof allocation>} cost @param {AbortSignal | undefined} signal @param {() => Promise<T>} task */

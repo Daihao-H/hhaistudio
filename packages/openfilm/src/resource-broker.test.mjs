@@ -121,3 +121,23 @@ test('release 幂等，重复调用不释放别人的名额', async () => {
   assert.equal(b.snapshot().active[0].kind, 'image');
   next();
 });
+
+test('GGUF 音乐/音效声明 keepWarm=audiocpp-local：保留常驻 server 热权重，赶出图引擎；后续出图再正常收走', async () => {
+  const evicted = [];
+  const b = createResourceBroker({ totalVramMb: 12 * 1024, log: () => {} });
+  b.registerEvictor('ace', async () => { evicted.push('ace'); });
+  b.registerEvictor('comfy', async () => { evicted.push('comfy'); });
+  b.registerEvictor('audiocpp-local', async () => { evicted.push('audiocpp-local'); });
+  b.reportWarm('audiocpp-local', 10000);
+  b.reportWarm('comfy', 7000);
+  const rMusic = await b.acquire('music', {}, { keepWarm: 'audiocpp-local' });
+  assert.deepEqual(evicted, ['comfy'], 'GGUF 音乐要保住自己的常驻权重，只赶出图那台');
+  assert.equal(b.snapshot().warmVramMb, 10000);
+  rMusic();
+  const rSfx = await b.acquire('sfx', {}, { keepWarm: 'audiocpp-local' });
+  assert.deepEqual(evicted, ['comfy'], '紧接着音效也不自我驱逐');
+  rSfx();
+  const rImg = await b.acquire('image');
+  assert.deepEqual(evicted, ['comfy', 'audiocpp-local'], '出图来时照常把 GGUF 热权重收走');
+  rImg();
+});

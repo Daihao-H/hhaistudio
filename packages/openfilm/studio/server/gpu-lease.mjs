@@ -23,11 +23,11 @@
 
 import { globalResourceBroker } from '../../src/resource-broker.mjs';
 
-/** @typedef {'comfy' | 'ace' | 'tela'} Engine */
+/** @typedef {'comfy' | 'ace' | 'tela' | 'audiocpp-local'} Engine */
 /** @type {Record<string, number>} */
-const WARM_ESTIMATE_MB = { comfy: 8000, ace: 9000 };
+const WARM_ESTIMATE_MB = { comfy: 8000, ace: 9000, 'audiocpp-local': 10000 };
 /** @type {Engine[]} */
-export const ENGINES = ['comfy', 'ace', 'tela'];
+export const ENGINES = ['comfy', 'ace', 'tela', 'audiocpp-local'];
 
 /** 卡现在在谁手里；空串＝没人占（模型可能还热着） */
 let holder = /** @type {Engine | ''} */ ('');
@@ -35,17 +35,21 @@ let holder = /** @type {Engine | ''} */ ('');
 /** 所有交接排在同一条链上：两个请求同时到达时，后一个等前一个真的卸完再上 */
 let chain = /** @type {Promise<unknown>} */ (Promise.resolve());
 
+/** 常驻 audiocpp_server 默认卸载器：读状态文件调 `/v1/models/unload` 卸权重、不杀进程。未 bindEngineLease 的 CLI 进程也安全。 */
+const defaultUnloadAudiocppLocal = () => import('../../src/local-audio-server.mjs').then((m) => m.unloadLocalAudioModels());
+
 /** 各引擎的卸载动作，由 server.mjs 注入 @type {Record<Engine, null | (() => Promise<unknown>)>} */
 const unloaders = {
   comfy: /** @type {null | (() => Promise<unknown>)} */ (null),
   ace: /** @type {null | (() => Promise<unknown>)} */ (null),
   tela: /** @type {null | (() => Promise<unknown>)} */ (null),
+  'audiocpp-local': /** @type {null | (() => Promise<unknown>)} */ (defaultUnloadAudiocppLocal),
 };
 
 /** 'idle' 档用的空闲计时（引擎自己有现成机制的用它，没有的用下面的通用计时） */
 const idleAt = new Map();
 /** @type {Record<Engine, null | (() => void)>} */
-const idleHooks = { comfy: null, ace: null, tela: null };
+const idleHooks = { comfy: null, ace: null, tela: null, 'audiocpp-local': null };
 
 let logger = (/** @type {string} */ _line) => {};
 let modeOf = () => 'idle';
@@ -54,7 +58,7 @@ let idleMsOf = () => 15 * 60 * 1000;
 /**
  * 接上卸载动作与偏好。可重复调用（后一次覆盖前一次），server.mjs 启动时调一次即可。
  * @param {{ unloadComfy?: () => Promise<unknown>, unloadAce?: () => Promise<unknown>,
- *   unloadTela?: () => Promise<unknown>,
+ *   unloadTela?: () => Promise<unknown>, unloadAudiocppLocal?: () => Promise<unknown>,
  *   idleComfy?: () => void, idleAce?: () => void,
  *   log?: (line: string) => void, mode?: () => string, idleMs?: () => number }} [bindings]
  */
@@ -63,6 +67,7 @@ export function bindEngineLease(bindings = {}) {
   if (bindings.unloadAce) unloaders.ace = bindings.unloadAce;
   /* Tela 的「卸载」是收尸，不是放显存：正常路径上进程早退了，只有被取消/超时的残留才需要杀 */
   if (bindings.unloadTela) unloaders.tela = bindings.unloadTela;
+  if (bindings.unloadAudiocppLocal) unloaders['audiocpp-local'] = bindings.unloadAudiocppLocal;
   if (bindings.idleComfy) idleHooks.comfy = bindings.idleComfy;
   if (bindings.idleAce) idleHooks.ace = bindings.idleAce;
   if (bindings.log) logger = bindings.log;
@@ -72,6 +77,7 @@ export function bindEngineLease(bindings = {}) {
   if (broker) {
     broker.registerEvictor('comfy', async () => { await releaseEngine('comfy'); });
     broker.registerEvictor('ace', async () => { await releaseEngine('ace'); });
+    broker.registerEvictor('audiocpp-local', async () => { await releaseEngine('audiocpp-local'); });
   }
 }
 
@@ -83,7 +89,7 @@ export function leaseState() {
   return {
     holder,
     mode: modeOf(),
-    bound: { comfy: Boolean(unloaders.comfy), ace: Boolean(unloaders.ace), tela: Boolean(unloaders.tela) },
+    bound: { comfy: Boolean(unloaders.comfy), ace: Boolean(unloaders.ace), tela: Boolean(unloaders.tela), 'audiocpp-local': Boolean(unloaders['audiocpp-local']) },
   };
 }
 
@@ -220,8 +226,8 @@ export async function finishJob(engine) {
   if (engine === 'tela') { await releaseEngine('tela'); return { released: true, mode }; }
   if (mode === 'never') return { released: false, mode };
   if (mode === 'idle') { scheduleIdle(engine); return { released: false, mode } }
-  /* 'always'：ComfyUI 的 /free 只清显存、当下就卸；ACE 改动态保温，有重任务抢卡时由 claimEngine 立即卸载 */
-  if (engine === 'ace') { scheduleIdle('ace', idleMsOf()); return { released: false, mode } }
+  /* 'always'：ComfyUI 的 /free 只清显存、当下就卸；ACE 与常驻 audiocpp_server 走动态保温，有重任务抢卡时由 claimEngine 立即卸载 */
+  if (engine === 'ace' || engine === 'audiocpp-local') { scheduleIdle(engine, idleMsOf()); return { released: false, mode } }
   return { ...(await releaseEngine(engine)), mode };
 }
 

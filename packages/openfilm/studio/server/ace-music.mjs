@@ -46,7 +46,7 @@
 import { spawn } from 'node:child_process';
 import { assignToEngineJob } from '../../src/job-guard/job-guard.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { cp, writeFile, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
@@ -83,6 +83,7 @@ export async function releaseAceLease() {
   return { released: result.stopped && !(await aceMusicHealth()).up };
 }
 import { studioHome } from './projects.mjs';
+import { patchAceWarmupRuntimes } from './patches/ace-warmup.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 
 /** The id the model list uses for it. */
@@ -563,9 +564,64 @@ export function aceLmDecision({ triton = null, preferred = '', bits = 8 } = {}) 
 /** 问过就不再问：Triton 不会在两次生成之间自己长出来。 @type {{ quantized: boolean, bits: number } | null} */
 let lmChoice = null;
 
+/** venv + torch 指纹（换解释器、换 torch 池或 torch 升级即失效），纯 fs 读取毫秒级完成。 */
+function venvProbeStamp(/** @type {string} */ python) {
+  if (!python) return '';
+  const venv = dirname(dirname(python));
+  let torchInfo = '';
+  try {
+    const pth = join(venv, 'Lib', 'site-packages', 'torch-cu128.pth');
+    if (isFile(pth)) {
+      const pool = readFileSync(pth, 'utf8').split(/\r?\n/).map((s) => s.trim()).find(Boolean) || '';
+      const init = join(pool, 'torch', '__init__.py');
+      if (isFile(init)) torchInfo = `${init}:${statSync(init).mtimeMs}`;
+    }
+  } catch { /* .pth 不可读时退回 venv 内 torch */ }
+  if (!torchInfo) {
+    try {
+      const init = join(venv, 'Lib', 'site-packages', 'torch', '__init__.py');
+      torchInfo = isFile(init) ? `${init}:${statSync(init).mtimeMs}` : '';
+    } catch { torchInfo = ''; }
+  }
+  return `${python}|${torchInfo}`;
+}
+
+function probeCacheFile() {
+  return join(studioHome(), 'ace-probe-cache.json');
+}
+
+/** 读落盘探测缓存（Studio 重启后不再重跑 10–21s 的 torch CUDA 探测）。纯 fs、可传 file 便于单测。 @returns {Record<string, any>} */
+export function readAceProbeCache(/** @type {string} */ file) {
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    return data && typeof data === 'object' ? data : {};
+  } catch { return {}; }
+}
+
+/** @param {string} file @param {Record<string, unknown>} data */
+export function writeAceProbeCache(file, data) {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(data), 'utf8');
+    renameSync(tmp, file);
+  } catch { /* 缓存写不进去不碍事，下次再探一遍 */ }
+}
+
+/** @param {string} field @param {Record<string, unknown> | null} entry */
+function updateProbeCacheEntry(field, entry) {
+  const file = probeCacheFile();
+  const data = readAceProbeCache(file);
+  if (!entry && !(field in data)) return;
+  if (entry) data[field] = entry;
+  else delete data[field];
+  writeAceProbeCache(file, data);
+}
+
 /** 忘掉 Triton 的探测结果（装上 triton 之后、或单测用）。 */
 export function resetAceLm() {
   lmChoice = null;
+  updateProbeCacheEntry('lm', null);
 }
 
 /**
@@ -579,6 +635,15 @@ export async function aceLmBackend(folder) {
   /* 位宽：环境变量（一行覆盖一台机器）优先，其次是设置页的「语言模型精度」（prefs.aceBits，默认 INT8） */
   const envBits = process.env.HHAI_ACE_BITS || '';
   const setBits = Number(readPrefs().aceBits) === 4 ? 4 : 8;
+  const cacheKey = `${venvProbeStamp(python)}|${forced}|${envBits || setBits}`;
+  const cached = readAceProbeCache(probeCacheFile()).lm;
+  if (python && cached && cached.key === cacheKey
+    && typeof cached.at === 'number' && Date.now() - cached.at < 30 * 24 * 3600 * 1000
+    && cached.choice && typeof cached.choice.quantized === 'boolean') {
+    const restored = /** @type {{ quantized: boolean, bits: number }} */ (cached.choice);
+    lmChoice = restored;
+    return restored;
+  }
   let said = null;
   if (python) {
     said = await new Promise((done) => {
@@ -601,6 +666,10 @@ export async function aceLmBackend(folder) {
   }
   const choice = aceLmDecision({ triton: said, preferred: forced, bits: envBits ? Number(envBits) : setBits });
   lmChoice = choice;
+  /* 只有 Triton 探测真的回答了才落盘：起不来（python 还没拷好）时不缓存，下次重问 */
+  if (python && said !== null) {
+    updateProbeCacheEntry('lm', { key: cacheKey, choice, at: Date.now() });
+  }
   logLine(choice.quantized
     ? `语言模型后端：nanovllm INT${choice.bits}（Triton ${said}）`
     : `语言模型后端：transformers BF16（Triton ${said ? said : '没装上'}${forced === 'transformers' ? '，HHAI_ACE_LM_BACKEND 指定回基线' : ''}）`);
@@ -849,15 +918,29 @@ let deviceCache = null;
 /** 忘掉探测结果（换驱动、换机器、单测用）。 */
 export function resetAceDevice() {
   deviceCache = null;
+  updateProbeCacheEntry('device', null);
 }
 
 /**
  * 问一次 venv 里的 torch（约 20–90 秒：它可能要跨共享盘读 DLL），按 aceDeviceDecision 判词。
+ * 命中的「可用显卡」结论会落盘到 `<studioHome>/ace-probe-cache.json`（按 venv/torch 指纹校验，30 天有效），
+ * Studio 重启后省掉约 10–21 s 的 CUDA 上下文探测；只缓存可用结论，驱动/显卡问题每次都重查。
  * @param {string} folder @param {{ force?: boolean }} [options]
  * @returns {Promise<{ state: 'cuda' | 'no-gpu' | 'unavailable', code: string, message: string, fix: string }>}
  */
 export async function aceDevice(folder, { force = false } = {}) {
   if (deviceCache && !force) return deviceCache;
+  const python = aceVenvPython(folder);
+  const cacheKey = venvProbeStamp(python);
+  if (!force && python) {
+    const cached = readAceProbeCache(probeCacheFile()).device;
+    if (cached && cached.key === cacheKey && cached.verdict?.state === 'cuda'
+      && typeof cached.at === 'number' && Date.now() - cached.at < 30 * 24 * 3600 * 1000) {
+      deviceCache = cached.verdict;
+      logLine(`device: cuda — 命中落盘探测缓存（跳过 torch 冷启探测）`);
+      return cached.verdict;
+    }
+  }
   const said = await new Promise((done) => {
     const python = aceVenvPython(folder);
     if (!python) return done(null);
@@ -887,8 +970,71 @@ export async function aceDevice(folder, { force = false } = {}) {
   const verdict = aceDeviceDecision(said);
   /* 「问不到」不算答案：环境还没就位（第一次用、正在拷运行时）时下一次还要再问 */
   if (said) deviceCache = verdict;
+  if (said && verdict.state === 'cuda' && python) {
+    updateProbeCacheEntry('device', { key: cacheKey, verdict, at: Date.now() });
+  }
   logLine(`device: ${verdict.state} — ${verdict.message}`);
   return verdict;
+}
+
+/** ACE 线性注意力内核加速包（MIT，2026-12-27 实测 GDN 单层 L=269：torch ref 74.2ms → fla 3.4ms，cosine sim 0.99999）。 */
+const ACE_FLA_PACKAGES = ['flash-linear-attention==0.6.2', 'fla-core==0.6.2'];
+/** @type {Map<string, Promise<boolean>>} */
+const flaInstalls = new Map();
+
+/**
+ * 确保 ACE venv 里装了 `fla`（`fla-core` 提供 `fla/ops`，缺了会退回 74ms/层的 PyTorch GDN 参考实现）。
+ * 安装严格 `--no-deps`（只动这两个 MIT 包，绝不顺带升降 torch / triton），失败只记日志不阻断服务启动（回退 torch 参考实现）。
+ * 注意 fla 走 Triton JIT，首次换 Triton 缓存的机器第一次 prefill 会编译内核（本机缓存已在 `~/.triton/cache`）。
+ * @param {string} folder
+ */
+export function ensureAceFla(folder) {
+  const python = aceVenvPython(folder);
+  if (!python) return Promise.resolve(false);
+  const sp = join(dirname(dirname(python)), 'Lib', 'site-packages');
+  if (isDir(join(sp, 'fla', 'ops'))) return Promise.resolve(true);
+  const running = flaInstalls.get(python);
+  if (running) return running;
+  const task = /** @type {Promise<boolean>} */ (new Promise((done) => {
+    const uv = seedUv(folder) || (isFile(join(folder, 'tools', 'uv.exe')) ? join(folder, 'tools', 'uv.exe') : '');
+    if (!uv) { logLine('fla: 没有 uv 可用，跳过内核加速包（回退 torch GDN）'); done(false); return; }
+    const args = ['pip', 'install', '--python', python, '--no-deps', ...ACE_FLA_PACKAGES, '--index-url', SERVICE_ENV.UV_INDEX_URL];
+    let child;
+    try {
+      child = spawn(uv, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, UV_INDEX_URL: SERVICE_ENV.UV_INDEX_URL } });
+    } catch (e) { logLine(`fla: uv 启动失败（${e instanceof Error ? e.message : String(e)}），回退 torch GDN`); done(false); return; }
+    let tail = '';
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    const onData = (/** @type {string} */ c) => { tail = `${tail}${c}`.slice(-2000); };
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onData);
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } }, 180_000);
+    timer.unref?.();
+    child.once('error', () => { clearTimeout(timer); logLine('fla: uv 进程错误，回退 torch GDN'); done(false); });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      const ok = code === 0 && isDir(join(sp, 'fla', 'ops'));
+      logLine(ok ? `fla: 已安装 ${ACE_FLA_PACKAGES.join(' + ')}（线性注意力 Triton 内核加速开启）` : `fla: 安装未完成（exit ${code}），回退 torch GDN：${tail.slice(-200).trim()}`);
+      done(ok);
+    });
+  })).finally(() => { flaInstalls.delete(python); });
+  flaInstalls.set(python, task);
+  return task;
+}
+
+/** 起服务前把已验证的 engine.py 短预热 v2 补丁补到模型库与本机运行时（幂等，自愈被覆盖的副本）。 */
+export function applyAceRuntimePatches(/** @type {string} */ folder) {
+  try {
+    const r = patchAceWarmupRuntimes({ folder, aceHomeDir: aceHome() });
+    if (r.patched.length || r.errors.length) {
+      logLine(`ace warmup patch: ${r.patched.length}/${r.seen} updated${r.errors.length ? `; errors: ${r.errors.join(' | ').slice(0, 300)}` : ''}`);
+    }
+    return r;
+  } catch (e) {
+    logLine(`ace warmup patch skipped: ${e instanceof Error ? e.message : String(e)}`);
+    return { seen: 0, patched: [], errors: [String(e)] };
+  }
 }
 
 /**
@@ -1036,6 +1182,8 @@ export function syncSettings(models, out) {
  * @param {{ quantized?: boolean, bits?: number } | null} [lm] 语言模型后端（`aceLmBackend` 问来的）
  */
 function spawnSidecar(folder, exe, device = 'cuda', lm = null) {
+  /* 任何起 sidecar 的路径都先确认短预热补丁在（幂等纯文件检查，已打补丁时只读不写） */
+  applyAceRuntimePatches(folder);
   if (own.child) return;
   own.error = null;
   const out = outDir();
@@ -1142,8 +1290,10 @@ function startAceShared(waitMs) {
             throw new LocalError('runtime-missing', '这台电脑上 ACE Music 的 Python 环境没装成（第一次用它要联网装一次，约 2–4 GB）。',
               '装的时候的日志在 ~/.hhai-studio/logs/ace-music-setup.log；确认这台电脑能访问 https://pypi.tuna.tsinghua.edu.cn（清华镜像），再点一次生成重试。');
           }
+          /* 环境就位后：先把 v2 短预热补丁补上，并确保 fla 线性注意力内核就位（与 torch CUDA 探测并行跑，失败不阻断） */
+          applyAceRuntimePatches(folder);
           /* 环境就位后再问一句：这台电脑的 torch 看不看得见显卡。看不见就直接说清是驱动旧还是没卡，别起一个注定加载失败的服务 */
-          const device = await aceDevice(folder);
+          const [device] = await Promise.all([aceDevice(folder), ensureAceFla(folder)]);
           if (device.state !== 'cuda' && String(process.env.HHAI_ACE_DEVICE || '').toLowerCase() !== 'cpu') {
             throw new LocalError(device.code, device.message, device.fix);
           }

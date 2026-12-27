@@ -30,6 +30,7 @@ import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
 import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
 import { ACE_MUSIC_ID, aceMusicFound, coverSong, generate as generateAceMusic, landSong, retakeSong } from '../ace-music.mjs';
+import { claimEngine, finishJob } from '../gpu-lease.mjs';
 import { generateImage, mossReadyNow, ideogramReadyNow, generateVideo, videoReadyNow, videoBaseReady, videoAccelReady } from '../moss.mjs';
 /* Tela：同一批 H3 权重的另一条运行时（C++/CUDA，无 Python、无 ComfyUI）。视频默认走它，ComfyUI 那条留作回退。 */
 import { generateVideo as generateTelaVideo, telaFound, telaBaseReady, telaAccelReady, recipeWeightsFor, telaModelSearchDirs } from '../tela.mjs';
@@ -295,18 +296,23 @@ export default {
   verbs: kinds(usable()),
   models: usable(),
   ready: () => kinds(usable()).length > 0,
-  refresh: async function () {
+  refresh: async function (options) {
     /* the voice engines are asked about every time: they come and go with the computer, not with the library.
        Breeze TTS 2 and IndexTTS 2 are services of their own (breeze.mjs, indextts.mjs), not weights folders, so they are
        added here — the picker offers them, and `/api/providers/use` has to see them in this list or choosing one would be
-       refused. `voiceModels()` asks IndexTTS over HTTP; its entry is dropped so that one engine has one entry. */
-    const breeze = breezeEngine();
-    const indextts = indexttsEngine();
-    voices = [
-      ...(await voiceModels()).filter((one) => one.id !== INDEXXTS_ID),
-      ...(breeze.available ? [breeze] : []),
-      ...(indextts.available ? [indextts] : []),
-    ];
+       refused. `voiceModels()` asks IndexTTS over HTTP; its entry is dropped so that one engine has one entry.
+       非语音类任务（音乐/音效/生图/视频等）开工前不需要重扫语音服务：跳过 voiceModels() 的 HTTP/端口探测（约 1–2 s），
+       保留上次 voices 快照；音乐/音效模型清单 usable() 仍每次新鲜计算。语音面板或设置页不带 kind 调用时照旧全扫。 */
+    const nonVoiceJob = !options?.force && ['music', 'sfx', 'image', 'video', 'asr', 'cutout'].includes(String(options?.kind ?? ''));
+    if (!nonVoiceJob) {
+      const breeze = breezeEngine();
+      const indextts = indexttsEngine();
+      voices = [
+        ...(await voiceModels()).filter((one) => one.id !== INDEXXTS_ID),
+        ...(breeze.available ? [breeze] : []),
+        ...(indextts.available ? [indextts] : []),
+      ];
+    }
     this.models = usable();
     this.verbs = kinds(this.models);
   },
@@ -317,7 +323,8 @@ export default {
     if (typeof ctx.model === 'string' && ctx.model.startsWith('scan:') && !scanPath) {
       throw new LocalError('bad-request', '模型 id 无效：路径编码不正确，请重新选择本地模型。', '在设置里重新选择这个本地模型。');
     }
-    const models = usable()[verb] ?? [];
+    /* chooseProvider 刚调完 refresh()，models 是毫秒级新鲜；直接用，避免紧邻的第二次 HDD 全量权重扫描 */
+    const models = /** @type {LocalModel[]} */ ((this && Array.isArray(this.models?.[verb]) && this.models[verb].length ? this.models[verb] : null) ?? (usable()[verb] ?? []));
     /* 转写：本机一个 Whisper 都没装时，说清装哪一个，而不是让前端的“生成字幕”静默失败 */
     if (verb === 'asr' && !models.length && !scanPath) {
       throw new LocalError('model-missing',
@@ -381,7 +388,9 @@ export default {
     }
     const report = await performanceReport().catch(() => null);
     const cost = allocation(verb, { freeGpu: report?.hardware?.gpu?.freeVramGb, low: report?.profile.lowMemory });
-    const release = await inferenceGate.enter(verb, cost, ctx.signal);
+    /* GGUF 音乐/音效用的是常驻 audiocpp_server（租约 'audiocpp-local'），告诉 broker 别把这任务自己的热模型当 ACE 之外的对象提前卸掉 */
+    const ggufAudio = verb === 'sfx' || (verb === 'music' && model.id !== ACE_MUSIC_ID);
+    const release = await inferenceGate.enter(verb, cost, ctx.signal, ggufAudio ? 'audiocpp-local' : undefined);
     const tmp = await mkdtemp(join(tmpdir(), 'openfilm-local-')).catch(e => { release(); throw e; });
     try {
       if (verb === 'asr') {
@@ -723,10 +732,17 @@ export default {
         /* 这一跑的名字：进度条（transcribe-progress 同款）与「机器现在忙不忙」（/api/local-models/busy）靠它认 */
         const taskId = typeof args.taskId === 'string' ? args.taskId : '';
         beginTask(taskId, 'analyse');
+        /* 本地 GGUF 音乐/音效（常驻 audiocpp_server 或回退 audiocpp_cli）以前不占租约，会和热着的 ComfyUI / ACE-Music
+           抢 12 GB 显存（也是偶发 40–99s 的根因）。现在统一作为第四方租客 'audiocpp-local' 拿卡：开工前由租约先卸对方，
+           跑完按保温策略留热，任何 ComfyUI/ACE/Tela 来 claim 时都会先把常驻 server 里的权重卸干净再交接。 */
+        let audioCardClaimed = false;
         try {
+          await claimEngine('audiocpp-local');
+          audioCardClaimed = true;
           await runLocal([verb, model.id, prompt, sec === null ? '' : String(sec), out, ...more], ctx.signal);
         } finally {
           endTask(taskId);
+          if (audioCardClaimed) await finishJob('audiocpp-local').catch(() => {});
         }
         const bytes = new Uint8Array(await readFile(out));
         /* what it plays is what the file says, not what was asked for */

@@ -120,7 +120,7 @@
  *   models?: Partial<Record<Verb, { id: string, name: string, spec?: ModelSpec }[]>>,
  *   checkKey?: (key: string) => void,
  *   signIn?: import('../sign-in.mjs').SignIn,
- *   refresh?: (options?: { force?: boolean }) => Promise<void>,
+ *   refresh?: (options?: { force?: boolean, kind?: string }) => Promise<void>,
  *   keyless?: boolean,
  *   ready?: () => boolean,
  *   signedIn?: () => boolean,

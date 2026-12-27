@@ -106,7 +106,7 @@ export function createResourceBroker(options = {}) {
   const warm = new Map();
   /** @type {Map<string, () => Promise<unknown>>} */
   const evictors = new Map();
-  /** @type {Array<{ id: string, kind: string, workClass: WorkClass, vramMb: number, priority: number, seq: number, resolve: (release: () => void) => void, reject: (e: Error) => void, signal?: AbortSignal, onAbort?: () => void, timer?: ReturnType<typeof setTimeout> }>} */
+  /** @type {Array<{ id: string, kind: string, workClass: WorkClass, vramMb: number, priority: number, seq: number, resolve: (release: () => void) => void, reject: (e: Error) => void, signal?: AbortSignal, onAbort?: () => void, timer?: ReturnType<typeof setTimeout>, keepWarm?: string }>} */
   let queue = [];
   let seq = 0;
   /** @type {Promise<void>} */
@@ -227,7 +227,7 @@ export function createResourceBroker(options = {}) {
    * 申请资源。返回 release()；重复调用 release 幂等。
    * @param {string} kind
    * @param {{ vramMb?: number, ramMb?: number, vramGb?: number }} [cost]
-   * @param {{ signal?: AbortSignal, priority?: 'foreground'|'background'|'high'|'low'|number|boolean, timeoutMs?: number, workClass?: string, onQueue?: (position: number) => void }} [opts]
+   * @param {{ signal?: AbortSignal, priority?: 'foreground'|'background'|'high'|'low'|number|boolean, timeoutMs?: number, workClass?: string, keepWarm?: string, onQueue?: (position: number) => void }} [opts]
    */
   function acquire(kind, cost = {}, opts = {}) {
     const est = estimateMbForCost(kind, cost);
@@ -241,7 +241,8 @@ export function createResourceBroker(options = {}) {
 
     return new Promise((resolve, reject) => {
       /** @type {any} */
-      const item = { id, kind, workClass, vramMb, priority, seq, resolve, reject, signal: opts.signal, timer: null, onAbort: null };
+      const item = { id, kind, workClass, vramMb, priority, seq, resolve, reject, signal: opts.signal, timer: null, onAbort: null,
+        ...(typeof opts.keepWarm === 'string' && opts.keepWarm ? { keepWarm: opts.keepWarm } : {}) };
       if (opts.signal) {
         item.onAbort = () => {
           const at = queue.indexOf(item);
@@ -277,9 +278,12 @@ export function createResourceBroker(options = {}) {
   /** @param {{ workClass: WorkClass }} firstItem */
   async function drainAsync(firstItem) {
     /* heavy 拿到前排位置且当前没在跑 active 时，先把空闲热模型请下卡（正在执行任务的 active 绝不动）；
-       但这次任务自己那台引擎的热模型留着——把它赶下卡只会让本任务多付一次冷启。 */
+       但这次任务自己那台引擎的热模型留着——把它赶下卡只会让本任务多付一次冷启。
+       keepWarm：调用方明确声明本任务实际使用的常驻引擎（如 GGUF 音乐用 'audiocpp-local' 而非 ACE 服务）。 */
+    const first = queue[0] ?? firstItem;
+    const keep = typeof first.keepWarm === 'string' && first.keepWarm ? first.keepWarm : warmOfKind(first.kind);
     if (!active.size && queue.length && queue[0]?.workClass === 'heavy' && warmVramMb() > 0) {
-      await evictWarmUntil(warmVramMb() + 1, warmOfKind(queue[0].kind));
+      await evictWarmUntil(warmVramMb() + 1, keep);
     }
     /* 若当前第一个任务本身放不下（例如总预算不够 light 同时跑），允许后面放得下的 light 先走——但保持优先级序 */
     const prev = queue[0];

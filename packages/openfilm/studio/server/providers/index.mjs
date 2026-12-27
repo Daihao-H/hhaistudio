@@ -125,7 +125,7 @@ export async function chooseProvider(verb, { via, settings } = {}) {
   /* every provider that speaks also lists its voices; one that searches the web reads its pages */
   const kind = /** @type {Verb} */ (kindOf(verb));
   /* what the one it would be offers now */
-  await OWN.find((p) => p.id === (via || saved.use[kind]))?.refresh?.();
+  await OWN.find((p) => p.id === (via || saved.use[kind]))?.refresh?.({ kind });
   if (via) return named(via, kind, saved, true);
   const chosen = saved.use[kind];
   if (!chosen) return null;

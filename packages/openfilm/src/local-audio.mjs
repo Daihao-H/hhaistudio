@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { backendsFor, worthFallback } from './local-backend.mjs';
 import { engine, weightFor } from './local-weights.mjs';
 import { PLANNING_LYRICS, instrumentalScore, instrumentalStyle } from './yue2-instrumental.mjs';
+import { canRunOnServer, runViaAudiocppServer } from './local-audio-server.mjs';
 
 /** Windows crash exits: access violation (0xC0000005) and illegal instruction (0xC000001D, a CPU build whose ISA this machine lacks). */
 const CRASH_CODES = new Set([0xC0000005, 0xC000001D]);
@@ -221,6 +222,20 @@ export async function generate(o) {
     args.push('--request-option', `${key}=${value}`);
   }
   if (style) args.push('--request-option', `style=${style}`);
+
+  /* 常驻 audiocpp_server 优先（纯文本生成交给常驻模型，省掉每首重读 5.76 GB GGUF：30s 歌实测 6.5s vs CLI 13–40s）。
+     只对纯文本 ace_step / stable_audio 启用；cover/clone/参考音频/重画/两阶段纯音乐仍走下方久经验证的 CLI。
+     回退安全边界：只有「服务端尚未开跑」或「HTTP 响应已返回（服务端槽位已释放）」才回退 CLI；
+     用户取消（signal.aborted）或服务端可能还在算的中断请求绝不回退，避免两个 GPU 任务抢卡。 */
+  if (canRunOnServer(o, found)) {
+    try {
+      return await runViaAudiocppServer({ ...o, route }, { found, weight, backend: order[0] });
+    } catch (e) {
+      const fallbackOk = Boolean(e && typeof e === 'object' && /** @type {{ fallbackOk?: unknown }} */ (e).fallbackOk === true);
+      if (!fallbackOk || o.signal?.aborted) throw e instanceof Error ? e : new Error(String(e));
+      o.say?.(`audiocpp server 不可用（${e instanceof Error ? e.message : String(e)}），改用单进程 audiocpp_cli`);
+    }
+  }
 
   /* 一个后端失败（崩溃 / 显卡 / 显存）就换下一个：同一份参数只换 --backend，输出文件每次先清掉 */
   const at = args.indexOf('--backend') + 1;
