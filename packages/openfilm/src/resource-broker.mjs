@@ -47,6 +47,19 @@ export const KIND_PROFILE = Object.freeze({
 const DEFAULT_LIGHT_MB = 1200;
 const EPSILON = 0.5;
 
+/**
+ * 这个任务要用的是哪台引擎的热模型（与 studio/server/gpu-lease.mjs 的 engineOfKind 同一套归属）。
+ * 只用于「腾卡时别把马上要用的那个热模型赶走」：一首歌进来却先把刚热好的 ACE 赶下卡，
+ * 就等于每次都白等一次冷启（准备模型 84 s + 生成再 84 s）。video 归 comfy，走 Tela 的那支由
+ * tela.mjs 自己 evictAllWarm，不需要在这里区分。
+ * @param {string} kind
+ */
+export function warmOfKind(kind) {
+  if (kind === 'music' || kind === 'sfx' || kind === 'ace') return 'ace';
+  if (kind === 'image' || kind === 'video' || kind === 'comfy') return 'comfy';
+  return '';
+}
+
 /** @param {string} kind @param {string} [workClass] */
 // eslint-disable-next-line
 export function profileFor(kind, workClass) {
@@ -144,14 +157,18 @@ export function createResourceBroker(options = {}) {
     };
   }
 
-  /** 卸载可驱逐的空闲热模型（最久没用过的先卸），直到释放够目标显存或没有可卸的。 */
-  /** @param {number} targetFreeMb */
-  async function evictWarmUntil(targetFreeMb) {
+  /** 卸载可驱逐的空闲热模型（最久没用过的先卸），直到释放够目标显存或没有可卸的。
+   *  @param {number} targetFreeMb
+   *  @param {string} [keep] 这次要留给马上开工的那台引擎的热模型（见 warmOfKind） */
+  async function evictWarmUntil(targetFreeMb, keep = '') {
     let freed = 0;
     while (freed < targetFreeMb) {
       /** @type {{ holder: string, vramMb: number, lastUsed: number } | null} */
       let oldest = null;
-      for (const w of warm.values()) if (!oldest || w.lastUsed < oldest.lastUsed) oldest = w;
+      for (const w of warm.values()) {
+        if (keep && w.holder === keep) continue;
+        if (!oldest || w.lastUsed < oldest.lastUsed) oldest = w;
+      }
       if (!oldest) break;
       warm.delete(oldest.holder);
       const evict = evictors.get(oldest.holder);
@@ -259,15 +276,16 @@ export function createResourceBroker(options = {}) {
    */
   /** @param {{ workClass: WorkClass }} firstItem */
   async function drainAsync(firstItem) {
-    /* heavy 拿到前排位置且当前没在跑 active 时，先把所有空闲热模型请下卡（正在执行任务的 active 绝不动） */
+    /* heavy 拿到前排位置且当前没在跑 active 时，先把空闲热模型请下卡（正在执行任务的 active 绝不动）；
+       但这次任务自己那台引擎的热模型留着——把它赶下卡只会让本任务多付一次冷启。 */
     if (!active.size && queue.length && queue[0]?.workClass === 'heavy' && warmVramMb() > 0) {
-      await evictWarmUntil(warmVramMb() + 1);
+      await evictWarmUntil(warmVramMb() + 1, warmOfKind(queue[0].kind));
     }
     /* 若当前第一个任务本身放不下（例如总预算不够 light 同时跑），允许后面放得下的 light 先走——但保持优先级序 */
     const prev = queue[0];
     if (prev && !fitsNow(prev)) {
       /* 触发已注册 evictor 清理 light 占的 warm 模型后再试一次（只在清完空闲热模型能腾出明显空间时） */
-      if (warm.size && prev.workClass === 'light') await evictWarmUntil(Math.min(warmVramMb(), prev.vramMb));
+      if (warm.size && prev.workClass === 'light') await evictWarmUntil(Math.min(warmVramMb(), prev.vramMb), warmOfKind(prev.kind));
     }
     kickDrain();
     void firstItem;

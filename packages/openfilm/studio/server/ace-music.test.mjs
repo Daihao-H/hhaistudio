@@ -13,6 +13,7 @@ import {
   ACE_MUSIC_ID, DEFAULT_PORT, FALLBACK_PORT, SERVICE_BACKEND_ARGS, SERVICE_ENV, buildSessionBody, durationFromEvents,
   portOfServiceJson, portsToTry, sessionBudgetMs, readinessError, runArgs, serviceStartArgs, songRecordPath, aceModelsFolder,
   aceRuntimeReady, portableAceRuntime, prepareAceRuntime, aceDeviceDecision, aceTorchPool, acePythonBase, DEVICE_PROBE,
+  serviceBackendArgs, aceLmDecision, TRITON_PROBE,
 } from './ace-music.mjs';
 import { LocalError } from '../../src/local-errors.mjs';
 
@@ -612,6 +613,37 @@ test('the device verdict names the driver floor of the CUDA the runtime actually
   assert.equal(aceDeviceDecision({ torch: '2.7.1+cu128', cu: '12.8', ok: true, name: 'GTX 1080', cc: [6, 1] }).code, 'ace-gpu-old');
   /* 问不到（运行时还没就位、import torch 炸了）不是「没显卡」，别把话说死 */
   assert.equal(aceDeviceDecision(null).state, 'unavailable');
+});
+
+test('a runtime with Triton runs the quantized language model, and one without it keeps the baseline', () => {
+  /* 没有 Triton：回基线，位宽不参与 */
+  assert.deepEqual(aceLmDecision({ triton: null }), { quantized: false, bits: 16 });
+  assert.deepEqual(aceLmDecision({ triton: '3.5.1' }), { quantized: true, bits: 8 });
+  assert.deepEqual(aceLmDecision({ triton: '3.5.1', bits: 4 }), { quantized: true, bits: 4 });
+  assert.deepEqual(aceLmDecision({ triton: '3.5.1', bits: 16 }), { quantized: true, bits: 16 });
+  /* 7 这种档位不存在，落到 8；环境变量强制回基线时，装了 Triton 也不用 */
+  assert.deepEqual(aceLmDecision({ triton: '3.5.1', bits: 7 }), { quantized: true, bits: 8 });
+  assert.deepEqual(aceLmDecision({ triton: '3.5.1', preferred: 'transformers' }), { quantized: false, bits: 16 });
+  /* 强制 nanovllm 但 Triton 没装上：还是基线，别起一个注定崩的 worker */
+  assert.deepEqual(aceLmDecision({ triton: null, preferred: 'nanovllm' }), { quantized: false, bits: 16 });
+  assert.ok(TRITON_PROBE.includes('import triton'), '探测就是 import 一次，不加载模型');
+});
+
+test('the backend flags carry the quantized language model only when it was chosen', () => {
+  assert.deepEqual(serviceBackendArgs(), SERVICE_BACKEND_ARGS);
+  const quantized = serviceBackendArgs({ quantized: true, bits: 8 });
+  assert.equal(quantized[quantized.indexOf('--lm-backend') + 1], 'nanovllm');
+  assert.equal(quantized[quantized.indexOf('--bits') + 1], '8');
+  assert.equal(quantized.includes('--precision'), false, '--bits 就是位宽，别同时发两个');
+  const onCpu = serviceBackendArgs({ device: 'cpu', quantized: true, bits: 4 });
+  assert.equal(onCpu[onCpu.indexOf('--lm-device') + 1], 'cpu');
+  assert.equal(onCpu[onCpu.indexOf('--audio-device') + 1], 'cpu');
+  assert.equal(onCpu[onCpu.indexOf('--bits') + 1], '4');
+  /* serviceStartArgs 把选好的后端带进命令行；不传就是基线（老调用点一个字都不用改） */
+  const start = serviceStartArgs('C:\\MX\\ACE-Music-V1-Flash', 'C:\\out', 'C:\\models', 'cuda', { quantized: true, bits: 8 });
+  assert.equal(start[start.indexOf('--lm-backend') + 1], 'nanovllm');
+  assert.equal(start[start.indexOf('--bits') + 1], '8');
+  assert.equal(start[start.length - 1], '--json');
 });
 
 test('the service runs on the device the probe named, and both halves follow it', () => {

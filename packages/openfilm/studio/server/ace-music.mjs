@@ -452,17 +452,95 @@ function mustFolder() {
   return { folder, exe: aceMusicExe(folder) };
 }
 
-/** The backend flags of `serviceStartArgs`, kept apart so a test can say what they are. @type {string[]} */
-export const SERVICE_BACKEND_ARGS = [
-  '--backend', 'pytorch',
-  '--lm-backend', 'transformers',
-  // 2026-12-16 实测：`--precision int8` 只有 vLLM / nanovllm 后端会读，transformers 后端传了也当没看见（`service.log`
-  // 仍然打印 weight_precision: BF16），所以这里不传，免得日志和面板让人以为跑的是 INT8。官方 12 GB 档的 INT8 建议
-  // 在 skills/acemusic/references/service.md:100，但本机两条 INT8 路都走不通：nanovllm 在中文 Windows 上崩在
-  // GBK→UTF-8 的协议解码（0xce），transformers 根本不加载 lm-int8。
-  '--lm-device', 'cuda',
-  '--audio-device', 'cuda',
-];
+/**
+ * 语言模型后端的旗标。`quantized: false` 是 Transformers 基线（BF16，一个 token 一个 token 走通用 cache），
+ * `quantized: true` 是服务自带的 nanovllm（把手写的 Qwen3.5 主干解一步捕成一张图）。
+ *
+ * 2026-12-27 本机实测（RTX 2060 12 GB，30 秒钢琴曲，同一条提示词/种子）：
+ *   transformers BF16   解码 28.6 tok/s   就绪 98.6 s   出歌 50.4 s
+ *   nanovllm BF16       解码 59.8 tok/s   就绪 98.6 s   出歌 32.9 s
+ *   nanovllm INT8       解码 68.9 tok/s   就绪 81.4 s   出歌 34.1 s
+ *   nanovllm INT4       解码 83.3 tok/s   就绪 67.4 s   出歌 31.1 s
+ *
+ * 2026-12-16 那次「nanovllm 在中文 Windows 上崩在 GBK→UTF-8」是误判：真正的原因是运行时 venv 里没有
+ * Triton，worker 一 import 就 exit 1，父进程只看到 GBK 解不开的字节。装上 triton-windows 3.5.1（与 torch 2.9
+ * 同一条 3.5 线）之后 nanovllm 正常，所以 `--precision int8` / `--bits` 现在真的会被读到。
+ * @param {{ device?: 'cuda' | 'cpu' | string, quantized?: boolean, bits?: number }} [options]
+ * @returns {string[]}
+ */
+export function serviceBackendArgs({ device = 'cuda', quantized = false, bits = 8 } = {}) {
+  const lm = quantized ? ['--lm-backend', 'nanovllm', '--bits', String(bits)] : ['--lm-backend', 'transformers'];
+  const where = device === 'cpu' ? ['--lm-device', 'cpu', '--audio-device', 'cpu'] : ['--lm-device', 'cuda', '--audio-device', 'cuda'];
+  return ['--backend', 'pytorch', ...lm, ...where];
+}
+
+/** 没问过 Triton 之前的旗标（Transformers 基线），单测里当基线用。 @type {string[]} */
+export const SERVICE_BACKEND_ARGS = serviceBackendArgs();
+
+/**
+ * 这台电脑的运行时 venv 有没有 Triton：有就能跑 nanovllm。打印一行 `HHAITRITON{版本}`。
+ */
+export const TRITON_PROBE = 'import triton;print("HHAITRITON"+triton.__version__)';
+
+/**
+ * 量化后端怎么定：Triton 在就走 nanovllm，按 `--bits` 现packing（`lm` 目录的 BF16 权重在加载时打包，不另要权重）。
+ * `HHAI_ACE_LM_BACKEND=transformers` 强制回基线，`HHAI_ACE_BITS=4|8|16` 换档。
+ * @param {{ triton?: string | null, preferred?: string, bits?: number }} [said]
+ * @returns {{ quantized: boolean, bits: number }}
+ */
+export function aceLmDecision({ triton = null, preferred = '', bits = 8 } = {}) {
+  const want = String(preferred || '').trim().toLowerCase();
+  if (want === 'transformers') return { quantized: false, bits: 16 };
+  if (!triton) return { quantized: false, bits: 16 };
+  const asked = Number(bits);
+  const width = asked === 4 || asked === 16 ? asked : 8;
+  return { quantized: want === 'nanovllm' || want === '' || want === 'auto', bits: width };
+}
+
+/** 问过就不再问：Triton 不会在两次生成之间自己长出来。 @type {{ quantized: boolean, bits: number } | null} */
+let lmChoice = null;
+
+/** 忘掉 Triton 的探测结果（装上 triton 之后、或单测用）。 */
+export function resetAceLm() {
+  lmChoice = null;
+}
+
+/**
+ * 问一句 venv 里的 Triton（约 1–3 秒），定下这次生成用哪个语言模型后端。
+ * @param {string} folder @returns {Promise<{ quantized: boolean, bits: number }>}
+ */
+export async function aceLmBackend(folder) {
+  if (lmChoice) return lmChoice;
+  const python = aceVenvPython(folder);
+  const forced = process.env.HHAI_ACE_LM_BACKEND || '';
+  const envBits = process.env.HHAI_ACE_BITS || '';
+  let said = null;
+  if (python) {
+    said = await new Promise((done) => {
+      let child;
+      try {
+        child = spawn(python, ['-c', TRITON_PROBE], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch { return done(null); }
+      let out = '';
+      const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } done(null); }, 30_000);
+      timer.unref?.();
+      child.stdout?.setEncoding('utf8');
+      child.stdout?.on('data', (chunk) => { out = `${out}${chunk}`.slice(-2048); });
+      child.once('error', () => { clearTimeout(timer); done(null); });
+      child.once('close', () => {
+        clearTimeout(timer);
+        const line = out.split(/\r?\n/).find((one) => one.startsWith('HHAITRITON'));
+        done(line ? line.slice('HHAITRITON'.length).trim() || 'yes' : null);
+      });
+    });
+  }
+  const choice = aceLmDecision({ triton: said, preferred: forced, bits: envBits ? Number(envBits) : 8 });
+  lmChoice = choice;
+  logLine(choice.quantized
+    ? `语言模型后端：nanovllm INT${choice.bits}（Triton ${said}）`
+    : `语言模型后端：transformers BF16（Triton ${said ? said : '没装上'}${forced === 'transformers' ? '，HHAI_ACE_LM_BACKEND 指定回基线' : ''}）`);
+  return choice;
+}
 
 /**
  * The environment the service is started with: no auto-config (it would rewrite a runtime that may have been built by
@@ -805,8 +883,8 @@ export async function prepareAceRuntime(folder, exe) {
 
 /**
  * The command that starts the service, as the CLI's own words (docs/API.md, `acemusic service start --help`), with the
- * backend this build was measured on: `--backend pytorch --lm-backend transformers` (the vLLM / int8 one needs another
- * 232 MB wheel and is not this round), both halves on the GPU.
+ * backend `serviceBackendArgs` chose: `--lm-backend nanovllm --bits 8` when the runtime has Triton, otherwise the
+ * Transformers baseline. Both halves on the GPU.
  *
  * `--staged` is never passed: on this machine it unloads the LM to reload a worker and that worker dies at once (exit
  * code 5), so the song simply fails. The default streaming path is the one that works.
@@ -815,14 +893,11 @@ export async function prepareAceRuntime(folder, exe) {
  */
 /**
  * @param {string} folder @param {string} outDir @param {string} [models] @param {string | null} [device]
+ * @param {{ quantized?: boolean, bits?: number } | null} [lm]
  */
-export function serviceStartArgs(folder, outDir, models = aceModelsFolder(folder), device = null) {
-  const backend = [...SERVICE_BACKEND_ARGS];
+export function serviceStartArgs(folder, outDir, models = aceModelsFolder(folder), device = null, lm = null) {
   const want = device ?? (process.env.HHAI_ACE_LM_DEVICE === 'cpu' ? 'cpu' : 'cuda');
-  if (want === 'cpu') {
-    backend[backend.indexOf('--lm-device') + 1] = 'cpu';
-    backend[backend.indexOf('--audio-device') + 1] = 'cpu';
-  }
+  const backend = serviceBackendArgs({ device: want, quantized: Boolean(lm?.quantized), bits: lm?.bits ?? 8 });
   return ['service', 'start', '--models', models || join(folder, 'models'), '--out', outDir, ...backend, '--json'];
 }
 
@@ -886,9 +961,10 @@ export function syncSettings(models, out) {
 /**
  * Spawn `acemusic service start` in a process of its own; its words go to Studio's log, and it is waited on by
  * `/api/info` (the command itself returns once the service is ready, and the service keeps running afterwards).
- * @param {string} folder @param {string} exe
+ * @param {string} folder @param {string} exe @param {'cuda' | 'cpu'} [device]
+ * @param {{ quantized?: boolean, bits?: number } | null} [lm] 语言模型后端（`aceLmBackend` 问来的）
  */
-function spawnSidecar(folder, exe, device = 'cuda') {
+function spawnSidecar(folder, exe, device = 'cuda', lm = null) {
   if (own.child) return;
   own.error = null;
   const out = outDir();
@@ -899,7 +975,7 @@ function spawnSidecar(folder, exe, device = 'cuda') {
   try { fd = openSync(join(studioHome(), 'logs', 'ace-music-service.log'), 'a'); } catch { fd = -1; }
   let child;
   try {
-    child = spawn(exe, serviceStartArgs(folder, out, undefined, device), {
+    child = spawn(exe, serviceStartArgs(folder, out, undefined, device, lm), {
       cwd: folder,
       /* a runtime built by hand is not rewritten, and the 12 GB card runs in its low-VRAM profile (SERVICE_ENV) */
       env: { ...inferenceEnv(), ...SERVICE_ENV },
@@ -1000,8 +1076,10 @@ function startAceShared(waitMs) {
           if (device.state !== 'cuda' && String(process.env.HHAI_ACE_DEVICE || '').toLowerCase() !== 'cpu') {
             throw new LocalError(device.code, device.message, device.fix);
           }
+          /* 再问一句运行时里有没有 Triton：有就走 nanovllm 量化解码（本机实测解码 28.6 → 68.9 tok/s），没有就回 BF16 */
+          const lm = device.state === 'cuda' ? await aceLmBackend(folder) : { quantized: false, bits: 16 };
           if (!own.child && !(await aceMusicHealth()).up) {
-            spawnSidecar(folder, exe, device.state === 'cuda' ? 'cuda' : 'cpu');
+            spawnSidecar(folder, exe, device.state === 'cuda' ? 'cuda' : 'cpu', lm);
           }
         }
         if (!(await waitReady(waitMs, prefetch.signal))) {

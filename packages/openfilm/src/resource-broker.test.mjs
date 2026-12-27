@@ -84,6 +84,33 @@ test('heavy 前自动驱逐空闲热模型，正在运行的 active 绝不被驱
   rImg();
 });
 
+test('音乐任务进场不驱逐自己这台引擎的热模型（准备模型才算数），别的引擎照赶', async () => {
+  const evicted = [];
+  const b = createResourceBroker({ totalVramMb: 12 * 1024, log: () => {} });
+  b.registerEvictor('ace', async () => { evicted.push('ace'); });
+  b.registerEvictor('comfy', async () => { evicted.push('comfy'); });
+  b.reportWarm('ace', 9000);
+  b.reportWarm('comfy', 7000);
+  const rMusic = await b.acquire('music');
+  assert.deepEqual(evicted, ['comfy'], 'ACE 的热模型要留着，出图那台才该让位');
+  assert.equal(b.snapshot().warmVramMb, 9000);
+  rMusic();
+  /* 换成出图：这时 ACE 才是「别人」，必须赶下卡 */
+  const rImg = await b.acquire('image');
+  assert.deepEqual(evicted, ['comfy', 'ace']);
+  rImg();
+});
+
+test('准备模型（wake）本身是 light，进场也不该把刚热好的自己赶掉', async () => {
+  const evicted = [];
+  const b = createResourceBroker({ totalVramMb: 12 * 1024, log: () => {} });
+  b.registerEvictor('ace', async () => { evicted.push('ace'); });
+  b.reportWarm('ace', 9000);
+  const rWake = await b.acquire('ace', {}, { priority: 'background' });
+  assert.deepEqual(evicted, [], 'wake 占的是同一台引擎，赶掉等于自废');
+  rWake();
+});
+
 test('release 幂等，重复调用不释放别人的名额', async () => {
   const b = createResourceBroker({ totalVramMb: 12 * 1024 });
   const release = await b.acquire('video');
