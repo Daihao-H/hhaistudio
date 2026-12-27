@@ -121,6 +121,8 @@ test('the two fallback commands are assembled from the CLI’s own words', () =>
      另外三条是国内镜像：换一台电脑第一次用它要把 uv / torch 自己装起来，直连 pypi.org 与 astral.sh 常常不通 */
   assert.deepEqual(SERVICE_ENV, {
     ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1',
+    /* 8 秒试唱是实测拐点：整窗 71.6 s → 44.8 s 就绪，首首仍 34.5 s */
+    ACEMUSIC_WARMUP_SECONDS: '8',
     UV_DEFAULT_INDEX: 'https://pypi.tuna.tsinghua.edu.cn/simple',
     UV_INDEX_URL: 'https://pypi.tuna.tsinghua.edu.cn/simple',
     PIP_INDEX_URL: 'https://pypi.tuna.tsinghua.edu.cn/simple',

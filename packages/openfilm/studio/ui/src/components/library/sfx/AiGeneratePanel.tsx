@@ -628,7 +628,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
           className="mt-2 flex flex-wrap items-center gap-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
           <span className="min-w-0 flex-1">
             {warming
-              ? `${t('aiAudio.wake.busy').replace('{n}', '2')}${waited !== null ? ` · ${waited} s` : ''}`
+              ? `${t('aiAudio.wake.busy').replace('{n}', '1')}${waited !== null ? ` · ${waited} s` : ''}`
               : aceStatus.readiness === 'failed'
                 ? (aceStatus.error || t('aiAudio.wake.failed'))
                 : t('aiAudio.wake.cold')}

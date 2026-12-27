@@ -608,6 +608,12 @@ export async function aceLmBackend(folder) {
  */
 export const SERVICE_ENV = {
   ACEMUSIC_AUTO_CONFIG: '0', ACEMUSIC_LOW_VRAM: '1',
+  /* 预热只试唱 8 秒（厂商默认整窗 30.7 秒）。2026-12-27 实测：整窗预热就绪 71.6 s，
+     8 秒预热 44.8 s，而首首/第二首仍是 34.5 / 34.0 s —— 预热省下的是「按整窗长度出 token」，
+     网络真的跑热、显存分配定下来的那部分没变（再缩到 4 秒只到 45.5 s，已经到底）。
+     这个变量要靠 engine.py 里的 hhai_warmup_seconds() 补丁才生效（patches/ace-warmup.mjs）；
+     厂商运行时被换掉时补丁会丢，变量退化成无操作，不影响正确性。 */
+  ACEMUSIC_WARMUP_SECONDS: process.env.ACEMUSIC_WARMUP_SECONDS ?? '8',
   /* 自举环境（uv → venv → torch）要联网：国内直连 pypi.org 与 astral.sh 常常不通，统一走清华镜像。
      与 MX 里那颗 uv.exe（ACE-Music-V1-Flash\tools\uv.exe）配合，别人的电脑第一次点生成就能自己把环境装起来。 */
   UV_DEFAULT_INDEX: 'https://pypi.tuna.tsinghua.edu.cn/simple',
