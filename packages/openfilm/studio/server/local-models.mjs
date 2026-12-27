@@ -545,6 +545,8 @@ async function generateRoute(req, res) {
       ? { steps: String(Math.min(64, Math.round(stepsNum))) } : {}),
     ...(instrumental ? { instrumental: true } : {}),
     ...(mode !== 'generate' ? { mode } : {}),
+    /* 这一跑的名字：进度条与「机器现在忙不忙」都靠它认（providers/local.mjs 用 args.taskId 登记） */
+    ...(takes('taskId') ? { taskId: task } : {}),
     /* ACE Music 的计划级参数与源歌：校验过的值透传给 checkArgs（数字 → 字符串，先例同上）；
        声明了 flag 的 verb 才带 —— checkArgs 会把未声明的 flag 拒掉，这里守一遍免得白跑 */
     ...(ace && ace.bpm !== null && takes('bpm') ? { bpm: String(ace.bpm) } : {}),

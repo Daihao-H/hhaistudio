@@ -82,7 +82,9 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
     dir: 'assets/audio/sfx', timeoutSec: 900,
     options: { out, prompt, sec: { value: 'seconds', min: 0.5, max: 22 },
       seed: { value: 'n', integer: true }, steps: { value: 'n', min: 1, max: 64, integer: true, default: 8 },
-      mode: { value: 'mode', choices: ['generate', 'clone'] }, source: { value: 'path', path: 'speech' } },
+      mode: { value: 'mode', choices: ['generate', 'clone'] }, source: { value: 'path', path: 'speech' },
+      /* 这一跑的名字：进度（transcribe-progress 同款）与「机器现在忙不忙」靠它认（/api/local-models/busy） */
+      taskId: { value: 'text' } },
   },
   clon: {
     help: `A voice made from a sample of one (${SAMPLE_RULES.minSeconds} to ${SAMPLE_RULES.maxSeconds} seconds of a clean voice): the sample is kept in the person's own voice library, and a copy of it lands in the project. Returns the voice's id, so it can be spoken with (tts --voice). --text is what the engine says while preparing the voice (a neutral line when not given).`,
@@ -109,7 +111,9 @@ export const VERBS = /** @type {Record<string, VerbSpec>} */ ({
       'keep-seconds': { value: 'seconds', min: 1, max: 600 },
       lyrics: { value: 'text' }, style: { value: 'tag' },
       title: { value: 'text' }, instrumental: {}, seed: { value: 'n', integer: true }, steps: { value: 'n', min: 1, max: 64, integer: true, default: 8 },
-      mode: { value: 'mode', choices: ['generate', 'clone', 'continue', 'style'] }, source: { value: 'path', path: 'speech' } },
+      mode: { value: 'mode', choices: ['generate', 'clone', 'continue', 'style'] }, source: { value: 'path', path: 'speech' },
+      /* 同上：音乐这一跑的名字，进度与 /api/local-models/busy 靠它 */
+      taskId: { value: 'text' } },
   },
   asr: {
     help: 'Transcribe a recording in the project. Returns a preview of the text and its transcript: a WebVTT of the whole text in pause-separated cues, each labeled with the pause before it; cut only in pauses of 0.12 s or more. What is transcribed already is not done again (--force redoes a recording; synthesized speech never needs it).',

@@ -720,7 +720,14 @@ export default {
         if (mode && mode !== 'generate') extra.mode = mode;
         if (source) extra.refs = [{ role: 'source_audio', file: join(ctx.root, source) }];
         const more = Object.values(extra).some((v) => v !== undefined) ? [JSON.stringify(extra)] : [];
-        await runLocal([verb, model.id, prompt, sec === null ? '' : String(sec), out, ...more], ctx.signal);
+        /* 这一跑的名字：进度条（transcribe-progress 同款）与「机器现在忙不忙」（/api/local-models/busy）靠它认 */
+        const taskId = typeof args.taskId === 'string' ? args.taskId : '';
+        beginTask(taskId, 'analyse');
+        try {
+          await runLocal([verb, model.id, prompt, sec === null ? '' : String(sec), out, ...more], ctx.signal);
+        } finally {
+          endTask(taskId);
+        }
         const bytes = new Uint8Array(await readFile(out));
         /* what it plays is what the file says, not what was asked for */
         const dur = wavSeconds(bytes) ?? (sec === null ? null : round(sec));
