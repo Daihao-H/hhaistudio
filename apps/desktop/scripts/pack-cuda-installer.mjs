@@ -44,8 +44,8 @@ const arch = String(said['arch-dir'] ?? archDirOf(gpuArch));
 const outDir = resolve(desktop, String(said.out ?? 'dist-cuda'));
 const version = String(said.version ?? JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8')).version);
 
-if (!said.source || !existsSync(join(source, 'audiocpp_cli.exe')) || !existsSync(join(source, 'ggml-cuda.dll'))) {
-  console.error('usage: --source <engine folder with audiocpp_cli.exe and ggml-cuda.dll> [--gpu-arch 8.6] [--version 0.6.0] [--out dist-cuda]');
+if (!said.source || !existsSync(join(source, 'audiocpp_cli.exe')) || !existsSync(join(source, 'audiocpp_server.exe')) || !existsSync(join(source, 'ggml-cuda.dll'))) {
+  console.error('usage: --source <engine folder with audiocpp_cli.exe, audiocpp_server.exe and ggml-cuda.dll> [--gpu-arch 8.6] [--version 0.6.0] [--out dist-cuda]');
   process.exit(2);
 }
 

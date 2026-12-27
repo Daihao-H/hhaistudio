@@ -47,7 +47,7 @@ if (!source || !existsSync(source)) {
   console.error('usage: --source <engine folder with audiocpp_cli.exe and ggml-cuda.dll> --gpu-arch <8.6> [--name] [--out] [--manifest] [--base-url]');
   process.exit(2);
 }
-for (const required of ['audiocpp_cli.exe', 'ggml-cuda.dll']) {
+for (const required of ['audiocpp_cli.exe', 'audiocpp_server.exe', 'ggml-cuda.dll']) {
   if (!existsSync(join(source, required))) {
     console.error(`${source} has no ${required}: a CUDA package must carry the CUDA engine build.`);
     process.exit(2);
