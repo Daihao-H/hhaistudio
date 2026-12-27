@@ -18,7 +18,7 @@ import type { ClipSpan } from '@/lib/film-shape';
 import type { Anchor, Sound } from './player';
 import { heldNext, left, reloaded, shownAfter, shownOf, updateKeys, zoomedPageScale, pageScaleFor, type Frame } from './preview-frames';
 import { playbackPressure } from '@/lib/playback-pressure';
-import { setPlaybackPressure, setPreviewDegraded, usePreviewPrefs, usePreviewResolution } from '@/lib/preview-prefs';
+import { setGenerationBusy, setPlaybackPressure, setPreviewDegraded, usePreviewPrefs, usePreviewResolution } from '@/lib/preview-prefs';
 import { chromiumBased } from '@/lib/browser';
 import { PictureZoom } from '@/lib/viewer-zoom';
 
@@ -215,6 +215,32 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
     ask();
     window.addEventListener(PREFS_EVENT, ask);
     return () => { alive = false; clearPressure(); window.removeEventListener(PREFS_EVENT, ask); };
+  }, []);
+
+  /*
+   * 此刻机器上是不是在出图/出歌/转写（`/api/local-models/busy`）：在忙时预览让出像素（lib/preview-prefs 的 generationBusy），
+   * 拖时间轴才不跟生成抢 GPU 与磁盘。只在预算允许自动降级（`adaptive`）且页面可见时问，页面藏起来就停，
+   * 免得后台页面跟着轮询；卸载时复位，不留一个「一直很忙」的假象。
+   */
+  useEffect(() => {
+    let alive = true;
+    let timer: number | null = null;
+    const ask = () => {
+      if (!alive || !adaptive.current || document.visibilityState === 'hidden') return;
+      void api.localModelsBusy()
+        .then((report) => { if (alive) setGenerationBusy(Array.isArray(report?.active) && report.active.length > 0); })
+        .catch(() => { /* 服务没起来：按不忙算 */ });
+    };
+    const tick = () => { ask(); if (alive) timer = window.setTimeout(tick, 3000); };
+    tick();
+    const onVisible = () => { if (document.visibilityState === 'visible') ask(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      alive = false;
+      if (timer != null) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      setGenerationBusy(false);
+    };
   }, []);
 
   const post = (key: number | undefined, message: object) => {

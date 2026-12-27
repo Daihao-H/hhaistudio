@@ -46,6 +46,8 @@ let current: PreviewPrefs | null = null;
 let resolution: PreviewResolution | null = null;
 /** What the server last said of the preview's budget: tight enough to draw at half. */
 let serverDegraded = false;
+/** 此刻机器上正在出图/出歌/转写（/api/local-models/busy）：预览让出像素，拖时间轴才不跟生成抢。 */
+let generationBusy = false;
 let pressureLevel=0;
 export function setPlaybackPressure(level:number) {
   if (pressureLevel===level) return;
@@ -116,12 +118,22 @@ export function setPreviewDegraded(degraded: boolean): void {
 }
 
 /**
+ * Tell the preview whether something is being generated on this machine right now (出图/出歌/转写/抠像).
+ * It is the same kind of default as the budget's: the person's own pick still wins.
+ */
+export function setGenerationBusy(on: boolean): void {
+  if (generationBusy === on) return;
+  generationBusy = on;
+  for (const fn of listeners) fn();
+}
+
+/**
  * The level the preview draws at now: the server's half when the budget is tight and the person has not picked one,
  * else the person's own level (the whole picture until it is changed).
  */
 export function readPreviewResolution(): PreviewResolution {
   if (chosenByPerson()) return storedResolution();
-  const base=serverDegraded ? DEGRADED_RESOLUTION : storedResolution();
+  const base=serverDegraded || generationBusy ? DEGRADED_RESOLUTION : storedResolution();
   return previewResolutionOf(base/(2**pressureLevel));
 }
 

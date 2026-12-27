@@ -68,7 +68,7 @@ import { dubScriptRoute } from './dub-script.mjs';
 import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
 import { seedvcRoute, dispose as disposeSeedvc } from './seedvc.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
-import { aceMusicRoute, aceMusicHealth, releaseAceLease, dispose as disposeAceMusic } from './ace-music.mjs';
+import { aceMusicRoute, aceMusicHealth, releaseAceLease, resetAceLm, stopAceMusic, dispose as disposeAceMusic } from './ace-music.mjs';
 import { setAceMusicProbe } from '../../src/local-engines.mjs';
 import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram, startMoss } from './moss.mjs';
 import { engineScanRoute } from './engine-scan.mjs';
@@ -761,7 +761,15 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
           }
           merged = patch;
         } catch { merged = patch; }
-        return json(res, 200, writePrefs(merged));
+        const before = readPrefs();
+        const saved = writePrefs(merged);
+        /* 语言模型位宽换了：上一次问到的 Triton/位宽结论作废，正在跑的服务停掉，下次「准备模型」按新位宽起
+           （INT8 ↔ INT4 只在加载时生效，换个档不重启就等于没换） */
+        if (saved.aceBits !== before.aceBits) {
+          resetAceLm();
+          void stopAceMusic().catch(() => { /* 没在跑就是没在跑 */ });
+        }
+        return json(res, 200, saved);
       }
     }
     /* where new projects go (src/locations.mjs): the folder, its default, and its disk's free space; a POST opens it

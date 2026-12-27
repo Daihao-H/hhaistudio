@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { basename, extname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { modelEntry, modelOn, modelReady } from '../../../src/local-models.mjs';
+import { familyWeights } from '../../../src/local-weights.mjs';
 import { voiceModels } from '../../../src/local-engines.mjs';
 import { saveVoice, voiceSamplePath } from '../../../src/local-voices.mjs';
 import { ffmpeg } from '../../../src/shared.mjs';
@@ -219,6 +220,13 @@ function usable() {
     /* ACE Music V1 Flash is a service beside Studio (ace-music.mjs): offered while its folder is here; readiness is
        waited for at run time (it starts itself), so a cold service is still a model the person can pick */
     if (m.id === ACE_MUSIC_ID) return aceMusicFound();
+    /* 音效/音乐走 audio.cpp 的家族权重：盘上有这个家族的权重就能跑，不再要求它在 local-models.json 里有一条
+       —— stable-audio / ace-step 这类「引擎自己认文件」的模型从不进那份清单（权重在模型根里时 externalModels
+       也不认领），旧判据因此把装好的音效模型判成「没装」，音效面板一律「No local model for sfx」。 */
+    if (verb === 'sfx' || verb === 'music') {
+      const entry = modelEntry(m.id);
+      return entry ? modelReady(entry) && modelOn(entry) : Boolean(familyWeights(familyOf(m.id)));
+    }
     const entry = modelEntry(m.id);
     return entry && modelReady(entry) && modelOn(entry);
   })]));

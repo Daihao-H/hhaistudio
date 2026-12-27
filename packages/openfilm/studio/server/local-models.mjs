@@ -49,7 +49,8 @@ import { inside } from './files.mjs';
 import { saveFile } from './saved.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { cutoutProgress } from '../../src/cutout-progress.mjs';
-import { taskProgress } from '../../src/task-progress.mjs';
+import { activeTasks, taskProgress } from '../../src/task-progress.mjs';
+import { mossActive } from './moss.mjs';
 import { logRun } from '../../src/local-log.mjs';
 import { voiceModels } from '../../src/local-engines.mjs';
 import { selfCheck } from './selfcheck.mjs';
@@ -1372,6 +1373,10 @@ export async function localModelsRoute(req, res, parts) {
   if (parts.length === 1 && parts[0] === 'selfcheck' && req.method === 'GET') {
     const refresh = new URL(req.url ?? '', 'http://studio').searchParams.get('refresh') === '1';
     return json(res, 200, await selfCheck({ refresh }));
+  }
+  /* 此刻机器上有没有活：预览据此让出像素（出图/出歌/转写时少画一些，拖时间轴才不卡） */
+  if (parts.length === 1 && parts[0] === 'busy' && req.method === 'GET') {
+    return json(res, 200, { active: [...activeTasks(), ...mossActive()] });
   }
   /* before a model is looked for by its id: `generate` is not one */
   if (parts.length === 1 && parts[0] === 'generate' && req.method === 'POST') return generateRoute(req, res);

@@ -619,6 +619,8 @@ export interface StudioPrefs {
   perfManual?: Record<string, number | boolean | string> | null;
   /** 性能预算偏紧时是否允许预览自动降级（代理 540p + 1/2 分辨率；src/preview-budget.mjs）；默认 true */
   previewAutoDegrade?: boolean;
+  /** ACE Music 语言模型的量化位宽：8 = INT8（默认，音质优先），4 = INT4（更快，音质略降）；下一次「准备模型」加载时生效 */
+  aceBits?: 4 | 8;
   /** the AI page's own state, the same for every project: whether it is open, and the page it was left on */
   aiWorkspace?: { open: boolean; lastPage?: string } | null;
   /** the AI page's settings: the netdisk link for models it cannot fetch, the thumbnail cache's size, the node index sources (empty: offline, only what is installed here) */
@@ -782,6 +784,8 @@ export const api = {
   /** 指定它的目录（校验 server.py 与 start_server.bat） */
   indexttsSetFolder: (path: string) => call<IndexTtsStatus>('local-indextts/folder', { method: 'PUT', json: { path } }),
   /** ACE Music V1 Flash（本机服务，server/ace-music.mjs）：它在哪、是否运行/就绪、端口 */
+  /** 此刻机器上正在出图/出歌/转写（预览据此让出像素；空数组就是闲） */
+  localModelsBusy: () => call<{ active: { taskId: string; phase: string; pct: number }[] }>('local-models/busy'),
   aceMusicStatus: () => call<AceMusicStatus>('ace-music/status'),
   /* 提前热：冷着且卡空着就后台起（action='start'，不等它）；已在跑/刚热过则 action='none' 并给出 reason */
   aceMusicPrepare: () => call<{ accepted: boolean; action?: 'wake' | 'start' | 'none'; reason?: string }>('ace-music/prepare', { method: 'POST', json: {} }),
@@ -882,7 +886,7 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
   revealProject: (id: string) => call<object>(`projects/${encodeURIComponent(id)}/reveal`, { method: 'POST', json: {} }),
   /** one of them in the system's file manager */
   openLocation: (which: keyof StudioLocations) => call<{ ok: true }>(`locations/${which}`, { method: 'POST', json: {} }),
-  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossWarmOnLaunch?: boolean; mossStayLaunched?: boolean; telaModelsDir?: string | null; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; reserveVram?: boolean; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
+  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossWarmOnLaunch?: boolean; mossStayLaunched?: boolean; telaModelsDir?: string | null; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; reserveVram?: boolean; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aceBits?: 4 | 8; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
     window.dispatchEvent(new Event(PREFS_EVENT));
     return prefs;
   }),

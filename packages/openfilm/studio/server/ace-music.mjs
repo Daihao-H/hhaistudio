@@ -568,7 +568,9 @@ export async function aceLmBackend(folder) {
   if (lmChoice) return lmChoice;
   const python = aceVenvPython(folder);
   const forced = process.env.HHAI_ACE_LM_BACKEND || '';
+  /* 位宽：环境变量（一行覆盖一台机器）优先，其次是设置页的「语言模型精度」（prefs.aceBits，默认 INT8） */
   const envBits = process.env.HHAI_ACE_BITS || '';
+  const setBits = Number(readPrefs().aceBits) === 4 ? 4 : 8;
   let said = null;
   if (python) {
     said = await new Promise((done) => {
@@ -589,7 +591,7 @@ export async function aceLmBackend(folder) {
       });
     });
   }
-  const choice = aceLmDecision({ triton: said, preferred: forced, bits: envBits ? Number(envBits) : 8 });
+  const choice = aceLmDecision({ triton: said, preferred: forced, bits: envBits ? Number(envBits) : setBits });
   lmChoice = choice;
   logLine(choice.quantized
     ? `语言模型后端：nanovllm INT${choice.bits}（Triton ${said}）`

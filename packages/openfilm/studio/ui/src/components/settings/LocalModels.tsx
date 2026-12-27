@@ -18,7 +18,7 @@ import { FOLDER_KINDS, LOCAL_KINDS, sizeText, useLocalModelFolders, type FolderA
 import { useProviders } from '@/lib/providers';
 import { safeExternalUrl } from '@/lib/upstream-links';
 import { Card } from './ProvidersSection';
-import { SettingsButton, SettingsSwitch, settingsError } from './ui';
+import { SettingsButton, SettingsSegmented, SettingsSwitch, settingsError } from './ui';
 import { LibraryImport } from './LibraryImport';
 import { ModelFolderSection } from './ModelFolderSection';
 
@@ -394,6 +394,19 @@ function AceMusicRow() {
     catch (e) { setProblem(e instanceof Error && e.message ? e.message : String(e)); }
     finally { setWaking(false); }
   };
+  /* 语言模型的量化位宽（prefs.aceBits）：INT8 是默认（音质优先），INT4 出歌快些但音质略降。
+     位宽只在加载时定，所以改档时服务端会把正在跑的服务停掉，下次「准备模型」按新位宽起。 */
+  const [bits, setBits] = React.useState<4 | 8>(8);
+  React.useEffect(() => {
+    void api.prefs().then((p) => setBits(p.aceBits === 4 ? 4 : 8)).catch(() => { /* 读不到就按默认 INT8 显示 */ });
+  }, []);
+  const changeBits = async (value: string) => {
+    const want: 4 | 8 = value === '4' ? 4 : 8;
+    if (want === bits) return;
+    setBits(want); setProblem(null);
+    try { await api.setPrefs({ aceBits: want }); await read(); }
+    catch (e) { setBits(want === 4 ? 8 : 4); setProblem(e instanceof Error && e.message ? e.message : String(e)); }
+  };
   const scan = useEngineScan('ace', status?.folder);
   const adopt = async (folder: string) => {
     setBusy('folder'); setProblem(null);
@@ -431,6 +444,14 @@ function AceMusicRow() {
           {status ? <span className="shrink-0">{t('settings.local.aceMusic.port').replace('{port}', String(status.port))}</span> : null}
         </div>
         <div className="mt-1 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.aceMusic.license')}</div>
+        {/* 语言模型位宽（prefs.aceBits）：换档要重新加载，所以下面会看到服务被停掉、再点「准备模型」 */}
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-[var(--text-faint)]">
+          <span className="shrink-0">{t('settings.local.aceMusic.bits')}</span>
+          <SettingsSegmented label={t('settings.local.aceMusic.bits')} value={bits === 4 ? '4' : '8'}
+            options={[{ value: '8', label: 'INT8' }, { value: '4', label: 'INT4' }]}
+            onChange={(v) => void changeBits(v)} />
+          <span className="min-w-0 text-[12px] leading-relaxed">{t('settings.local.aceMusic.bitsNote')}</span>
+        </div>
         {/* 还没就绪时把「为什么慢」说清楚：首次启动是联网自举，不是卡住了 */}
         {status && !status.ready ? <div className="mt-0.5 text-[13px] leading-relaxed text-[var(--text-faint)]">{t('settings.local.aceMusic.bootstrap')}</div> : null}
         {status?.message && state !== 'ready' ? <p className="mt-1 text-[13px] leading-relaxed text-[var(--text-muted)]">{status.message}</p> : null}

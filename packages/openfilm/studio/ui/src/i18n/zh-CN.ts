@@ -3979,7 +3979,9 @@ export const zhCN: Words = {
         noFolder: '没有找到 ACE Music 目录',
         port: '端口 {port}',
         bootstrap: '首次启动要联网自举 Python 与 torch（约 2.2 GB），需要几分钟。',
-        license: '权重：ACE Music v1 Flash 社区许可（年收入超 50 万美元须书面告知）；代码 Apache-2.0；对外托管音乐生成服务须另行许可。',
+    license: '权重：ACE Music v1 Flash 社区许可（年收入超 50 万美元须书面告知）；代码 Apache-2.0；对外托管音乐生成服务须另行许可。',
+    bits: '语言模型精度',
+    bitsNote: 'INT8 默认、音质优先；INT4 出歌更快、音质略降。换档会重启服务，点「准备模型」重新加载后生效。',
       },
       sheetsage2: {
         name: 'SheetSage2（复刻转谱）',

@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { videoStepsFor, ideogramStepsFor, MAX_IDEOGRAM_STEPS } from './local.mjs';
 
 test('the local H3 tiers use the same 8 sampling steps; speed comes from size and frames', () => {
@@ -45,4 +48,22 @@ test('HHAI_IDEOGRAM_STEPS overrides the default but never an explicit count', ()
   assert.equal(ideogramStepsFor(undefined, undefined, '0'), 8, 'zero is not a usable setting: the default stands');
   assert.equal(ideogramStepsFor(undefined, undefined, 'abc'), 8, 'garbage in the environment is ignored');
   assert.equal(ideogramStepsFor(undefined, undefined, ''), 8, 'an empty variable is not a setting');
+});
+
+/* 2026-12-27：音效模型（stable-audio）从不进 local-models.json，权重在模型根里时 externalModels 也不认领，
+   旧判据「必须有条目 + 条目 ready + 条目 on」于是把装好的音效判成没装，音效面板一律 No local model for sfx。
+   现在音效/音乐只听盘上有没有这个家族的权重 —— 这条用例把「有条目才可用」的判据锁死。 */
+test('audio models are offered from the weights on disk, not only from the library catalogue', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hhai-sfx-weights-'));
+  writeFileSync(join(dir, 'stable-audio-3-small-sfx-q8_0.gguf'), Buffer.alloc(64));
+  const before = process.env.HHAI_SFX_WEIGHTS;
+  process.env.HHAI_SFX_WEIGHTS = dir;
+  try {
+    /* 模块加载时就跑 usable()：换一个 query 让 node 重新求值一次，读到刚设的权重目录 */
+    const local = (await import(`./local.mjs?weights=${Date.now()}`)).default;
+    assert.ok(local.models.sfx?.some((m) => m.id === 'stable-audio-3-small-sfx'),
+      'weights on this computer are enough: no catalogue entry is needed');
+  } finally {
+    if (before === undefined) delete process.env.HHAI_SFX_WEIGHTS; else process.env.HHAI_SFX_WEIGHTS = before;
+  }
 });

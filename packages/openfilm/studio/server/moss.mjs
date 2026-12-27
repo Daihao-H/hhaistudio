@@ -1060,6 +1060,23 @@ async function probeHistory(port, id) {
 /** Where a picture is. @param {string} taskId */
 export const mossRun = (taskId) => runs.get(taskId) ?? null;
 
+/**
+ * 还在跑的生图/生视频任务：预览据此让出像素。
+ * 已经落定（done/failed/cancelled…）的任务虽然还留在 `runs` 里给界面收尾，但不算忙。
+ * @returns {{ taskId: string, phase: 'analyse', pct: number }[]}
+ */
+export function mossActive() {
+  const settled = new Set(['done', 'failed', 'cancelled', 'canceled', 'error', 'timeout', 'stale', 'idle']);
+  const out = [];
+  for (const [taskId, run] of runs) {
+    const state = typeof run?.state === 'string' ? run.state : '';
+    if (state && !settled.has(state)) {
+      out.push({ taskId, phase: /** @type {'analyse'} */ ('analyse'), pct: Math.round(Number(run.pct ?? run.percent ?? 0) || 0) });
+    }
+  }
+  return out;
+}
+
 /* ---------------------------------------------------------------------------------------------------------------
  * Keeping the model warm, and letting the video memory go when nothing is being made.
  * ------------------------------------------------------------------------------------------------------------- */

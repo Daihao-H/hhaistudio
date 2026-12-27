@@ -3978,6 +3978,8 @@ export const en = {
         port: 'Port {port}',
         bootstrap: 'The first start fetches Python and torch over the network (about 2.2 GB) and takes several minutes.',
         license: 'Weights: ACE Music v1 Flash Community License (a business over $500k a year must tell them in writing); code: Apache-2.0; hosting music generation as a service needs separate permission.',
+    bits: 'Language model precision',
+    bitsNote: 'INT8 is the default and keeps the better audio; INT4 makes songs faster with a slight loss in quality. Switching restarts the service - it takes effect after you prepare the model again.',
       },
       sheetsage2: {
         name: 'SheetSage2 (the cover transcriber)',
