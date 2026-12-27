@@ -122,6 +122,16 @@ test('准备模型：未就绪才显示一条 + 按钮（Q6 不自动弹），�
   assert.match(panel, /aceStatus\?\.ready \? \([\s\S]{0,120}t\('aiAudio\.wake\.ready'\)/);
   /* api 封装真的在 */
   assert.match(api, /aceMusicWake: \(\) => call<\{ ok: boolean; readiness: string; ms: number \}>\('ace-music\/wake'/);
+  /* 重新打开面板时服务端已经在预热：文案不能退回「还没启动」，要能取消这次准备 */
+  assert.match(panel, /const serverWarming = ace === true && \(aceStatus\?\.readiness === 'warming' \|\| aceStatus\?\.loading === true\)/);
+  assert.match(panel, /const warming = waking !== null \|\| serverWarming/);
+  assert.match(panel, /data-wake-cancel=""/);
+  assert.match(panel, /await api\.aceMusicStop\(\)/);
+  assert.match(zh, /wake\.cancelled|cancel: '取消准备'/);
+  /* 模型清单还没读到（models 仍是 null）时不给点生成：否则会发成清单里的兜底模型，后端必拒 */
+  assert.match(panel, /const readingModels = models === null/);
+  assert.match(panel, /disabled=\{!root \|\| readingModels \|\| absent/);
+  assert.match(panel, /data-ai-audio-reading-models=""/);
 });
 
 test('api.ts 的四个新端点封装都在，形状与 §6.5 一致', () => {

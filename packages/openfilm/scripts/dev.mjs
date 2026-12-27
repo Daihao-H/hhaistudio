@@ -11,7 +11,8 @@
  * agent to try your changes with.
  */
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,18 +105,48 @@ run([join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '--watch', '
 /* Studio, started again when its code changes (pages open on it reconnect by themselves) */
 let server = run(['studio/server/main.mjs']);
 let timer = /** @type {NodeJS.Timeout | undefined} */ (undefined);
-const restart = (/** @type {string | null} */ file) => {
-  if (!file || /\.test\.|\.d\.mts$/.test(file)) return;
+/** @type {string | null} */ let pending = null;
+/* fs.watch on Windows also fires for plain reads and attribute touches, so a `Get-Item`, a virus scan or a backup
+   pass used to print "changed: restarting Studio" and kill a running job for a file nobody edited. Only a real
+   content change may restart: every file keeps a sha1 of what Studio was started with, and a change means the bytes
+   differ. The first sighting of a path (startup prime) only records it. */
+const prints = new Map();
+const digestOf = (/** @type {string} */ abs) => {
+  try { return createHash('sha1').update(readFileSync(abs)).digest('hex'); }
+  catch { return null; } // gone, or still being written: next event decides
+};
+const prime = (/** @type {string} */ abs) => {
+  let entries;
+  try { entries = readdirSync(abs, { withFileTypes: true }); } catch { return; }
+  for (const one of entries) {
+    const child = join(abs, one.name);
+    if (one.isDirectory()) { if (one.name !== 'node_modules') prime(child); continue; }
+    const sha = digestOf(child);
+    if (sha) prints.set(child, sha);
+  }
+};
+for (const dir of ['studio/server', 'src']) prime(join(ROOT, dir));
+const restart = (/** @type {string | null} */ abs, /** @type {string} */ label) => {
+  if (!abs || /\.test\.|\.d\.mts$/.test(label)) return;
+  const sha = digestOf(abs);
+  if (sha === null) return; // 删了或正写到一半：不是一次可以重启的内容变更
+  const seen = prints.has(abs);
+  if (seen && prints.get(abs) === sha) return; // 只是被读/改了时间戳，内容没动
+  prints.set(abs, sha);
+  if (!seen) return; // 第一次见到它：只记指纹（启动时已被 prime 收过，这里是新出现的文件）
+  pending = label;
   clearTimeout(timer);
   timer = setTimeout(() => {
-    console.log(`\n${file} changed: restarting Studio`);
+    console.log(`\n${pending} changed: restarting Studio`);
     const old = server;
     /* one that stopped by itself (an error on load) is simply started again */
     if (old.exitCode != null || old.signalCode != null) server = run(['studio/server/main.mjs']);
     else { old.once('exit', () => { server = run(['studio/server/main.mjs']); }); old.kill(); }
-  }, 200);
+  }, 300);
 };
-for (const dir of ['studio/server', 'src']) watch(join(ROOT, dir), { recursive: true }, (_, file) => restart(file && `${dir}/${file}`));
+for (const dir of ['studio/server', 'src']) {
+  watch(join(ROOT, dir), { recursive: true }, (_, file) => restart(file && join(ROOT, dir, file), file && `${dir}/${file}`));
+}
 
 /* once Studio says where it listens (run.json), open the sample in it */
 const runFile = join(env.OPENFILM_HOME, 'run.json');

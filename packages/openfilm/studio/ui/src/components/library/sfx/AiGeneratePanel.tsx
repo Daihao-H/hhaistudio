@@ -147,6 +147,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
   /* 准备模型（Q6 不自动弹）：ACE 的就绪状态每 3 秒问一次；点「现在准备」才去预热，预热中按钮禁用 */
   const [aceStatus, setAceStatus] = React.useState<AceMusicStatus | null>(null);
   const [waking, setWaking] = React.useState<number | null>(null);
+  const [stoppingWake, setStoppingWake] = React.useState(false);
   const [wakeClock, setWakeClock] = React.useState(() => Date.now());
   /* whether the files these runs made are still there: one that was deleted is not offered */
   const present = useMediaPresence(projectId, [
@@ -302,6 +303,13 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
   const needsStyle = yue2 && !style.trim();
   /* the server answered, and has no model of this kind: say where it is set up instead of hiding the panel */
   const absent = models !== null && found.length === 0;
+  /* 清单还没读到（models 为 null）：这时的 chosen 只是内部兜底 id（ACE-Step），拿去生成必被后端拒。
+     真机上 providers 要 17 s、local-models 要 8 s，所以这段时间不给点生成，也不冒充「已选好」。 */
+  const readingModels = models === null;
+  /* 服务端说「正在预热」也算在准备：重新打开面板不能退回「还没启动」——那是假信息，用户会以为点击没反应 */
+  const serverWarming = ace === true && (aceStatus?.readiness === 'warming' || aceStatus?.loading === true);
+  const warming = waking !== null || serverWarming;
+  const waited = waking !== null ? Math.floor(Math.max(0, (wakeClock - waking) / 1000)) : null;
 
   /* 运行中每 2s 问一次状态：拿剩余时间、拿结果、或拿失败；问不到就下次再问（运行本身不依赖这个请求） */
   React.useEffect(() => {
@@ -424,12 +432,14 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
     }, 900);
     return () => window.clearTimeout(timer);
   }, [musicEdit,ace,busy,waking,aceStatus?.running,aceStatus?.readiness]);
-  /* 预热中每半秒走一下表：显示「已等 N 秒」这种真实信息，不编进度条（X11） */
+  /* 预热中每半秒走一下表：显示「已等 N 秒」这种真实信息，不编进度条（X11）；
+     自己点的用真实起点，别处已经预热着的只显示「正在准备…首次约 7 分钟」，不编一个从零开始的秒数 */
   React.useEffect(() => {
-    if (waking === null) return undefined;
+    if (!warming) return undefined;
+    setWakeClock(Date.now());
     const timer = window.setInterval(() => setWakeClock(Date.now()), 500);
     return () => window.clearInterval(timer);
-  }, [waking]);
+  }, [warming]);
   /** 现在准备：预热完成才回答（首次约 7 分钟）；失败的原因由状态轮询如实显示，按钮随即可用。 */
   const wakeNow = async () => {
     if (waking !== null) return;
@@ -437,6 +447,13 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
     setWakeClock(Date.now());
     try { await api.aceMusicWake(); } catch { /* 状态轮询会显示真实原因 */ }
     finally { setWaking(null); }
+  };
+  /** 取消这次准备：请服务端把服务停掉、把卡还回去；就绪状态轮询会看到它回到 cold */
+  const stopWarming = async () => {
+    if (stoppingWake) return;
+    setStoppingWake(true);
+    try { await api.aceMusicStop(); } catch { /* 状态轮询会显示真实结果 */ }
+    finally { setStoppingWake(false); setWaking(null); }
   };
 
   /* 计划级参数与「留乐谱」：填了才发（X6 —— 不填 = 引擎自己定，保持「同 seed 同参数 = 同一首歌」的可复现性）；
@@ -454,7 +471,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
 
   /** 一次点击 → N 个执行单元：每条一个队列 job、一个服务端 task、一行结果；一条失败不拖累其余。 */
   const generateMusic = () => {
-    if (!music || busy || submitting.current || !root || !style.trim()) return;
+    if (!music || busy || submitting.current || !root || !style.trim() || readingModels) return;
     const instrumental = vocalMode === 'instrumental';
     const asked = instrumental ? style.trim() : (lyrics.trim() || style.trim());
     if (!asked) return;
@@ -524,7 +541,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
        tells the engine to run without vocals. */
     const instrumental = verb === 'music' && vocalMode === 'instrumental';
     const asked = verb === 'music' ? (instrumental ? style.trim() : (lyrics.trim() || style.trim())) : prompt.trim();
-    if (!asked || !root || busy || submitting.current || (verb === 'music' && !style.trim())) return;
+    if (!asked || !root || busy || readingModels || submitting.current || (verb === 'music' && !style.trim())) return;
     submitting.current = true;
     const at = Date.now();
     const task = `r${at.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -595,16 +612,29 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
         </div>
       </div>
 
-      {/* 准备模型（Q6 不自动弹）：只在 ACE 未就绪时摆一条静态提示 + 按钮；预热中按钮禁用、只说真实等待时间（X11） */}
+      {/* 准备模型（Q6 不自动弹）：只在 ACE 未就绪时摆一条静态提示 + 按钮。三态都是真的：
+          预热中（不管是谁点的）只说正在准备与已等多少秒、可取消；加载失败说失败；其余才是「还没启动」 */}
       {ace && aceStatus && !aceStatus.ready ? (
-        <div data-wake-block="" className="mt-2 flex flex-wrap items-center gap-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
-          <span data-wake-state={waking !== null ? 'waking' : 'cold'} className="min-w-0 flex-1">
-            {waking !== null ? `${t('aiAudio.wake.busy').replace('{n}', '7')} · ${Math.floor(Math.max(0, (wakeClock - waking) / 1000))} s` : t('aiAudio.wake.cold')}
+        <div data-wake-block="" data-wake-state={warming ? 'warming' : aceStatus.readiness === 'failed' ? 'failed' : 'cold'}
+          className="mt-2 flex flex-wrap items-center gap-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
+          <span className="min-w-0 flex-1">
+            {warming
+              ? `${t('aiAudio.wake.busy').replace('{n}', '7')}${waited !== null ? ` · ${waited} s` : ''}`
+              : aceStatus.readiness === 'failed'
+                ? (aceStatus.error || t('aiAudio.wake.failed'))
+                : t('aiAudio.wake.cold')}
           </span>
-          <button type="button" data-wake-prepare="" onClick={() => void wakeNow()} disabled={waking !== null}
-            className="shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-50">
-            {t('aiAudio.wake.label')}
-          </button>
+          {warming ? (
+            <button type="button" data-wake-cancel="" onClick={() => void stopWarming()} disabled={stoppingWake}
+              className="shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-50">
+              {t('aiAudio.wake.cancel')}
+            </button>
+          ) : (
+            <button type="button" data-wake-prepare="" onClick={() => void wakeNow()} disabled={waking !== null}
+              className="shrink-0 rounded-[6px] border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] disabled:cursor-default disabled:opacity-50">
+              {t('aiAudio.wake.label')}
+            </button>
+          )}
         </div>
       ) : null}
       {ace && aceStatus?.ready ? (
@@ -785,6 +815,11 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
         </div>
       ) : null}
       {root ? null : <p className="mt-2 text-[12px] leading-relaxed text-[var(--err)]">{t('aiAudio.noFolder')}</p>}
+      {readingModels ? (
+        <p data-ai-audio-reading-models="" className="mt-2 text-[11px] leading-snug text-[var(--text-faint)]">
+          {t('aiAudio.readingModels')}
+        </p>
+      ) : null}
 
       <div className="mt-3 flex items-center gap-2">
         {busy ? (
@@ -794,7 +829,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
           </button>
         ) : (
           <button type="button" onClick={generate}
-            disabled={!root || absent || needsStyle || (verb === 'music' ? !style.trim() : !prompt.trim())}
+            disabled={!root || readingModels || absent || needsStyle || (verb === 'music' ? !style.trim() : !prompt.trim())}
             className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-[var(--generate-border)] bg-[var(--generate-bg)] px-3 text-[12px] font-medium text-[var(--generate-fg)] transition hover:opacity-90 disabled:cursor-default disabled:opacity-40">
             <Sparkles size={13} />{t('aiAudio.generate')}
           </button>

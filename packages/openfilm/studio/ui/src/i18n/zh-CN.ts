@@ -4141,6 +4141,7 @@ export const zhCN: Words = {
     error: '没能做出来',
     taskGone: '这次运行已经结束，结果没有留下来；可以重新生成一次。',
     noFolder: '这需要一个项目文件夹：打开一个项目才能在这里生成。',
+    readingModels: '正在读模型清单…（读到之前不能生成，否则会发成清单里的兜底模型）',
     /* 人声/纯音乐单选（AiGeneratePanel 音乐分支的 vocalMode） */
     duration: { label: '时长', auto: '自动（由引擎决定）', autoHint: '由引擎根据歌词决定长度（通常 30 秒起）。', limit: '最长不超过', limitHint: '生成的音乐不会超过这个时长。', limitHintStep: '这个引擎只接受目标时长，实际可能略长。', unit: '秒' },
     count: { label: '数量', hint: '每首单独生成，第一首不用等其余的。', running: '队列里有 {n} 首' },
@@ -4150,7 +4151,7 @@ export const zhCN: Words = {
     extend: { label: '续写', sourceLabel: '要续写的歌', keepSeconds: '保留前 {n} 秒', keepHint: '切点会向下取整到 0.08 秒。', done: '接在第 {n} 秒后' },
     cover: { sourceLabel: '要复刻的歌', captionLabel: '新的编曲风格', keepLyrics: '沿用原歌词', keepLength: '沿用原长度', hasScore: '带谱 · 可直接复刻', noScore: '无谱 · 需先转谱', external: '外部音频 · 需先转谱', sheetsage2Title: '复刻没带谱的歌需要 SheetSage2', sheetsage2Body: '它要下载约 2.7GB 模型，需要 Python 3.10/3.11 与 FFmpeg，转谱时约占用 6GB 显存。它的权重是 CC BY-NC 4.0，仅限非商用。', sheetsage2Setup: '设置 SheetSage2 目录', sheetsage2Ready: 'SheetSage2 已就绪', noSource: '先选一首你自己的歌', sourceMissing: '这首没有 ACE 编号：用 ACE Music 重新生成一首才能复刻。' },
     plan: { label: '更多参数', empty: '不填 —— 引擎自己定', bpm: '速度（BPM）', keyscale: '调性', keyscaleHint: '例如 B♭ major、A minor', timesignature: '每小节拍数', leaveScore: '留乐谱（以后可复刻）', leaveScoreHint: '多花约 1 分钟，之后这首不用装任何东西就能复刻。' },
-    wake: { label: '准备模型', busy: '正在准备…首次约 {n} 分钟', ready: '模型已就绪', cold: '还没启动' },
+    wake: { label: '准备模型', busy: '正在准备…首次约 {n} 分钟', ready: '模型已就绪', cold: '还没启动', cancel: '取消准备', failed: '模型加载失败：看 ACE 的日志（~/.config/acemusic/service.log），修好后重试' },
     vocal: { label: '人声', withVocals: '带人声', instrumental: '纯音乐' },
   },
   /* 音频预览弹窗（components/library/audio/AudioClipDialog）：波形上选片段，拖到时间轴 */

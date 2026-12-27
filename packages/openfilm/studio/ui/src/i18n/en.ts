@@ -4139,6 +4139,7 @@ export const en = {
     error: 'It could not be made',
     taskGone: 'That run has ended and its result did not stay; make it again.',
     noFolder: 'This needs a project folder: open a project to make one here.',
+    readingModels: 'Reading the model list… (generating stays off until it arrives, so the request cannot go out with the fallback model)',
     duration: { label: 'Length', auto: 'Automatic', autoHint: 'The engine decides how long the song is.', limit: 'At most', limitHint: 'The song will not be longer than this.', limitHintStep: 'This engine only takes a target length, so the song may be a little longer.', unit: 's' },
     count: { label: 'How many', hint: 'Each one is made on its own; the first result does not wait for the rest.', running: '{n} songs in the queue' },
     optimize: { busy: 'Rewriting…', undo: 'Undo last', restore: 'Restore original', done: 'The style was rewritten.' },
@@ -4147,7 +4148,7 @@ export const en = {
     extend: { label: 'Continue', sourceLabel: 'The song to continue', keepSeconds: 'Keep the first {n} seconds', keepHint: 'The cut is rounded down to 0.08 s.', done: 'Continued from {n} s' },
     cover: { sourceLabel: 'The song to cover', captionLabel: 'The new arrangement', keepLyrics: 'Keep the original lyrics', keepLength: 'Keep the original length', hasScore: 'has a score · can be covered directly', noScore: 'no score · needs a transcription first', external: 'external audio · needs a transcription first', sheetsage2Title: 'Covering a song without its score needs SheetSage2', sheetsage2Body: 'It downloads about 2.7 GB of models, needs Python 3.10/3.11 and FFmpeg, and takes about 6 GB of video memory to transcribe. Its weights are CC BY-NC 4.0 — non-commercial use only.', sheetsage2Setup: 'Set the SheetSage2 folder', sheetsage2Ready: 'SheetSage2 is set up', noSource: 'Choose a song of your own to cover', sourceMissing: 'That song has no ACE number: make a new one with ACE Music to cover it.' },
     plan: { label: 'More options', empty: 'Not set — the engine decides', bpm: 'Tempo (BPM)', keyscale: 'Key', keyscaleHint: 'e.g. B♭ major, A minor', timesignature: 'Beats per bar', leaveScore: 'Keep the score (so it can be covered later)', leaveScoreHint: 'About a minute more, and this song can be covered without anything else.' },
-    wake: { label: 'Prepare the model', busy: 'Preparing… about {n} min on the first run', ready: 'The model is ready', cold: 'Not started yet' },
+    wake: { label: 'Prepare the model', busy: 'Preparing… about {n} min on the first run', ready: 'The model is ready', cold: 'Not started yet', cancel: 'Stop preparing', failed: 'The model failed to load: see the ACE log (~/.config/acemusic/service.log) and retry after fixing it' },
     vocal: { label: 'Vocals', withVocals: 'With vocals', instrumental: 'Instrumental' },
   },
   /* The sound preview (components/library/audio/AudioClipDialog): pick a part on the waveform, drag it to the timeline */
