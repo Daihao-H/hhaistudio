@@ -1355,7 +1355,7 @@ async function runStudio(env) {
     port: IDENTITY.studioPort,
     /* Studio serves the window's page as its editor (shell/: its editor with the chat beside it) */
     /* its diagnostic file takes the app's own logs too (Studio's diagnostics.mjs) */
-    env: { ...env, OPENFILM_EDITOR_DIR: here('../shell/dist/'), OPENFILM_APP_LOGS: LOGS },
+    env: { ...env, OPENFILM_EDITOR_DIR: here('../shell/dist/'), OPENFILM_APP_LOGS: LOGS, OPENFILM_DESKTOP_VERSION: app.getVersion() },
     log,
     onOpen: (url) => {
       /* Studio would open a browser for an address of its own: in the desktop shell that URL belongs in a project
