@@ -172,6 +172,12 @@ function works(encoder) {
   return /** @type {Promise<boolean>} */ (tried.get(key));
 }
 
+/** Ensure this process has trialled `encoder` (and recorded any verified NVENC fallback binary) at least once.
+ * Export render workers fork fresh processes and cannot inherit the parent's in-memory `verified` map. */
+export async function ensureEncoderWorks(encoder) {
+  return works(encoder);
+}
+
 /** A hardware encoder that failed partway: the rest of this launch uses another. @param {string} encoder */
 export const broken = (encoder) => {
   const key = ffmpegPrograms().ffmpeg + '\0' + encoder;

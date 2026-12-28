@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem, totalmem } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { clipKind, FILM_FILE } from './film-doc.mjs';
-import { alphaCompositeFilter, broken, encoders, FRAMES_709, hardwareEncoder, hardwareOptions, prores709 } from './encoders.mjs';
+import { alphaCompositeFilter, broken, encoders, ensureEncoderWorks, FRAMES_709, hardwareEncoder, hardwareOptions, prores709 } from './encoders.mjs';
 import { memoryError } from './browser-memory.mjs';
 import { FilmPage, launch } from './host.mjs';
 import { exactRate, ffmpegRate } from './rate.mjs';
@@ -185,6 +185,13 @@ export async function render(args, opts = {}) {
   const size = { w: evenSize(Math.round(meta.width * scale)), h: evenSize(Math.round(meta.height * scale)) };
   const chip = opts.format || opts.hardware === false ? null : await chipFormat(extname(out).toLowerCase(), size, fps);
   let format = chip ? { ...own, ...chip.format } : own;
+  /* In a forked render worker the parent's verified ffmpeg fallback is not inherited: trial NVENC here once so
+     encodePicture resolves the bundled NVENC 13.0 compatibility binary (resources/runtime/nvenc/ffmpeg.exe) instead
+     of failing on a bundled ffmpeg that requires a newer driver and dropping to slow browser screenshots. */
+  const nvencIdx = format.video.lastIndexOf('-c:v');
+  if (nvencIdx >= 0 && String(format.video[nvencIdx + 1] || '').endsWith('_nvenc')) {
+    await ensureEncoderWorks(String(format.video[nvencIdx + 1]));
+  }
   let encoder = chip?.encoder ?? encoderOf(own.video);
   let onChip = !!chip;
   const workers = Math.max(1, Math.min(pool ? lent.length : Number(opts.workers ?? defaultWorkers(machine(), total)), total));
