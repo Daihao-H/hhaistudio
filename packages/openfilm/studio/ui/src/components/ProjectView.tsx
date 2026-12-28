@@ -162,7 +162,6 @@ import type { WorkspacePresetId } from '@/lib/panels/registry';
 import { canPopOut, openSatellite, satellitePanelOf } from '@/lib/satellite-window';
 import { pageProfile } from '@/lib/workspace-pages';
 import { WorkspaceEditor, WorkspaceSeams } from './WorkspaceEditor';
-import { WorkspacePageTabs } from './WorkspacePageTabs';
 import { WorkspaceLibraryPane } from './WorkspaceLibraryPane';
 import { HIT_24, PANE_BAR, PANE_BTN_ON, PANE_TOGGLE, PANE_TOGGLE_ICON } from './dock-pane-bar';
 import { Tooltip } from './Tooltip';
@@ -7122,13 +7121,10 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               </Tooltip>
               </>)}
               <ExportTray ref={exportTrayRef} projectId={projectId} onError={toast.showError} />
-              {/* Each workspace owns its layout. The bar reaches the two common pages directly (V3.6 D1): the
-                  Canvas and the AI page, in a fixed order, in the place the page tabs used to sit. On the Canvas the
-                  tab stays lit and the way back to the last editing layout is kept beside it. A floating preview
-                  and the library's own window carry no navigation at all. */}
+              {/* Canvas and editor switch only through the single arrow buttons below: no duplicate Canvas pill
+                  tab next to them. On the canvas we show 返回主界面; elsewhere 画布 goes back to it. */}
               {!CANVAS_HIDDEN && !satellitePanel ? (
                 <>
-                  <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
                   {workspacePage === 'canvas' ? (
                     <button type="button" data-back-home
                       title="返回主界面" aria-label="返回主界面"

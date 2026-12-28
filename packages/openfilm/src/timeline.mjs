@@ -392,9 +392,15 @@ const SEEK_TRIES = 3;
  * video was. Whether the frame was seen on screen (false: every try ran out).
  */
 async function showVideoAt(v, t, frame = null) {
+  /* Studio's interactive preview is watched by a person, not captured frame by frame: a paused video whose seek lands
+     a few ms past `t` never presents another frame on its own, so insisting on `m <= t + 2ms` used to burn 1s + 1s + 3s
+     timeouts (holding the draw lock for 5s and dropping every seek in between). Accept a frame within one frame of `t`
+     in a quarter second, retry once at most, and never let a previous in-flight seek block for more than 0.4s. */
+  const preview = typeof window !== 'undefined' && Boolean(window.__filmStudioPreview);
+  const maxTries = preview ? 2 : SEEK_TRIES;
   /* a seek still under way (the start a video was woken at, see wake): its `seeked` and its frame would be taken for
      this one's, and the picture captured was the earlier time's */
-  if (v.seeking) await new Promise((done) => { v.addEventListener('seeked', done, { once: true }); setTimeout(done, 10000); });
+  if (v.seeking) await new Promise((done) => { v.addEventListener('seeked', done, { once: true }); setTimeout(done, preview ? 400 : 10000); });
   /* the same time again (to the microsecond the element keeps): no seek, nothing new to present (a seek there would
      present nothing, and the wait would run out) */
   if (!v.seeking && Math.abs(v.currentTime - t) < SAME_TIME && v.readyState >= 2) return true;
@@ -403,20 +409,22 @@ async function showVideoAt(v, t, frame = null) {
   /* the frame a seek to t lands in starts at most a frame before t (and the seek goes a millisecond in, see host.mjs),
      with a quarter frame to spare for footage whose frames are not all as long; without the frame's length, the old
      frame is the one nearer where the video was than where it is sought (a frame there would look the same) */
-  const right = (m) => (frame ? m <= t + 0.002 && t + 0.001 - m < frame * 1.25 : sought || Math.abs(m - t) <= Math.abs(m - before));
+  const right = preview
+    ? (m) => (frame ? Math.abs(m - t) <= frame * 1.25 : Math.abs(m - t) <= 0.06)
+    : (m) => (frame ? m <= t + 0.002 && t + 0.001 - m < frame * 1.25 : sought || Math.abs(m - t) <= Math.abs(m - before));
   const callback = typeof v.requestVideoFrameCallback === 'function';
   /* a seek made just after the file loaded can decode its frame and never present it (Chromium): the picture stays on
      the frame it had (the clip's first, where it was woken), however long it is waited for. Not presented in a
      moment, the seek is made again; the last try waits as long as a slow machine may need */
   for (let tries = 1; ; tries++) {
-    const last = tries === SEEK_TRIES || !callback;
+    const last = tries >= maxTries || !callback;
     let handle = 0;
     let timer = 0;
     const presented = callback
       ? new Promise((done) => {
         const next = () => { handle = v.requestVideoFrameCallback((now, meta) => { if (right(meta.mediaTime)) done(true); else next(); }); };
         next();
-        timer = setTimeout(() => done(false), last ? 3000 : PRESENT_MS);
+        timer = setTimeout(() => done(false), last ? (preview ? 350 : 3000) : (preview ? 300 : PRESENT_MS));
       })
       : null;
     /* again, half a millisecond on (the same frame): a seek to where the element already is may be skipped */
@@ -425,7 +433,7 @@ async function showVideoAt(v, t, frame = null) {
       if (!v.seeking && v.readyState >= 2) { done(); return; }
       v.addEventListener('seeked', done, { once: true });
       v.addEventListener('loadeddata', done, { once: true });
-      setTimeout(done, 10000);
+      setTimeout(done, preview ? 1000 : 10000);
     });
     sought = true;
     const shown = presented ? await presented : true;

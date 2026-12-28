@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {filmHtml} from './film-doc.mjs';
-import {picturePlan,pictureChunks,pictureSegment,frameGrid,canKeepOnGpu,encodeWithDecoder} from './native-picture.mjs';
+import {picturePlan,pictureChunks,pictureSegment,frameGrid,canKeepOnGpu,encodeWithDecoder,expandedPicturePlan,pictureGeomFilter,insetClipPercents} from './native-picture.mjs';
 
 test('CUDA bypass requires unmodified NVENC frames at normal speed',()=>{
   const format={video:['-c:v','h264_nvenc'],pix:'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p'};
@@ -159,3 +159,54 @@ test('packet grid accepts reordered frames and rejects missing, duplicate and of
   for(const last of ['0','0.081','0.16','N/A','']) assert.equal(valid(['0','0.12','0.04',last]),false);
   assert.equal(valid(['0','0.12','0.04']),false);
 });
+
+test('expanded plan keeps 4K box/inset clip direct at 854x480 with even-rounded geometry', () => {
+  const st = { w: 1920, h: 1080 }, size = { w: 854, h: 480 };
+  const html = filmHtml({ stage: st, tracks: [{ clips: [
+    { id: 'v', src: 'assets/4k.mp4', box: { x: 0, y: 0, w: 1920 }, style: 'clip-path: inset(0% 0.24% 11.11% 0%)' },
+  ] }] });
+  const plan = expandedPicturePlan(html, st, size, 120, 25);
+  assert.ok(plan && plan.length === 1 && !plan[0].browser);
+  assert.equal(plan[0].src, 'assets/4k.mp4');
+  assert.equal(plan[0].a, 0);
+  assert.equal(plan[0].b, 3000);
+  assert.deepEqual(plan[0]._geomArgs.inset, [0, 0.24, 11.11, 0]);
+  const vf = pictureGeomFilter({ at: { x: 0, y: 0, w: 1920, h: 1080 }, inset: plan[0]._geomArgs.inset }, st, size);
+  assert.ok(vf.includes('scale=854:480:') && vf.includes('crop=852:427:0:0') && vf.includes('pad=854:480:0:0:color=black'), vf);
+  assert.deepEqual(insetClipPercents('clip-path: circle(40%)'), null);
+  assert.deepEqual(insetClipPercents(undefined), [0, 0, 0, 0]);
+});
+
+test('expanded plan localizes gaps, overlaps and fade edges to merged browser intervals', () => {
+  const st = { w: 1920, h: 1080 }, size = { w: 854, h: 480 };
+  // gap between two cuts stays local and merged
+  const gap = expandedPicturePlan(filmHtml({ stage: st, tracks: [{ clips: [
+    { id: 'a', src: 'a.mp4', time: [0, 1] },
+    { id: 'b', src: 'b.mp4', at: 2, time: [0, 1] },
+  ] }] }), st, size, 3, 25);
+  assert.deepEqual(gap.map(({ browser, src, a, b }) => ({ browser: Boolean(browser), src, a, b })), [
+    { browser: false, src: 'a.mp4', a: 0, b: 25 },
+    { browser: true, src: undefined, a: 25, b: 50 },
+    { browser: false, src: 'b.mp4', a: 50, b: 75 },
+  ]);
+  // overlap on one lane
+  const ov = expandedPicturePlan(filmHtml({ stage: st, tracks: [{ clips: [
+    { id: 'a', src: 'a.mp4', time: [0, 2] },
+    { id: 'b', src: 'b.mp4', at: 1.5, time: [1, 2.5] },
+  ] }] }), st, size, 3, 30);
+  assert.deepEqual(ov.map(({ browser, src, a, b }) => ({ browser: Boolean(browser), src, a, b })), [
+    { browser: false, src: 'a.mp4', a: 0, b: 45 },
+    { browser: true, src: undefined, a: 45, b: 60 },
+    { browser: false, src: 'b.mp4', a: 60, b: 90 },
+  ]);
+  // fades only yield their translucent ends
+  const fd = expandedPicturePlan(filmHtml({ stage: st, tracks: [{ clips: [
+    { id: 'f', src: 'f.mp4', time: [0, 3], overrides: [{ fade: [0.25, 0.5] }] },
+  ] }] }), st, size, 3, 30);
+  assert.deepEqual(fd.map(({ browser, a, b }) => ({ browser: Boolean(browser), a, b })), [
+    { browser: true, a: 0, b: 8 }, { browser: false, a: 8, b: 75 }, { browser: true, a: 75, b: 90 },
+  ]);
+  // non-16:9 output aspect is refused rather than stretched/cropped blindly
+  assert.equal(expandedPicturePlan(filmHtml({ stage: st, tracks: [{ clips: [{ id: 'a', src: 'a.mp4', time: [0, 1] }] }] }), st, { w: 640, h: 480 }, 1, 25), null);
+});
+

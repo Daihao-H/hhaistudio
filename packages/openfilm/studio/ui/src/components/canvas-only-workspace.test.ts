@@ -6,14 +6,15 @@ const view = readFileSync(new URL('./ProjectView.tsx', import.meta.url), 'utf8')
 const menu = readFileSync(new URL('./ProjectLayoutMenu.tsx', import.meta.url), 'utf8');
 const audio = readFileSync(new URL('./library/audio/AudioWorkbench.tsx', import.meta.url), 'utf8');
 
-test('top bar tabs keep only the canvas while a back-to-home button returns to the main edit view', () => {
+test('top bar omits duplicate canvas tab pill and keeps only the arrow back buttons', () => {
   assert.match(view, /const TOP_BAR_PAGES: readonly WorkspacePage\[\] = \['canvas'\];/);
   assert.match(view, /useState<WorkspacePage>\(\(\) => 'canvas'\)/);
   assert.doesNotMatch(view, /next = 'canvas';\s*\n\s*if \(next === 'canvas' && CANVAS_HIDDEN\)/, 'goPage must not swallow the explicit return to edit');
+  assert.doesNotMatch(view, /<WorkspacePageTabs\b/, 'duplicate canvas pill tab removed from top bar');
   assert.match(view, /data-back-home/);
+  assert.match(view, /data-canvas-back/);
   assert.match(view, /返回主界面/);
   assert.match(view, /showPage\(lastEditorPage\.current !== 'canvas' \? lastEditorPage\.current : 'edit'\)/);
-  assert.match(view, /const pages: WorkspacePage\[\] = \['canvas'\];/);
 });
 
 test('layout menu hides cross-page structures and other pages\' presets in onlyCanvas mode', () => {

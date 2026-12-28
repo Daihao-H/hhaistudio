@@ -900,8 +900,10 @@ function FilmStageSelectImpl({
         || next.text?.value !== el.text?.value || next.text?.loc !== el.text?.loc
         || JSON.stringify(next.style) !== JSON.stringify(el.style)
         || JSON.stringify(next.override) !== JSON.stringify(el.override);
-      setPicked({ ...held, rect: fresh.rect, layer: fresh, element: changed ? next : el });
-      if (changed) onSelectElement?.(next, rowClipLocs.current);
+      if (changed || !sameClientRect(held.rect, fresh.rect)) {
+        setPicked({ ...held, rect: fresh.rect, layer: fresh, element: changed ? next : el });
+        if (changed) onSelectElement?.(next, rowClipLocs.current);
+      }
       return;
     }
     if (held?.element?.isMgOuter && held.element.clipLoc && !gestureRef.current && !clipNudge.current) {
@@ -2631,10 +2633,12 @@ function FilmStageSelectImpl({
   flushMoveRef.current = flushMove;
   React.useEffect(() => {
     if (!playing) return undefined;
+    /* While playing, hover under a still cursor and selection geometry only need a light heartbeat (4x/s); at 12x/s
+       each tick queued cross-frame stage queries on top of video decode. */
     const timer = window.setInterval(() => {
       if (moveAt.current && !gestureRef.current && !draftRef.current) flushMoveRef.current();
       if (pickedRef.current) syncQueue.push(0);
-    }, 80);
+    }, 250);
     return () => window.clearInterval(timer);
   }, [playing, syncQueue]);
 

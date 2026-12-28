@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, panOf, panSteps, SEEK_FADE, seekPlan, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
+import { anchorTime, decodes, EASE_STEP, LONG_SOUND, easedLead, fadeSteps, fileTime, joinAt, JUMP, shouldSyncLead, panOf, panSteps, SEEK_FADE, seekPlan, sideGainsOf, soundsDue, stretchRate, volumeSteps } from './player.ts';
 import { easeFraction } from '../../../../src/volume-curve.mjs';
 import { fadeKnots, mediaPlays } from '../../../../src/film-doc.mjs';
 import { volumeKnotsOf, volumeStageOf } from '../../../../src/shared.mjs';
@@ -420,4 +420,13 @@ test('PCM admission scales with available device memory and caps the estimate', 
   assert.equal(player.decodeBudget(1),256*1024**2);
   assert.equal(player.decodeBudget(),512*1024**2);
   assert.equal(player.decodeBudget(64),1024**3);
+});
+
+
+test('picture line is not re-broadcast for sub-4ms audio timestamp jitter', () => {
+  assert.equal(shouldSyncLead(null, 0.03), false);
+  assert.equal(shouldSyncLead(3.25, 3.25 + EASE_STEP), false);
+  assert.equal(shouldSyncLead(3.25, 3.2539), false);
+  assert.equal(shouldSyncLead(3.25, 3.254), true);
+  assert.equal(shouldSyncLead(3.25, null), false);
 });

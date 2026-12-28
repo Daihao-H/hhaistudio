@@ -38,6 +38,8 @@
      nothing (a message to the editor's origin would only be refused) */
   try { if (parent !== window && parent.location.origin === location.origin) return; } catch { /* the parent is the editor */ }
   const EDITOR = __EDITOR__;
+  /* Interactive preview (never set in an export's FilmPage): src/timeline.mjs relaxes frame-exact seek retries here. */
+  window.__filmStudioPreview = true;
   const post = (message) => parent.postMessage({ source: 'openfilm-film', ...message }, EDITOR);
   const fail = (error) => post({ type: 'error', message: String(error?.message ?? error ?? 'the film failed') });
   window.addEventListener('error', (e) => fail(e.error ?? e.message));
@@ -215,10 +217,19 @@
     if (m.type === 'seek') { stop(); next = m; asked = m.t; draw(); return; }
     if (m.type === 'play') {
       const fps = Number(m.fps);
-      line = { t: Number(m.t), at: Number(m.at), rate: Number(m.rate) || 1, fps: fps > 0 ? fps : 0 };
-      next = null;
-      refreshStill = false;
-      lastT = null;
+      const rate = Number(m.rate) || 1;
+      const t = Number(m.t), at = Number(m.at);
+      /* A sub-50ms clock nudge of a line already playing to the same moment on the same rate only shifts the anchor:
+         resetting lastT here used to force an extra redraw of a frame already on its way every quarter second. */
+      const nextMoment = rate ? t + ((Number(clock()) - at) * rate) / 1000 : NaN;
+      const samePlay = Boolean(line) && !next && line.rate === rate && Number.isFinite(nextMoment)
+        && Math.abs(line.t + ((Number(clock()) - line.at) * line.rate) / 1000 - nextMoment) < 0.05;
+      line = { t, at, rate, fps: fps > 0 ? fps : 0 };
+      if (!samePlay) {
+        next = null;
+        refreshStill = false;
+        lastT = null;
+      }
       requestFrame();
       return;
     }

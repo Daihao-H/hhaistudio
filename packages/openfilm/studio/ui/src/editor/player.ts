@@ -108,6 +108,11 @@ export function anchorTime(a: Anchor, now: number): number {
 export const EASE_STEP = 0.0005;
 /** A change larger than this is taken at once (s): another output device, a stall of the sound. */
 export const JUMP = 0.05;
+/** Minimum clock-lead change (s) worth re-sending to the picture (audio timestamp noise below this is absorbed). */
+export const LEAD_SYNC_MIN = 0.004;
+export function shouldSyncLead(current: number | null, next: number | null): boolean {
+  return current != null && next != null && Math.abs(next - current) >= LEAD_SYNC_MIN;
+}
 
 /**
  * How far the audio clock is ahead of the page's (s), as last taken (`current`, null before the first), moved toward
@@ -693,14 +698,18 @@ export class Player {
     window.clearInterval(this.checks);
     this.checks = window.setInterval(() => {
       if (!this.playing) { window.clearInterval(this.checks); return; }
-      if (!this.heardLine) return;
+      const heardLine = this.heardLine;
+      if (!heardLine) return;
       const measured = this.measuredLead();
       if (measured != null) {
         const lead = easedLead(this.lead, measured);
-        if (lead !== this.lead) {
+        /* audio timestamp jitter moves the measured lead by fractions of a millisecond each 250ms; broadcasting
+           every 0.5ms step sent the preview a fresh play line four times a second. Keep sound within 4ms and only
+           hand the line to the picture once the correction reaches 4ms. */
+        if (shouldSyncLead(this.lead, lead)) {
           this.lead = lead;
           /* the picture follows the sound as heard: the same line, on the page's clock by the lead now */
-          this.line = { t: this.heardLine.t, at: (this.heardLine.at - lead) * 1000, rate: this.rate };
+          this.line = { t: heardLine.t, at: (heardLine.at - lead) * 1000, rate: this.rate };
           this.onAnchor?.(this.anchor()!);
         }
       }

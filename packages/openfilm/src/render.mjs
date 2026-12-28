@@ -196,13 +196,18 @@ export async function render(args, opts = {}) {
      subtitle export is, reads the project's); a page's own videos are the ones it asked for. filmVideos leaves out
      a clip with data-source: its picture is the source page the timeline draws, so no copy is made for it; the
      sound still comes from its file, mixed below from filmSound — a copy never carried the sound */
-  const native = process.env.HHAI_NATIVE_PICTURE !== '0' && isFilm && entry === FILM_FILE &&
+  const nativeBaseOk = process.env.HHAI_NATIVE_PICTURE !== '0' && isFilm && entry === FILM_FILE &&
     !opts.root && !opts.nameAs && !selection && !alpha && !opts.clear && !opts.fine &&
-    !opts.fxAnimations?.length && !cssTextOfEffects(opts.fxCss) && scale === 1 && samples === 1 &&
-    size.w === meta.width && size.h === meta.height && extname(out) === '.mp4' &&
+    !opts.fxAnimations?.length && !cssTextOfEffects(opts.fxCss) && samples === 1 && extname(out) === '.mp4';
+  let native = nativeBaseOk && scale === 1 && size.w === meta.width && size.h === meta.height &&
     (format.pix === 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' ||
      format.pix === `scale=${size.w}:${size.h}:flags=lanczos,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,${FRAMES_709}`)
     ? await nativeSource(root, size, end, fps, opts.signal, f0, f1) : null;
+  /* Direct native path with scale / clip-path inset / box placement: avoids drawing 4K footage frame-by-frame
+     through Chromium screenshots when exporting at 480p/720p or after trimming the frame edges. */
+  if (!native && nativeBaseOk && /format=yuv420p/.test(format.pix || '')) {
+    native = await nativeSource(root, size, end, fps, opts.signal, f0, f1, { stage: { w: meta.width, h: meta.height } });
+  }
   let nativeFrames = 0;
   let cudaFrames = 0;
   let allowCuda = size.w*size.h >= 3840*2160 && process.env.HHAI_CUDA_PICTURE !== '0';
@@ -232,8 +237,9 @@ export async function render(args, opts = {}) {
      (render-resume.mjs). A pool's process draws several renders at once, each into a folder of its own */
   const store = chunkStore(outDir(dir, 'render'), opts.resumeAs ?? out, extname(out));
   const work = store.folder;
-  // Avoid starting a fresh hardware encoder for every second of a short shot.
-  const mergeFrames=workers===1 && encoder==='h264_nvenc' ? Math.round(3*fps) : 0;
+  // Avoid starting a fresh hardware encoder for every second of a short shot; pure native segments run without
+  // per-chunk NVENC restarts (5s chunks keep memory bounded while keeping one encoder session most of the time).
+  const mergeFrames=native && !composite ? Math.round(5*fps) : workers===1 && encoder==='h264_nvenc' ? Math.round(3*fps) : 0;
   const chunks = pictureChunks(chunksOf(f0, f1, fps), native,mergeFrames);
   const settingsFor = (/** @type {typeof format} */ f) => settingsOf({ entry, root, frames: [f0, f1], fps: ffmpegRate(rate), size, scale, samples, shutter, alpha,
     duration: Number.isFinite(end) ? end : null, fine: !!opts.fine, spans: selection?.spans ?? null, format: f,
@@ -329,7 +335,10 @@ export async function render(args, opts = {}) {
       cudaFrames = 0;
       cachedFrames = 0;
       const cache = native && pictureCache(dir,f,fps,stop.signal).catch(()=>null);
-      const runs = pages.map(async (film) => {
+      /* Pure native segments encode in ffmpeg straight from the source files: run them on a single queue so one
+         NVENC session is open at a time (concurrent browser sessions starved each other and dropped exports to x264). */
+      const queuePages = native && !composite ? pages.slice(0, 1) : pages;
+      const runs = queuePages.map(async (film) => {
         let direct = native;
         const lookup = await cache;
         for (let c = left.shift(); c && !stop.signal.aborted; c = left.shift()) {
