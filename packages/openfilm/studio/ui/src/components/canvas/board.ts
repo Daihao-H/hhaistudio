@@ -317,6 +317,19 @@ export async function startRun(project: string, folder: string, node: string, re
   runs.set(id, { started: Date.now(), abort });
   runErrors.delete(id);
   runsChanged();
+  /* 轮询后端 runs 进度（MOSS / Tela 都写进了 /api/local-image/runs/<taskId>），让节点卡片实时显示阶段与百分比 */
+  const progressTaskId = typeof request.args?.taskId === 'string' ? request.args.taskId : '';
+  const pollTimer = progressTaskId ? setInterval(() => {
+    void api.mossRun(progressTaskId).then((r) => {
+      const cur = runs.get(id);
+      if (!cur || !r) return;
+      const note = (typeof r.message === 'string' && r.message) ? r.message : (typeof r.stage === 'string' ? r.stage : '');
+      if (note) cur.stage = note;
+      const pct = r.percent ?? r.pct;
+      if (typeof pct === 'number' && Number.isFinite(pct)) cur.percent = pct;
+      runsChanged();
+    }).catch(() => { /* 任务尚未登记时 404，下一轮再取 */ });
+  }, 2000) : null;
   try {
     /* the person pressed Make on it: what it costs is not asked again, as an agent's would be */
     const receipt = receiptOf(await api.make(folder, request.verb, request.args, { ...pick, yes: true }, abort.signal)) as { src?: string; images?: Array<{ src?: string }> };
@@ -336,6 +349,7 @@ export async function startRun(project: string, folder: string, node: string, re
     if (!abort.signal.aborted) runErrors.set(id, (e as { reason?: string })?.reason === 'balance' ? say.balance : e instanceof Error ? e.message : String(e));
     return false;
   } finally {
+    if (pollTimer !== null) clearInterval(pollTimer);
     runs.delete(id);
     runsChanged();
   }

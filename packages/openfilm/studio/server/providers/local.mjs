@@ -31,9 +31,9 @@ import { breezeEngine } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
 import { ACE_MUSIC_ID, aceMusicFound, coverSong, generate as generateAceMusic, landSong, retakeSong } from '../ace-music.mjs';
 import { claimEngine, finishJob } from '../gpu-lease.mjs';
-import { generateImage, mossReadyNow, ideogramReadyNow, generateVideo, videoReadyNow, videoBaseReady, videoAccelReady } from '../moss.mjs';
+import { generateImage, mossReadyNow, ideogramReadyNow, generateVideo, videoReadyNow, videoBaseReady, videoAccelReady, putTaskRunProgress } from '../moss.mjs';
 /* Tela：同一批 H3 权重的另一条运行时（C++/CUDA，无 Python、无 ComfyUI）。视频默认走它，ComfyUI 那条留作回退。 */
-import { generateVideo as generateTelaVideo, telaFound, telaBaseReady, telaAccelReady, recipeWeightsFor, telaModelSearchDirs } from '../tela.mjs';
+import { generateVideo as generateTelaVideo, telaFound, telaBaseReady, telaAccelReady, recipeWeightsFor, telaModelSearchDirs, telaStageForLine } from '../tela.mjs';
 import { TELA_ID, TELA_ACCELS, TELA_LONG_SIDES, telaFrames, telaRecipe, telaSize } from '../../../src/local-tela-engines.mjs';
 import { IDEOGRAM_ID, IDEOGRAM_NAME } from '../../../src/local-image-engines.mjs';
 import { snapFrames, sizeOk, sizeForFrames, FRAME_PIXEL_BUDGET, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
@@ -532,6 +532,44 @@ export default {
           ? (refPaths.length ? `，参考图 ${refPaths.length} 张` : '')
           : (firstRaw ? (firstFromRef ? '，以连线的那张图为首帧' : '，以首帧图开头') : '，纯文生');
         ctx.say(`用 Tela 引擎生成视频（${dims.width}×${dims.height}，${frames} 帧，${recipeAsked?.short ?? 'Turbo 8步'}${fromPicture}）…`);
+        /* Tela 子进程原本只把阶段百分比写进转写进度端点，视频任务消息流十几分钟看不到任何新消息；
+           这里把固定阶段与采样中间行按节流频率推给 ctx.say，让用户在任务里能看到它在往前走。 */
+        let lastTelaStage = '';
+        let lastTelaNoteAt = 0;
+        let lastTelaPctPushAt = 0;
+        const telaStartAt = Date.now();
+        const telaTaskId = typeof args.taskId === 'string' ? args.taskId : '';
+        putTaskRunProgress(telaTaskId, { state: 'loading', pct: 2, stage: 'loading', message: 'Tela 引擎启动中…' });
+        const onTelaLine = (/** @type {string} */ line) => {
+          const elapsed = Math.round((Date.now() - telaStartAt) / 1000);
+          const st = telaStageForLine(line);
+          if (st.stage) {
+            if (st.stage !== lastTelaStage) {
+              lastTelaStage = st.stage;
+              lastTelaNoteAt = Date.now();
+              ctx.say(`Tela：${st.stage}（已进行 ${elapsed} 秒）`);
+              putTaskRunProgress(telaTaskId, { state: st.pct !== null && st.pct >= 94 ? 'decoding' : 'sampling', pct: st.pct, stage: 'sampling', message: `Tela：${st.stage}` });
+            }
+            return;
+          }
+          if (Date.now() - lastTelaNoteAt >= 12_000 && line.length <= 160 && !line.startsWith('[tela:warn]') && /(\d+%|\d+\s*\/\s*\d+|s\/it|it\/s)/.test(line)) {
+            lastTelaNoteAt = Date.now();
+            ctx.say(`Tela 生成中：${line.slice(0, 90)}（已进行 ${elapsed} 秒）`);
+          }
+          /* 采样步数行（如 3/8 或 45%）映射到 30–92% 进度区间，3 秒节流写进 runs 端点供画布节点显示 */
+          if (Date.now() - lastTelaPctPushAt >= 3_000) {
+            const frac = line.match(/(\d{1,3})\s*\/\s*(\d{1,3})(?!\s*:)/);
+            const pctv = line.match(/(\d{1,3}(?:\.\d+)?)%/);
+            let ratio = null;
+            if (frac && Number(frac[2]) >= 2 && Number(frac[2]) <= 1000 && Number(frac[1]) <= Number(frac[2])) ratio = Number(frac[1]) / Number(frac[2]);
+            else if (pctv && Number(pctv[1]) <= 100) ratio = Number(pctv[1]) / 100;
+            if (ratio !== null && st.pct === null) {
+              lastTelaPctPushAt = Date.now();
+              const pct = Math.min(92, Math.max(31, Math.round(30 + ratio * 62)));
+              putTaskRunProgress(telaTaskId, { state: 'sampling', pct, stage: 'sampling', message: `Tela：扩散采样 ${Math.round(ratio * 100)}%` });
+            }
+          }
+        };
         const made = await generateTelaVideo({
           prompt, width: dims.width, height: dims.height, frames,
           base: model.base, accel: recipeAsked?.accel ?? '', loraStrength,
@@ -540,7 +578,8 @@ export default {
           /* 音频先关：Tela 的 audio VAE 已就位，--audio generate 这条路还没在本机实测过，
              等测过再默认打开，免得用户拿到一条音轨可疑的片子。 */
           audio: 'none',
-          signal: ctx.signal, taskId: typeof args.taskId === 'string' ? args.taskId : '',
+          signal: ctx.signal, taskId: telaTaskId,
+          onLine: onTelaLine,
           timeoutMs: 1_800_000,
         });
         const file = { path, bytes: new Uint8Array(made.bytes) };

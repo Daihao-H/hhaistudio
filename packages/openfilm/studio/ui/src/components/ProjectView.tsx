@@ -628,7 +628,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const [workspacePage, setWorkspacePageState] = React.useState<WorkspacePage>(() => 'canvas');
   const canvasOpen = workspacePage === 'canvas';
   /** the last edit-family page (Edit, Media, Composite, Color, Audio, Deliver): the Canvas returns to it */
-  const lastEditorPage = React.useRef<WorkspacePage>('canvas');
+  const lastEditorPage = React.useRef<WorkspacePage>('edit');
   /**
    * The canvas is a page of the workspace like the others, and the only one drawn over the panes: while it is open
    * the film's panes, its timeline and its chat are not there, and the film is paused where it was.
@@ -637,8 +637,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const pauseRef = React.useRef<() => void>(() => {});
   /* the pages are all live: Audio and Deliver carry their own panels */
   const goPage = React.useCallback((next: WorkspacePage) => {
-    /* only the canvas workspace is reachable now: presets/shortcuts/internal callers cannot strand the user on an edit page */
-    next = 'canvas';
+    /* 顶栏标签页只保留画布（TOP_BAR_PAGES），但允许「返回主界面」回到主编辑页 edit */
     if (next === 'canvas' && CANVAS_HIDDEN) return;
     if (layoutEditingRef.current) return;
     if (!pageProfile(next).enabled) return;
@@ -691,7 +690,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   React.useEffect(() => {
     if (CANVAS_HIDDEN) return;
     const page: WorkspacePage = 'canvas';
-    lastEditorPage.current = 'canvas';
+    lastEditorPage.current = 'edit';
     setWorkspacePageState(page);
   }, [projectId]);
   /* the canvas node a chat's reference asked to be shown (`n`: each time again) */
@@ -7130,14 +7129,21 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               {!CANVAS_HIDDEN && !satellitePanel ? (
                 <>
                   <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
-                  {workspacePage !== 'canvas' ? (
+                  {workspacePage === 'canvas' ? (
+                    <button type="button" data-back-home
+                      title="返回主界面" aria-label="返回主界面"
+                      onClick={() => showPage(lastEditorPage.current !== 'canvas' ? lastEditorPage.current : 'edit')}
+                      className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                      <ArrowLeft size={14} />返回主界面
+                    </button>
+                  ) : (
                     <button type="button" data-canvas-back
                       title={t('workspacePages.canvas')} aria-label={t('workspacePages.canvas')}
                       onClick={() => showPage('canvas')}
                       className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
                       <ArrowLeft size={14} />{t('workspacePages.canvas')}
                     </button>
-                  ) : null}
+                  )}
                 </>
               ) : null}
               {/* the screen the app records (the bundled capture helper): into the project's media, on the timeline only if the

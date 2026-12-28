@@ -590,6 +590,37 @@ export function buildTelaArgs(recipe, req, paths) {
  * @param {string} bin @param {string[]} args @param {TelaRenderReq} req @param {string} taskId
  * @param {{ tail: string[], stderr: string }} state
  */
+/**
+ * Tela 固定阶段行 → 进度百分比与中文阶段说明（导出供单测与 UI 播报共用）。
+ * @param {string} one
+ * @returns {{ pct: number | null, stage: string | null }}
+ */
+export function telaStageForLine(one) {
+  if (one.startsWith('model checkpoint=')) return { pct: 4, stage: '加载模型结构' };
+  if (one.startsWith('text_weights')) return { pct: 8, stage: '读取文本编码器权重并编码提示词（机械盘首次较慢）' };
+  if (one.includes('released text_encoder')) return { pct: 22, stage: '提示词编码完成，释放文本编码器' };
+  if (one.startsWith('schedule ')) return { pct: 30, stage: '进入扩散采样（流式跑显存，进度随步数推进）' };
+  if (one.startsWith('decode video_vae')) return { pct: 94, stage: '解码视频画面' };
+  if (one.startsWith('stages ')) return { pct: 99, stage: '写出视频文件' };
+  return { pct: null, stage: null };
+}
+
+/**
+ * 流式行切分（支持 \r、\n、\r\n 三种换行与跨 chunk 边界）：tqdm 进度帧用 \r 原地刷新时必须即时切出。
+ * @param {string} held @param {Buffer | string} chunk
+ * @returns {{ lines: string[], rest: string }}
+ */
+export function splitTelaStream(held, chunk) {
+  const text = held + String(chunk);
+  /* 末尾单独一个 \r 可能是 \r\n 的前半截：先留着等下一包，避免把 \r\n 切成一个空行 */
+  if (text.endsWith('\r')) {
+    const body = text.slice(0, -1);
+    return { lines: body === '' ? [] : body.split(/\r\n|\r|\n/), rest: '\r' };
+  }
+  const parts = text.split(/\r\n|\r|\n/);
+  return { lines: parts.slice(0, -1), rest: parts[parts.length - 1] };
+}
+
 function runTelaProcess(bin, args, req, taskId, state) {
   const timeoutMs = Number.isFinite(req.timeoutMs) && Number(req.timeoutMs) > 0 ? Number(req.timeoutMs) : 1_800_000;
   let held = '';
@@ -599,19 +630,15 @@ function runTelaProcess(bin, args, req, taskId, state) {
     state.tail.push(one);
     if (state.tail.length > 80) state.tail.shift();
     req.onLine?.(one);
-    if (one.startsWith('model checkpoint=')) reportTask(taskId, 'analyse', 4);
-    else if (one.startsWith('text_weights')) reportTask(taskId, 'analyse', 8);
-    else if (one.includes('released text_encoder')) reportTask(taskId, 'analyse', 22);
-    else if (one.startsWith('schedule ')) reportTask(taskId, 'analyse', 30);
-    else if (one.startsWith('decode video_vae')) reportTask(taskId, 'analyse', 94);
-    else if (one.startsWith('stages ')) reportTask(taskId, 'analyse', 99);
-    if (one.startsWith('[tela:perf]')) logTo(one);
+    const st = telaStageForLine(one);
+    if (taskId && st.pct !== null) reportTask(taskId, 'analyse', st.pct);
+    if (st.pct !== null) logTo(`${new Date().toISOString()} [stage] ${one}`);
+    if (one.startsWith('[tela:perf]')) logTo(`${new Date().toISOString()} ${one}`);
   };
   const consume = (/** @type {Buffer | string} */ chunk) => {
-    held += String(chunk);
-    const lines = held.split(/\r?\n/);
-    held = lines.pop() ?? '';
-    for (const one of lines) onLine(one);
+    const out = splitTelaStream(held, chunk);
+    held = out.rest;
+    for (const one of out.lines) onLine(one);
   };
 
   return new Promise((/** @type {(v?: unknown) => void} */ done, /** @type {(e: Error) => void} */ fail) => {

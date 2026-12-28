@@ -674,7 +674,7 @@ export function MakeNodeView({ id, data, selected }: NodeProps<MakeNode>) {
           {uploading ? <UploadPanel upload={uploading} /> : run ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[13px] text-white/90 backdrop-blur-[2px]">
               <Loader2 size={20} className="animate-spin" />
-              <span>{t('canvas.make.making')} <Elapsed since={run.started} /></span>
+              <span className="max-w-[92%] text-center text-[12px] leading-snug">{run.stage ? `${run.stage} · ` : ''}{t('canvas.make.making')} <Elapsed since={run.started} />{typeof run.percent === 'number' && run.percent > 0 ? ` · ${Math.round(run.percent)}%` : ''}</span>
               <button type="button" onClick={(event) => { event.stopPropagation(); board.stop(id); }}
                 className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-white/25 px-3 text-[12px] transition hover:bg-white/10">
                 <Square size={9} />{t('canvas.make.stop')}
@@ -800,7 +800,7 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
           {run ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[13px] text-white/90 backdrop-blur-[2px]">
               <Loader2 size={20} className="animate-spin" />
-              <span>{t(`canvas.tool.running.${data.tool}`)} <Elapsed since={run.started} />{typeof run.percent === 'number' && run.percent > 0 ? ` · ${Math.round(run.percent)}%` : ''}</span>
+              <span className="max-w-[92%] text-center text-[12px] leading-snug">{run.stage ? `${run.stage} · ` : ''}{t(`canvas.tool.running.${data.tool}`)} <Elapsed since={run.started} />{typeof run.percent === 'number' && run.percent > 0 ? ` · ${Math.round(run.percent)}%` : ''}</span>
               <button type="button" onClick={(event) => { event.stopPropagation(); board.stop(id); }}
                 className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-white/25 px-3 text-[12px] transition hover:bg-white/10">
                 <Square size={9} />{t('canvas.make.stop')}

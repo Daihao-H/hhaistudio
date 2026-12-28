@@ -44,6 +44,34 @@ import { COMFY_RUNTIME, cancelRuntime, comfyRootIn, installRuntime, runtimeSourc
 import { cancelDep, depsState, installDep } from '../../src/local-python-deps.mjs';
 import { vramGb } from '../../src/vram.mjs';
 
+/** 解析 nvidia-smi 的 compute_cap（例如 "7.5" → 7.5），解析不出返回 null。 */
+export function parseComputeCap(said) {
+  const n = Number(String(said ?? '').trim().split(/\r?\n/)[0]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+let computeCapOnce = null;
+/** 本机 NVIDIA 卡的 compute capability（只查一次并缓存；查不到返回 null，fail-open）。 */
+export function gpuComputeCap() {
+  computeCapOnce ??= new Promise((done) => {
+    execFile('nvidia-smi', ['--query-gpu=compute_cap', '--format=csv,noheader,nounits'], { timeout: 3000, windowsHide: true, maxBuffer: 1 << 20 }, (e, stdout) => {
+      done(e ? null : parseComputeCap(stdout));
+    });
+  });
+  return computeCapOnce;
+}
+
+/**
+ * Kandinsky 超分的 kernels 选择：fast 的 KVAE 解码走 comfy_kitchen fp16_conv3d（CUTLASS half MMA），
+ * 在 sm_75（如 RTX 2060，compute cap < 8.0）上实测必报 cutlass Mma not implemented 并 Fatal Python error 崩掉 ComfyUI。
+ * 因此 compute cap < 8 的卡强制回退 exact；查询不到时保持用户选择（节点内部图片路径另有 Triton 兜底）。
+ */
+export function kernelsForCard(kernels, computeCap) {
+  if (kernels === 'exact') return 'exact';
+  if (computeCap !== null && Number.isFinite(computeCap) && computeCap < 8) return 'exact';
+  return 'fast';
+}
+
 /**
  * 等 ComfyUI 应答的上限（毫秒）。
  *
@@ -1187,6 +1215,17 @@ async function probeHistory(port, id) {
 export const mossRun = (taskId) => runs.get(taskId) ?? null;
 
 /**
+ * 供非 ComfyUI 子进程（例如 Tela 视频）向 `/api/local-image/runs/<taskId>` 汇报实时阶段与百分比，
+ * 画布节点 startRun 轮询该端点更新 Run.stage / Run.percent，避免十几分钟只有计时转圈。
+ * @param {string} taskId @param {{ state?: string, pct?: number | null, percent?: number | null, stage?: string, message?: string }} s
+ */
+export function putTaskRunProgress(taskId, s) {
+  if (!taskId) return;
+  const pct = s.pct ?? s.percent ?? null;
+  putRun(taskId, { state: s.state ?? 'sampling', pct, percent: pct, stage: s.stage ?? 'sampling', message: s.message ?? '', timings: { startedAt: Date.now() } });
+}
+
+/**
  * 还在跑的生图/生视频任务：预览据此让出像素。
  * 已经落定（done/failed/cancelled…）的任务虽然还留在 `runs` 里给界面收尾，但不算忙。
  * @returns {{ taskId: string, phase: 'analyse', pct: number }[]}
@@ -2158,8 +2197,9 @@ export async function upscaleImage({ src, model = '', scale = 2, detail = 1, ker
           `缺：${weights.missing.map((one) => one.file ?? one.key).join('、')}；放到 F:\\超分模型 下对应的 ComfyUI 目录。`);
       }
       if (!staged) staged = stageMedia(src, taskId || String(startedAt), 'image');
+      const safeKernels = kernelsForCard(kernels, await gpuComputeCap());
       const built = engine === 'kandinsky'
-        ? buildKandinskyImageWorkflow({ image: staged, scale: x, creativity, kernels: kernels === 'exact' ? 'exact' : 'fast' })
+        ? buildKandinskyImageWorkflow({ image: staged, scale: x, creativity, kernels: safeKernels })
         : buildRelayVsrImageWorkflow({ image: staged, scale: x, detail, seed });
       try {
         const clientId = `hhai-vsr-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
@@ -2229,8 +2269,11 @@ export async function upscaleVideo({ src, model = '', scale = 2, detail = 1, ker
      实测：2 秒的 320×180 都撑到 Fatal abort，进程直接崩）。先在门口说清，别让用户等二十分钟再看到「连不上」。 */
   const total = await vramGb();
   if (total !== null && total < 15) {
-    throw new LocalError('engine-failed', `视频超分至少要 15 GB 显存，这台是 ${total} GB。`,
-      '图片超分不受影响，照常可用；视频超分请在 16 GB 以上显存的机器上做，或把片子切到 1 秒以内再试。');
+    /* 2026-12-28 在 12 GB RTX 2060 上复核：即便 kernels=exact + window_frames=17，第 2 个窗口也会把 ComfyUI 进程
+       压到无栈退出，因此 15 GB 门槛必须硬拦截；报错 message 会被任务 error 直接展示，必须把「图片超分可用」写全。 */
+    throw new LocalError('engine-failed',
+      `视频超分需要至少 16 GB 显存，这台显卡总显存是 ${total} GB（模型权重约 11 GB，低显存卡放大时会把引擎压崩）。图片超分不受影响，可正常使用。`,
+      '图片超分照常可用；视频超分请在显存 16 GB 及以上的电脑上做。');
   }
   const openGate = await enterComfy(signal);
 
@@ -2254,8 +2297,9 @@ export async function upscaleVideo({ src, model = '', scale = 2, detail = 1, ker
     await releaseForKindSwitch(port, 'video');
     checkCancelled(signal);
     staged = stageMedia(src, taskId || String(startedAt), 'video');
+    const safeKernels = kernelsForCard(kernels, await gpuComputeCap());
     const built = engine === 'kandinsky'
-      ? buildKandinskyVideoWorkflow({ video: staged, scale: x, seed, kernels: kernels === 'exact' ? 'exact' : 'fast', stitch: /** @type {any} */ (stitch), fps: Number(fps) || 24 })
+      ? buildKandinskyVideoWorkflow({ video: staged, scale: x, seed, kernels: safeKernels, stitch: /** @type {any} */ (stitch), fps: Number(fps) || 24 })
       : buildRelayVsrVideoWorkflow({ video: staged, scale: x, detail, seed, fps: Number(fps) || 24 });
     const clientId = `hhai-vsr-${taskId || startedAt}-${Math.random().toString(36).slice(2, 8)}`;
     const outputs = await runComfyWorkflow({ workflow: built.prompt, port, clientId, taskId, timeoutMs, signal,

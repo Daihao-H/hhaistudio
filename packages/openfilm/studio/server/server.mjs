@@ -70,7 +70,7 @@ import { seedvcRoute, dispose as disposeSeedvc } from './seedvc.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
 import { aceMusicRoute, aceMusicHealth, releaseAceLease, resetAceAhead, resetAceLm, stopAceMusic, dispose as disposeAceMusic } from './ace-music.mjs';
 import { setAceMusicProbe } from '../../src/local-engines.mjs';
-import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram, startMoss } from './moss.mjs';
+import { mossRoute, videoRoute, dispose as disposeMoss, generateImage, generateVideo, upscaleImage, upscaleVideo, mossFound, mossReadyNow, videoReadyNow, mossRun, releaseIdleVram, startMoss } from './moss.mjs';
 import { engineScanRoute } from './engine-scan.mjs';
 import { disposeTela, releaseTelaForLease, telaRoute } from './tela.mjs';
 import { createResourceBroker, globalResourceBroker, setGlobalResourceBroker } from '../../src/resource-broker.mjs';
@@ -113,6 +113,14 @@ import { libraryLocator } from './tela.mjs';
 import { doctor } from '../../src/doctor.mjs';
 import { recentProblems } from '../../src/problems.mjs';
 import { exportDiagnostics } from './diagnostics.mjs';
+
+/**
+ * `createEngine` 的 moss 适配对象（单独导出以便单测直接校验装配，防止手写字面量漏传导致「没接上超分引擎」）。
+ * 1.1.38 就因这里漏写 upscaleImage/upscaleVideo，图片与视频超分都报「本机没有接上超分引擎」。
+ */
+export function mossAiEngineAdapter() {
+  return { generateImage, generateVideo, upscaleImage, upscaleVideo, mossFound, mossReadyNow, videoReadyNow, mossRun };
+}
 
 /** @typedef {import('./http.mjs').Req} Req @typedef {import('./http.mjs').Res} Res */
 
@@ -248,7 +256,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   engine = createEngine({
     ai,
     project: (id) => projectById(id),
-    moss: { generateImage, generateVideo, mossFound, mossReadyNow, videoReadyNow, mossRun },
+    moss: mossAiEngineAdapter(),
   });
   /** the editor pages open right now, and whether each is in sight: `/open` switches them to a project */
   /** @type {Map<(event: unknown) => void, { visible: boolean }>} */
