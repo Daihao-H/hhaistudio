@@ -1,0 +1,34 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const view = readFileSync(new URL('./ProjectView.tsx', import.meta.url), 'utf8');
+const menu = readFileSync(new URL('./ProjectLayoutMenu.tsx', import.meta.url), 'utf8');
+const audio = readFileSync(new URL('./library/audio/AudioWorkbench.tsx', import.meta.url), 'utf8');
+
+test('top bar, view menu and page state keep only the canvas workspace', () => {
+  assert.match(view, /const TOP_BAR_PAGES: readonly WorkspacePage\[\] = \['canvas'\];/);
+  assert.match(view, /useState<WorkspacePage>\(\(\) => 'canvas'\)/);
+  assert.match(view, /const goPage = React\.useCallback\(\(next: WorkspacePage\) => \{\s*\/\*[^]*?\/\s*next = 'canvas';/);
+  assert.match(view, /const pages: WorkspacePage\[\] = \['canvas'\];/);
+  assert.doesNotMatch(view, /onClick=\{\(\) => showPage\(lastEditorPage\.current\)\}/);
+});
+
+test('layout menu hides cross-page structures and other pages\' presets in onlyCanvas mode', () => {
+  assert.match(menu, /onlyCanvas = false/);
+  assert.match(menu, /\{!onlyCanvas \? <div className=\{styles\.structures\}/);
+  assert.match(menu, /presetLayouts\.filter\(\(\{ layout \}\) => !onlyCanvas \|\| layout\.page === 'canvas'\)/);
+});
+
+test('tts shelf shows local voices and local tts results instead of the sfx library', () => {
+  const start = audio.indexOf("{source === 'shelf' && domain === 'tts' ? (");
+  const end = audio.indexOf(") : source === 'shelf' ? (", start);
+  assert.ok(start > 0 && end > start, 'tts shelf branch exists');
+  const block = audio.slice(start, end);
+  assert.match(block, /data-tts-shelf/);
+  assert.match(block, /<MyVoices /);
+  assert.match(block, /<AudioResultList domain="tts"/);
+  assert.doesNotMatch(block, /<SfxLibraryPanel/);
+  /* music keeps the music library scope, never accidentally switched to sfx or hardcoded music for sfx */
+  assert.match(audio, /scope=\{domain === 'music' \? 'music' : 'sfx'\}/);
+});

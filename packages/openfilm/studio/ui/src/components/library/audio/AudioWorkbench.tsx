@@ -998,7 +998,17 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
         ) : null}
       </div>
 
-      {source === 'shelf' ? (
+      {source === 'shelf' && domain === 'tts' ? (
+        /* 配音的「本机素材」是本机音色与本机做好的配音，不是音效库（此前误挂 scope='sfx' 的 SfxLibraryPanel） */
+        <div data-tts-shelf="" className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          <div className="mb-1.5 text-[11px] font-medium text-[var(--text-faint)]">{t('audioWork.voices.title')}</div>
+          <MyVoices voices={mine} onMake={onMakeVoice ?? (() => { setSource('make'); setModeId('clone'); })} onRemove={removeVoice} />
+          <div className="mb-2 mt-5 text-[11px] font-medium text-[var(--text-faint)]">{t('audioWork.results')}</div>
+          <AudioResultList domain="tts" audioPlayer={audioPlayer} items={shown} folders={shelf} onFoldersChange={changeShelf} favorites={favorites} onAdd={onAdd ? addToFilm : undefined} projectId={projectId}
+            onDownload={download} onFavorite={(id) => setFavorites((kept) => (kept.includes(id) ? kept.filter((one) => one !== id) : [...kept, id]))}
+            onRetry={retry} onCancel={cancel} onDetails={() => {}} />
+        </div>
+      ) : source === 'shelf' ? (
         <div className="min-h-0 flex-1 overflow-hidden">
           <SfxLibraryPanel
             audioPlayer={audioPlayer}

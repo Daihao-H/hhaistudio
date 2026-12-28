@@ -160,7 +160,7 @@ import { layoutFromPreset } from '@/lib/workspace/preset-layout';
 import { presetOf } from '@/lib/workspace/presets';
 import type { WorkspacePresetId } from '@/lib/panels/registry';
 import { canPopOut, openSatellite, satellitePanelOf } from '@/lib/satellite-window';
-import { WORKSPACE_PAGES, pageProfile } from '@/lib/workspace-pages';
+import { pageProfile } from '@/lib/workspace-pages';
 import { WorkspaceEditor, WorkspaceSeams } from './WorkspaceEditor';
 import { WorkspacePageTabs } from './WorkspacePageTabs';
 import { WorkspaceLibraryPane } from './WorkspaceLibraryPane';
@@ -291,11 +291,10 @@ const CANVAS_KEY = 'openfilm.canvas.open';
 const CANVAS_HIDDEN = false;
 
 /**
- * Every page the top bar reaches directly: the seven workspaces, in their own order (canvas last, as before).
- * V3.6 D1 kept only the Canvas here, which left the other six reachable only from the 视图 menu or a keyboard
- * shortcut; the segmented switch now carries all of them (see docs/tasks/UI-apple-pass.md).
+ * Only the Canvas workspace is kept in the top bar and in page switching (user decision 2026-12-28: 素材/剪辑/
+ * 合成/调色/音频/交付/画布 只保留画布). WorkspacePage and its profiles stay intact for stored layouts and data.
  */
-const TOP_BAR_PAGES: readonly WorkspacePage[] = WORKSPACE_PAGES;
+const TOP_BAR_PAGES: readonly WorkspacePage[] = ['canvas'];
 
 const TOP_BTN =
   'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';
@@ -626,10 +625,10 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   React.useEffect(() => () => setCaptionSelection(null), [projectId]);
   /* the page over the panes, or the edit: by project, as left (the old canvas flag is its first answer) */
   const layoutEditingRef = React.useRef(false);
-  const [workspacePage, setWorkspacePageState] = React.useState<WorkspacePage>(() => readWorkspacePage(projectId));
+  const [workspacePage, setWorkspacePageState] = React.useState<WorkspacePage>(() => 'canvas');
   const canvasOpen = workspacePage === 'canvas';
   /** the last edit-family page (Edit, Media, Composite, Color, Audio, Deliver): the Canvas returns to it */
-  const lastEditorPage = React.useRef<WorkspacePage>(canvasOpen ? 'edit' : workspacePage);
+  const lastEditorPage = React.useRef<WorkspacePage>('canvas');
   /**
    * The canvas is a page of the workspace like the others, and the only one drawn over the panes: while it is open
    * the film's panes, its timeline and its chat are not there, and the film is paused where it was.
@@ -638,6 +637,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const pauseRef = React.useRef<() => void>(() => {});
   /* the pages are all live: Audio and Deliver carry their own panels */
   const goPage = React.useCallback((next: WorkspacePage) => {
+    /* only the canvas workspace is reachable now: presets/shortcuts/internal callers cannot strand the user on an edit page */
+    next = 'canvas';
     if (next === 'canvas' && CANVAS_HIDDEN) return;
     if (layoutEditingRef.current) return;
     if (!pageProfile(next).enabled) return;
@@ -677,7 +678,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
       if (index < 0) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
-      const page = WORKSPACE_PAGES[index];
+      const page = TOP_BAR_PAGES[index];
       if (!page || !pageProfile(page).enabled) return;
       event.preventDefault();
       showPage(page);
@@ -689,9 +690,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   /* the page the project was left on, when another project opens */
   React.useEffect(() => {
     if (CANVAS_HIDDEN) return;
-    const page = readWorkspacePage(projectId);
-    /* the page the project was on is kept separately when it is the canvas, so that leaving it comes back there */
-    lastEditorPage.current = page === 'canvas' ? 'edit' : page;
+    const page: WorkspacePage = 'canvas';
+    lastEditorPage.current = 'canvas';
     setWorkspacePageState(page);
   }, [projectId]);
   /* the canvas node a chat's reference asked to be shown (`n`: each time again) */
@@ -6901,7 +6901,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     return () => window.removeEventListener('keydown', onKey);
   }, [saveAsNow, saveNow]);
   const appMenuGroups = React.useMemo<MenuBarGroup[]>(() => {
-    const pages: WorkspacePage[] = ['media', 'edit', 'color', 'composite', 'audio', 'deliver'];
+    const pages: WorkspacePage[] = ['canvas'];
     return [
       {
         id: 'file',
@@ -7106,6 +7106,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               </Tooltip>
               {/* the edit's own: its panes, its versions, its export (the canvas has its own bars) */}
               <ProjectLayoutMenu className={TOP_BTN}
+                onlyCanvas
                 value={workspaceLayout} onChange={applyWorkspace} onReset={resetWorkspace} onSelectPage={showPage} onApplyPreset={applyPreset}
                 hasChat={Boolean(hostPanel)} viewport={workspaceViewport} timelineFitHeight={fitTimelineHeight.current} inspectorIdle={inspectorIdle} onEdit={beginLayoutEdit} layoutEditing={Boolean(layoutDraft.draft)} storageFailed={workspaceStorageFailed} />
               {canvasOpen ? null : (<>
@@ -7129,12 +7130,12 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               {!CANVAS_HIDDEN && !satellitePanel ? (
                 <>
                   <WorkspacePageTabs page={workspacePage} onSelect={showPage} pages={TOP_BAR_PAGES} disabled={Boolean(layoutDraft.draft)} />
-                  {workspacePage === 'canvas' ? (
+                  {workspacePage !== 'canvas' ? (
                     <button type="button" data-canvas-back
-                      title={t('workspacePages.backToMain')} aria-label={t('workspacePages.backToMain')}
-                      onClick={() => showPage(lastEditorPage.current)}
+                      title={t('workspacePages.canvas')} aria-label={t('workspacePages.canvas')}
+                      onClick={() => showPage('canvas')}
                       className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                      <ArrowLeft size={14} />{t('workspacePages.backToMain')}
+                      <ArrowLeft size={14} />{t('workspacePages.canvas')}
                     </button>
                   ) : null}
                 </>

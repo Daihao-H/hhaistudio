@@ -65,7 +65,7 @@ import { catalogSkills, installSkill, installedStanding, readCatalog, readDiscov
 import { freshProviders, providersRoute } from './providers/index.mjs';
 import { localModelsRoute } from './local-models.mjs';
 import { dubScriptRoute } from './dub-script.mjs';
-import { breezeRoute, dispose as disposeBreeze } from './breeze.mjs';
+import { breezeRoute, dispose as disposeBreeze, releaseBreezeForLease } from './breeze.mjs';
 import { seedvcRoute, dispose as disposeSeedvc } from './seedvc.mjs';
 import { indexttsRoute, dispose as disposeIndextts } from './indextts.mjs';
 import { aceMusicRoute, aceMusicHealth, releaseAceLease, resetAceAhead, resetAceLm, stopAceMusic, dispose as disposeAceMusic } from './ace-music.mjs';
@@ -210,6 +210,8 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     unloadAce: releaseAceLease,
     /* Tela 不常驻：只在空闲时交出租约（有渲染在跑时返回 busy，绝不强杀正在出片的 tela.exe） */
     unloadTela: () => releaseTelaForLease(),
+    /* Breeze 配音常驻 ~7 GB 显存却不在原租约名单里：纳入互斥后，空闲 Breeze 在出图/出歌/出片前被真正停掉让卡 */
+    unloadBreeze: releaseBreezeForLease,
     mode: () => readPrefs().releaseAfterJob,
     idleMs: () => readPrefs().mossIdleReleaseMs,
     log: (line) => console.log(line),

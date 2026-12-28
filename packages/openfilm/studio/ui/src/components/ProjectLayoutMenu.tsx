@@ -11,10 +11,12 @@ import { WorkspacePreview } from './WorkspacePreview';
 import { Popover } from './Popover';
 import styles from './ProjectLayoutMenu.module.css';
 
-export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat, onEdit, layoutEditing, storageFailed, viewport, timelineFitHeight, inspectorIdle, onSelectPage, onApplyPreset }: {
+export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat, onEdit, layoutEditing, storageFailed, viewport, timelineFitHeight, inspectorIdle, onSelectPage, onApplyPreset, onlyCanvas = false }: {
   className?: string; value: WorkspaceLayout; onChange: (layout: WorkspaceLayout) => void; onReset: () => void;
   viewport: {width:number;height:number}; timelineFitHeight:number; inspectorIdle:boolean;
   hasChat: boolean; onEdit: () => void; layoutEditing?: boolean; storageFailed?: boolean;
+  /** When only the canvas workspace is kept, hide edit/audio/deliver structures and presets of other pages. */
+  onlyCanvas?: boolean;
   /** Switch the workspace's editing structure (Edit / Audio / Deliver): their entries live here, not in the top bar. */
   onSelectPage: (page: WorkspacePage) => void;
   /** Apply one of the seven M2-5 presets, on its own page; the host decides how to switch pages. */
@@ -83,14 +85,14 @@ export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat
     <div ref={panel} id={id} data-layout-menu role="dialog" tabIndex={-1} aria-label={t('layout.title')} className={styles.menu}>
       <div className={styles.heading}><strong>{t('layout.title')}</strong><button type="button" data-layout-reset-legacy="" className={styles.reset} onClick={onReset}><RotateCcw size={12}/>{t('layout.restoreDefault')}</button></div>
       {/* the three editing structures: their entries used to be top-bar tabs, now they are chosen here */}
-      <div className={styles.structures} role="group" aria-label={t('workspacePages.title')}>
+      {!onlyCanvas ? <div className={styles.structures} role="group" aria-label={t('workspacePages.title')}>
         {LAYOUT_STRUCTURES.map(id=><button key={id} data-layout-page={id} type="button" aria-pressed={value.page===id} className={styles.structure} onClick={()=>{if(value.page!==id)onSelectPage(id);}}>{t(`workspacePages.${id}`)}</button>)}
-      </div>
+      </div> : null}
       {/* The canvas is a mode of its own (a board, not an editing structure), but since V3.6 D1 the top bar
           reaches it directly, so this menu does not carry a second switch for it — one page, one entry. */}
       <p className={styles.modeLabel}>{t('layout.workspacePresets')}</p>
       <div className={styles.presets} data-workspace-presets="" role="group" aria-label={t('layout.workspacePresets')}>
-        {presetLayouts.map(({ id, layout }) => <button key={id} data-workspace-preset={id} type="button"
+        {presetLayouts.filter(({ layout }) => !onlyCanvas || layout.page === 'canvas').map(({ id, layout }) => <button key={id} data-workspace-preset={id} type="button"
           aria-pressed={sameWorkspace(value, layout, hasChat)} onClick={() => onApplyPreset(id)}>
           <WorkspacePreview layout={layout} viewport={viewport} hasChat={hasChat} timelineFitHeight={timelineFitHeight} inspectorIdle={inspectorIdle} className={styles.preview}/>
           <span>{t(`workspace.preset.${id}`)}</span>

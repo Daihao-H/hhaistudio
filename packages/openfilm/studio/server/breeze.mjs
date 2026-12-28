@@ -29,6 +29,7 @@ import { rootsForKind, walkFolders } from './discover.mjs';
 import { studioHome } from './projects.mjs';
 import { breezeManifest } from './service-manifests.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
+import { claimEngine, finishJob } from './gpu-lease.mjs';
 
 /** Where VoiceLab is looked for when the person has not said where it is. */
 /** Where VoiceLab used to be installed on the computers this was built for: last candidates, used only if still there. */
@@ -61,6 +62,8 @@ let saidLines = [];
 
 /** The instance this Studio started, if it started one. */
 const own = /** @type {{ pid: number | null, child: import('node:child_process').ChildProcess | null, error: string | null, stopping: boolean, idleTimer: NodeJS.Timeout | null }} */ ({ pid: null, child: null, error: null, stopping: false, idleTimer: null });
+/** 正在 Breeze 里跑着的语音请求数：显卡租约卸载器只在它为 0（模型热着但空闲）时停掉 Breeze 释放显存。 */
+let activeSpeech = 0;
 
 /**
  * Studio 自己拉起的 VoiceLab：最后一段语音做完这么久仍没再用到，就把它停掉。
@@ -478,6 +481,19 @@ export async function stopBreeze() {
 }
 
 /**
+ * 显卡租约的 Breeze 卸载器（gpu-lease.mjs 注入）：Breeze 空闲（没有在配音）时停掉它自己拉起的实例，
+ * 把常驻的 ~7 GB 显存还给图片 / 视频 / 音乐引擎。Breeze 正在配音或外部程序自己拉起时不强杀，报人话原因让租约等待。
+ */
+export async function releaseBreezeForLease() {
+  if (activeSpeech > 0) return { ok: true, released: false, reason: '正在配音' };
+  const said = await stopBreeze();
+  if (said.stopped) logLine('gpu lease: idle Breeze stopped, VRAM released for another engine');
+  if (said.stopped) return { ok: true, released: true };
+  if (said.external) return { ok: true, released: false, reason: '外部程序拉起的 Breeze 正在常驻' };
+  return { ok: true, released: true };
+}
+
+/**
  * Make sure VoiceLab is up with its model loaded, waiting for it within a total budget.
  * @param {{ timeoutMs?: number, signal?: AbortSignal }} [options]
  * @returns {Promise<{ port: number, folder: string }>}
@@ -549,8 +565,11 @@ export async function breezeSpeech({ text, instruction = '', presetId = '', refA
   const ctrl = new AbortController();
   const stop = () => { ctrl.abort(); cancelGeneration(port); };
   signal?.addEventListener('abort', stop, { once: true });
+  /* 配音也要用 7 GB 以上的显存：开工前先向显卡租约拿卡（把 ComfyUI/ACE 等热权重请走），不能绕过租约跟出图互抢 */
+  await claimEngine('breeze');
   const timer = setTimeout(stop, timeoutMs);
   timer.unref?.();
+  activeSpeech += 1;
   try {
     const res = await fetch(`${base(port)}/api/tts`, { method: 'POST', body: form, signal: ctrl.signal });
     if (!res.ok) {
@@ -585,8 +604,11 @@ export async function breezeSpeech({ text, instruction = '', presetId = '', refA
     if (ctrl.signal.aborted) throw new LocalError('timeout', 'Breeze TTS 2 这次生成超时了。', '把要读的文字调短一些，再试一次。');
     throw new LocalError('engine-failed', '没有连上 Breeze TTS 2 服务。', '确认 VoiceLab 已启动（设置 → 服务 → 本机服务 → Breeze TTS 2），再试一次。', { detail: e instanceof Error ? e.message : String(e) });
   } finally {
+    activeSpeech = Math.max(0, activeSpeech - 1);
     clearTimeout(timer);
     signal?.removeEventListener('abort', stop);
+    /* 收尾按 prefs.releaseAfterJob 走租约保温/释放：'always' 与动态保温都记档，下次其它引擎来拿卡时可即时释放 */
+    void finishJob('breeze').catch(() => {});
   }
 }
 
