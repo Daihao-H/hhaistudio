@@ -12,6 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 import { readFilm } from '../../src/film-doc.mjs';
+import { settleTracks } from './track-layout.mjs';
 
 /** @typedef {import('./ops.mjs').FilmValue} FilmValue @typedef {import('./ops.mjs').Clip} Clip @typedef {import('./ops.mjs').Track} Track */
 /**
@@ -662,6 +663,8 @@ export function merge3(base, ours, theirs, doubt = new Set(), owns = (/** @type 
   if (stage.from === 'o' && !alike(stage.v, theirs.stage)) kept.add('stage');
   if (stage.v !== undefined) film = { stage: structuredClone(/** @type {FilmValue['stage']} */ (stage.v)), ...film };
   film = orderTracks(film, base, ours, theirs, kept, doubt.has('order'), owns('order'));
+  /* 合并出来的轨道顺序也要守「画面轨恒在音频轨之上」：合并可能把一条音频轨插到两条画面轨之间 */
+  film = { ...film, tracks: settleTracks(film.tracks) };
   /* the first of a film's tracks with one of `track`'s clips */
   const [tb, to, tw] = [B, O, W].map((m) => (/** @type {Track} */ track) => Math.min(...track.clips.map((c) => m.get(c.id)?.t ?? Infinity)));
   for (const track of film.tracks) {

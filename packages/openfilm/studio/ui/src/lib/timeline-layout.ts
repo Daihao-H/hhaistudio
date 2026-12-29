@@ -1284,7 +1284,11 @@ export function layoutTracks(evaluated: TimelineFilm): TimelineTrack[] {
     }
   };
 
-  const rows = [...byIndex.entries()].sort((a, b) => a[0] - b[0]);
+  /* film.html's track list is a stacking order, top first: every picture row above every sound row (the server keeps
+     films in that one order, see settleTracks; a film written by an agent in another order is drawn in this one too,
+     so a sound row never shows up between two picture rows). Each group keeps film.html's own order. */
+  const rows = [...byIndex.entries()].sort((a, b) =>
+    (a[1].kind === 'audio' ? 1 : 0) - (b[1].kind === 'audio' ? 1 : 0) || a[0] - b[0]);
   /* nothing at all: no rows, so the timeline shows its "drag assets here" state instead of dead rows (with length 0
      every gesture is off). Partly empty tracks are drawn: they are where things get dropped. */
   if (rows.every(([, row]) => row.blocks.length === 0 && !row.captions)) return [];

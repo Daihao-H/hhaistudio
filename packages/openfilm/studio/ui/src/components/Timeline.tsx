@@ -3614,6 +3614,21 @@ export const Timeline = React.memo(function Timeline({
     const startY = e.clientY;
     let dragging = false;
     let hoverLane = laneIndex;
+    /* The rows of this head's kind, in the order drawn: pictures above, sounds below (settleTracks holds that order in
+       the film too). A head dragged across the line keeps to its own band, so the drop line never shows a place the
+       film could not stand in. */
+    const ownLanes = tracks
+      .map((row, i) => ({ row, i }))
+      .filter(({ row }) => row.docIndex != null && (row.role === 'audio') === (tracks[laneIndex]?.role === 'audio'))
+      .map(({ i }) => i);
+    const inBand = (lane: number): number => {
+      const first = ownLanes[0];
+      const last = ownLanes[ownLanes.length - 1];
+      if (first == null || last == null) return lane;
+      if (lane < first) return first;
+      if (lane > last) return last;
+      return ownLanes.includes(lane) ? lane : first;
+    };
 
     const move = (ev: PointerEvent): void => {
       if (!dragging) {
@@ -3622,7 +3637,7 @@ export const Timeline = React.memo(function Timeline({
         document.body.style.cursor = 'grabbing';
         document.body.style.userSelect = 'none';
       }
-      hoverLane = laneAtY(ev.clientY);
+      hoverLane = inBand(laneAtY(ev.clientY));
       setLaneOrder({ fromLane: laneIndex, hoverLane, fromDoc });
     };
     const up = (): void => {
@@ -3641,6 +3656,14 @@ export const Timeline = React.memo(function Timeline({
         toDoc = tracks[hoverLane]?.docIndex;
       }
       if (toDoc == null || toDoc === fromDoc) return;
+      /* A track keeps to its kind's band: pictures above, sounds below (settleTracks holds that order in the film
+         too). A head dragged across the line lands on the nearest row of its own kind instead of snapping back. */
+      const sound = tracks[laneIndex]?.role === 'audio';
+      const band = tracks.filter((row) => row.docIndex != null && (row.role === 'audio') === sound).map((row) => row.docIndex as number);
+      if (band.length) {
+        toDoc = band.reduce((best, one) => (Math.abs(one - toDoc!) < Math.abs(best - toDoc!) ? one : best), band[0]!);
+        if (toDoc === fromDoc) return;
+      }
       /* the track itself moved: a caption track has no clip of film.html to say it through */
       if (onEditOps) { void onEditOps([{ op: 'reorder', from: fromDoc, to: toDoc }], 'history.stepTrackOrder'); return; }
       void onEditBlocks?.([{

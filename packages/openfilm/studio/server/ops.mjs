@@ -8,7 +8,7 @@ import { FILM_FILE, clipFade, clipFadeCurve, clipFadeManual, clipIdFor, clipKind
 import { checkVolumeCurve, volumeCurveWindow } from '../../src/volume-curve.mjs';
 import { checkPanCurve, panCurveWindow } from '../../src/pan-curve.mjs';
 import { MOTION_PROPS, animationsOf, motionName, motionPrefix, readMotion, readMotionOff, readMotionOffEntries, shiftMotion, withAnimations, withMotionOff, writeMotion } from '../../src/clip-motion.mjs';
-import { plainTrack } from './track-layout.mjs';
+import { plainTrack, settleTracks } from './track-layout.mjs';
 
 /** @typedef {{ src: string, id: string, [field: string]: unknown }} Clip */
 /** @typedef {{ src: string, kind?: 'captions' | 'subtitles', srclang?: string, label?: string }} TrackCaptions */
@@ -301,6 +301,9 @@ export function applyOps(value, ops) {
   if (ops.every((op) => op.op === 'track-layout')) return value;
   /* After the whole edit, so every operation in it names tracks as the ones before it left them. */
   dropEmptyTracks(value);
+  /* Studio's one track order (settleTracks): pictures above sounds, so no edit can leave a film reading V-A-V. A
+     track-layout edit is left alone above: organizing only rearranges a run of one kind, and undo repeats that run. */
+  value.tracks = settleTracks(value.tracks);
   fitFades(value);
   fitClipLengths(value);
   ownMotion(value);
