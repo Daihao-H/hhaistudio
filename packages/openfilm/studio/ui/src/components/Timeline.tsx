@@ -15,6 +15,7 @@ import { indexLane } from '@/lib/lane-index';
 import React from 'react';
 import { flushSync } from 'react-dom';
 import { compoundFolder } from '../../../server/compound.mjs';
+import { isPartFilm } from '@/lib/part-film';
 import {
   ArrowLeftRight,
   ListRestart,
@@ -693,7 +694,7 @@ const sourceKeyOf = (block: Pick<TimelineBlock, 'id' | 'clipId'>): string => blo
  * effects) are editor things, not source pages.
  */
 function sourcePageOf(block: TimelineBlock): string | null {
-  if (compoundFolder(block.src)) return null;
+  if (isPartFilm(block.src)) return null;
   const named = block.attrs?.['data-source'];
   if (typeof named === 'string' && named.trim()) return named.split('#')[0] ?? null;
   const src = block.src?.split('#')[0] ?? '';
@@ -4925,7 +4926,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
               endMs: endMs - startMs,
               sourceAt: (filmMs: number) => curveSourceMs({ ...remapCurve, startMs }, startMs + filmMs) ?? trimFromMs,
             } : undefined;
-            const compound = Boolean(compoundFolder(block.src));
+            const compound = isPartFilm(block.src);
             const visual = block.kind === 'mg' || block.kind === 'video';
             /* a sound of its own (not a picture's own audio): the only clips with a gain dot */
             const pureSound = block.kind === 'voice' || block.kind === 'sfx' || block.kind === 'music';
