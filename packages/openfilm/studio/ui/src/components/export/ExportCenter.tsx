@@ -460,7 +460,7 @@ export function ExportCenter(props: ExportCenterProps) {
         const v = s.video;
         return [{
           kind: 'video', codec: videoCodec, frame: resolveFrame(v.frame), fill: v.fill, shortEdge: v.shortEdge, fps: fpsFor(v.fps),
-          quality: v.quality, audio: v.audio, label: selectedVideoPreset?.name ?? codecName(videoCodec), ...burn(v.burn), ...fx(),
+          quality: v.quality, audio: v.audio, passthrough: v.passthrough, label: selectedVideoPreset?.name ?? codecName(videoCodec), ...burn(v.burn), ...fx(),
           ...(selectedVideoPreset ? { preset: selectedVideoPreset.name } : {}),
           ...(captions > 0 && v.sidecar !== 'none' && videoCodec !== 'png' ? { sidecar: v.sidecar } : {}),
           ...(v.audio && v.loudness != null && videoCodec !== 'png' ? { loudness: v.loudness } : {}),
@@ -744,6 +744,12 @@ export function ExportCenter(props: ExportCenterProps) {
                       </Field>
                     )}
                   </div>
+                  {videoCodec === 'h264' && (
+                    <Field label={t('exportCenter.passthrough')}>
+                      <Toggle checked={s.video.passthrough} onChange={(passthrough) => patch('video', { passthrough })} label={t('exportCenter.passthroughOn')} />
+                      <span className="mt-1 block text-[11px] leading-snug text-[var(--text-faint)]">{t('exportCenter.passthroughHint')}</span>
+                    </Field>
+                  )}
                   {videoCodec !== 'png' && (
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <Field label={t('exportCenter.audio')}>

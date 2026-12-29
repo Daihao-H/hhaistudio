@@ -131,7 +131,7 @@ export { exportsRoot, projectExportsFolder };
  * @typedef {{ frame?: FrameId, fill?: 'contain' | 'cover', burnSubtitles?: boolean }} Framing
  * @typedef {Framing & { kind: 'video', codec?: VideoCodec, shortEdge?: number, scale?: number,
  *   fps?: number, quality?: Quality, audio?: boolean, clip?: string, preset?: string, sidecar?: 'srt' | 'vtt', hardware?: boolean, loudness?: number,
- *   samples?: number, shutter?: number }} VideoAsk
+ *   samples?: number, shutter?: number, passthrough?: boolean }} VideoAsk
  * @typedef {Framing & { kind: 'gif', width?: number, fps?: number }} GifAsk
  * @typedef {{ kind: 'audio', format?: 'wav' | 'm4a' | 'mp3', mix?: boolean, stems?: boolean | 'track' | 'bus' }} AudioAsk
  * @typedef {Framing & { kind: 'stills', as?: 'files' | 'zip', format?: 'png' | 'jpg', shortEdge?: number, at?: number[] }} StillsAsk
@@ -517,6 +517,7 @@ function checked(/** @type {ExportAsk} */ ask) {
       if (!between(ask.shutter, 0, 1)) throw new ExportError('shutter: 0 to 1');
       if (ask.quality !== undefined && !['standard', 'high', 'master'].includes(ask.quality)) throw new ExportError('quality: standard, high or master');
       if (ask.hardware !== undefined && typeof ask.hardware !== 'boolean') throw new ExportError('hardware: true or false');
+      if (ask.passthrough !== undefined && typeof ask.passthrough !== 'boolean') throw new ExportError('passthrough: true or false');
       if (ask.clip !== undefined && (typeof ask.clip !== 'string' || !ask.clip || ask.clip.length > 200)) throw new ExportError(`clip: a clip id of ${FILM_FILE}`);
       if (ask.preset !== undefined && (typeof ask.preset !== 'string' || ask.preset.length > 60)) throw new ExportError('preset: a name, at most 60 characters');
       if (ask.sidecar !== undefined && ask.sidecar !== 'srt' && ask.sidecar !== 'vtt') throw new ExportError('sidecar: srt or vtt');
@@ -1255,6 +1256,9 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
       /* no fps asked: render's own (30) */
       const fps = ask.fps;
       const quality = ask.quality ?? 'high';
+      /* 直通（render.mjs passThrough / stream-copy.mjs）：h264 的 mp4、非 master 档、整部影片才有意义。
+         片子不合条件时 render 自己回落逐帧画，这里只是一句话的开关 */
+      const passThrough = ask.passthrough !== false && codec === 'h264' && quality !== 'master' && !clip && !burn;
       const have = await encoders();
       const chipFor = chipCodec(codec, quality);
       const hw = ask.hardware !== false && chipFor ? await hardwareEncoder(chipFor, have) : null;
@@ -1290,7 +1294,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
           } else {
             /* named by the file it makes, not the partial one: an export the app quit or crashed in is resumed by the next
                (render-resume.mjs); one cancelled here leaves nothing */
-            const rendered = await renderTo(job, target, part, { ...opts, resumeAs: out }, signal);
+            const rendered = await renderTo(job, target, part, { ...opts, resumeAs: out, ...(passThrough ? { passthrough: true } : {}) }, signal);
             selectedRanges = rendered.ranges ?? null;
             keepLog(rendered);
           }
@@ -1301,7 +1305,7 @@ export function createExports({ journal, onChange = () => {}, captions = subtitl
           broken(hw);
           ({ encoder, opts } = how(null));
           update(job, { encoder, framesDone: 0, progress: 0, etaMs: null });
-          const rendered = await renderTo(job, target, part, { ...opts, resumeAs: out }, signal);
+          const rendered = await renderTo(job, target, part, { ...opts, resumeAs: out, ...(passThrough ? { passthrough: true } : {}) }, signal);
           selectedRanges = rendered.ranges ?? null;
           keepLog(rendered);
         }

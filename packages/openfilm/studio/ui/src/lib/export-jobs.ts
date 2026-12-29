@@ -41,7 +41,9 @@ export type ExportRequest = {
   fxAnimations?: readonly FxAnimation[];
 } & (
   | (Framing & { kind: 'video'; codec: ExportVideoCodec; shortEdge?: number; fps: number; quality: ExportQuality; audio: boolean;
-    clip?: string; scale?: number; preset?: string; sidecar?: 'srt' | 'vtt'; loudness?: number })
+    clip?: string; scale?: number; preset?: string; sidecar?: 'srt' | 'vtt'; loudness?: number;
+    /** 直通导出（stream copy）：片子每帧只有一段已按导出参数编好的素材时，不重编码、只接片段；不合条件自动回落 */
+    passthrough?: boolean })
   | (Framing & { kind: 'gif'; width: number; fps: number })
   /* stems: true = one file per sound role; 'track' | 'bus' = one per channel of the project's mix chain */
   | { kind: 'audio'; format: 'wav' | 'm4a' | 'mp3'; mix: boolean; stems: boolean | 'track' | 'bus' }

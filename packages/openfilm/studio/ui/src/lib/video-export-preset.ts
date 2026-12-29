@@ -16,6 +16,9 @@ export interface VideoExportSettings {
   sidecar: 'none' | 'srt' | 'vtt';
   /** The whole film's loudness in LUFS, true peaks under -1 dBTP; null: as mixed. */
   loudness: number | null;
+  /** 直通导出（stream copy）：整片素材编码一致、切点都在关键帧上时不重编码，只把源片段接起来（秒级导出）；
+      任何一条不满足就自动回落逐帧渲染 */
+  passthrough: boolean;
 }
 
 export const DEFAULT_VIDEO_EXPORT: VideoExportSettings = {
@@ -30,6 +33,7 @@ export const DEFAULT_VIDEO_EXPORT: VideoExportSettings = {
   burn: true,
   sidecar: 'none',
   loudness: null,
+  passthrough: true,
 };
 
 export function videoExportPreset(id: string, projectFps: number): VideoExportSettings {

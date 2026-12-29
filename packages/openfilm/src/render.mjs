@@ -3,8 +3,8 @@
 import { ffmpegPrograms } from './ffmpeg-bin.mjs';
 import { diskFull } from './disk-full.mjs';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { availableParallelism, freemem, totalmem } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism, freemem, totalmem, tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { clipKind, FILM_FILE } from './film-doc.mjs';
 import { alphaCompositeFilter, broken, encoders, ensureEncoderWorks, FRAMES_709, hardwareEncoder, hardwareOptions, prores709 } from './encoders.mjs';
@@ -19,6 +19,7 @@ import { isLoudness, LOUDNESS_RANGE, LOUDNESS_SLACK, loudnessText, toLoudness, T
 import { chunkStore, chunksOf, settingsOf, signature } from './render-resume.mjs';
 import { cssTextOfEffects } from './fx-css-server.mjs';
 import { nativeSource, encodePicture, pictureChunks, pictureSegment } from './native-picture.mjs';
+import { copyableFilm, streamCopy } from './stream-copy.mjs';
 import { pictureCache } from './picture-cache.mjs';
 /* the effect stylesheet's composer lives in its own module (E-10d): exports of stills inject the same CSS, from one
    implementation. Re-exported here as tests and callers have always read it from the renderer. */
@@ -69,6 +70,61 @@ function moved(from, to) {
 
 /** The encoder a format's picture options name. @param {string[] | undefined} video */
 const encoderOf = (video = []) => video[video.indexOf('-c:v') + 1] ?? 'ffmpeg';
+
+/**
+ * 一次直通导出：画面按源片段接成文件（不重编码，只重写时间戳），影片的声音照常混出来接上。
+ * `{ ok: false, reason }` 说明这一片为什么不能直通，调用者照原样逐帧画，一行不少。
+ * @param {{ root: string, probe: any, out: string, format: { audio?: string[], tag?: string[] }, opts: Record<string, any>,
+ *   meta: { width: number, height: number, duration?: number | null }, end: number, fps: number, size: { w: number, h: number } }} task
+ * @returns {Promise<{ ok: true, frames: number, lines: string[] } | { ok: false, reason: string }>}
+ */
+async function passThrough({ root, probe, out, format, opts, meta, end, fps, size }) {
+  const started = Date.now();
+  const html = await copyableFilm(root, opts.signal);
+  if (!html) return { ok: false, reason: 'film.html 读不到（或过大）' };
+  const work = mkdtempSync(join(tmpdir(), 'openfilm-copy-'));
+  try {
+    const file = join(work, 'copy.mp4');
+    const copied = await streamCopy({ root, html, stage: { w: meta.width, h: meta.height }, size, fps, duration: end, file, signal: opts.signal });
+    if (!copied.ok) return { ok: false, reason: copied.reason };
+    /** @type {string | null} */
+    let sound = null;
+    /** @type {Awaited<ReturnType<typeof toLoudness>> | null} */
+    let loud = null;
+    if (!opts.silent) {
+      const clips = await filmSound(probe, 0);
+      if (clips.length) {
+        sound = join(work, `sound${extname(out) === '.mp4' ? '.m4a' : '.wav'}`);
+        if (opts.loudness != null) {
+          const wav = join(work, 'mix.wav');
+          await mix(clips, end, wav, ['-c:a', 'pcm_f32le']);
+          loud = await toLoudness(wav, sound, format.audio, { lufs: opts.loudness, signal: opts.signal });
+        } else await mix(clips, end, sound, format.audio);
+      }
+    }
+    opts.onProgress?.(copied.frames, copied.frames);
+    /* the copy and the sound, both copied straight into the file asked for: the only writing left is the container's
+       index. Written into `out` itself (not moved there): the two can be on different disks */
+    await ffmpeg(['-i', file, ...(sound ? ['-i', sound, '-map', '0:v:0', '-map', '1:a'] : ['-map', '0:v:0']),
+      '-c', 'copy', ...(format.tag ?? []), ...(extname(out) === '.mp4' ? ['-movflags', '+faststart'] : []), out], { signal: opts.signal }).done;
+    return {
+      ok: true,
+      frames: copied.frames,
+      lines: [
+        `→ ${shown(out)}`,
+        `  ${copied.frames} frames · ${fmt(end)} at ${Number(fps.toFixed(3))} fps · ${size.w}×${size.h} · 直通复制（stream copy，未重编码） · ${((Date.now() - started) / 1000).toFixed(1)} s`,
+        ...loudnessLines(opts.loudness, loud, opts.silent),
+      ],
+    };
+  } catch (error) {
+    /* 直通失败不是导出的失败：把它写了一半的文件清掉，照原样逐帧画 */
+    if (opts.signal?.aborted) throw error;
+    rmSync(out, { force: true });
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
 
 /** What an encoder out of memory says: x264's failed malloc, ffmpeg's ENOMEM, or Windows ending it (STATUS_NO_MEMORY). */
 const OUT_OF_MEMORY = /malloc of size \d+ failed|cannot allocate memory|out of memory|exit 3221225495\b/i;
@@ -214,6 +270,20 @@ export async function render(args, opts = {}) {
      through Chromium screenshots when exporting at 480p/720p or after trimming the frame edges. */
   if (!native && nativeBaseOk && /format=yuv420p/.test(format.pix || '')) {
     native = await nativeSource(root, size, end, fps, opts.signal, f0, f1, { stage: { w: meta.width, h: meta.height } });
+  }
+  /* 直通（stream-copy.mjs）：整片都是已按导出参数编好的素材、每个切点都落在关键帧上时，导出只是把源片段接起来——
+     不画、不编码，分钟级的导出变成秒级。任何一条不满足就往下走，照原样逐帧画，一行不少 */
+  if (opts.passthrough && isFilm && entry === FILM_FILE && !opts.root && !opts.nameAs && !alpha && !opts.fine
+    && !selection && !opts.clear && !cssTextOfEffects(opts.fxCss) && !opts.fxAnimations?.length && samples === 1
+    && extname(out) === '.mp4' && Number.isFinite(end) && f0 === 0 && f1 === Math.round(end * fps)) {
+    const passed = await passThrough({ root, probe, out, format, opts, meta, end, fps, size });
+    if (passed.ok) {
+      await probe.close();
+      await pool?.give(lent);
+      return { out, encoder: 'copy', nativeFrames: passed.frames, cudaFrames: 0, cachedFrames: 0, lines: passed.lines };
+    }
+    /* 为什么没用直通，只在问的时候说（HHAI_COPY_DEBUG=1），否则每部不合条件的片子都要在日志里解释一遍 */
+    if (passed.reason && process.env.HHAI_COPY_DEBUG === '1') console.error(`openfilm render: 直通不用：${passed.reason}；照原样逐帧画`);
   }
   let nativeFrames = 0;
   let cudaFrames = 0;
