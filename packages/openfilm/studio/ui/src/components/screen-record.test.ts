@@ -50,11 +50,11 @@ test('the top bar carries the screen record button, beside the page tabs', () =>
   const bar = project.indexOf('data-titlebar');
   const end = project.indexOf('--titlebar-right-x');
   const it = project.indexOf('<ScreenRecordButton');
-  /* V3.6 D1: the bar carries the two page tabs (Canvas, AI) again, so the button is measured against them */
   assert.ok(bar > 0 && end > bar, 'the top bar is there');
   assert.ok(it > bar && it < end, 'the button sits inside the top bar');
-  const tabs = project.indexOf('<WorkspacePageTabs');
-  assert.ok(tabs > bar && tabs < it, 'the two page tabs sit in the bar, before the screen record button');
+  /* 2026-12-29：顶部工作区只保留画布、顶栏里的工作区页签（WorkspacePageTabs）已撤掉：录屏按钮改为跟在菜单栏之后 */
+  const menu = project.indexOf('<AppMenuBar');
+  assert.ok(menu > bar && menu < it, 'the app menu bar sits in the bar, before the screen record button');
 });
 
 test('three states: not recording, recording (a red dot, the time, Stop), unavailable with a reason', () => {
