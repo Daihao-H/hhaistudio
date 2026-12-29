@@ -13,7 +13,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 /* ── 一个大文件，按 1 MiB 的块重复写出来（不下载外部数据，也不靠稀疏文件：内容要是真的） ── */
@@ -119,7 +119,10 @@ function serve(o = {}) {
   };
 }
 
-const cache = () => mkdtempSync(join(tmpdir(), 'library-download-cache-'));
+/* 每个临时缓存目录装的是 210 MB 的真字节：不回收会在系统盘 TEMP 里越攒越多（2026-12-29 实测 70 个 = 8.9 GB，把 C 盘撑到 2 GB 以下）。 */
+const leaked = [];
+const cache = () => { const dir = mkdtempSync(join(tmpdir(), 'library-download-cache-')); leaked.push(dir); return dir; };
+after(() => { for (const dir of leaked) rmSync(dir, { recursive: true, force: true }); });
 
 /** 摆一个源，跑一次 fetchLibrary，把缓存目录交回来。 */
 async function fetchInto(/** @type {ReturnType<typeof serve>[]} */ servers, /** @type {(port: number) => string} */ urlOf) {

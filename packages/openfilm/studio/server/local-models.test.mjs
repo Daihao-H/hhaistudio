@@ -56,7 +56,7 @@ before(async () => {
   await new Promise((done) => api.listen(0, '127.0.0.1', () => done(undefined)));
   base = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (api.address()).port}/api/local-models`;
 });
-after(() => { library.close(); api.close(); });
+after(() => { library.close(); api.close(); for (const one of [project, process.env.OPENFILM_HOME, process.env.OPENFILM_LIBRARY_CACHE, process.env.HHAI_SFX_WEIGHTS, pkg]) { if (one) try { rmSync(one, { recursive: true, force: true }); } catch { /* 已被删掉 */ } } });
 
 const call = async (/** @type {string} */ path, method = 'GET', body = undefined) => {
   const res = await fetch(`${base}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

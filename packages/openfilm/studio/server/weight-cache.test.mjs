@@ -41,7 +41,15 @@ function assertDefaultCacheDir(home) {
 
 test('默认落点是系统盘的 ~/.hhai-studio/weight-cache，预算 14 GB', () => {
   assertDefaultCacheDir(process.env.OPENFILM_HOME || join(homedir(),'.hhai-studio'));
-  assert.equal(cacheDir({ weightCacheDir: 'D:\\elsewhere' }), 'D:\\elsewhere');
+  /* 明确指定的目录「里面已经有缓存」就直接用它：空目录时 cacheDir 会回退到本机已搬好的那份（这台机 E:\HHAiStudio\weight-cache
+     里真有文件时，写死 D:\elsewhere 的旧断言会读到 E 盘那份），所以用一个放了文件的临时目录来测「指定即用」 */
+  const named = mkdtempSync(join(tmpdir(), 'hhai-named-cache-'));
+  try {
+    /* cacheHasFiles 认的是「类别子目录里有文件」（vae/… 这种布局），不是根目录下的散文件 */
+    mkdirSync(join(named, 'vae'));
+    writeFileSync(join(named, 'vae', 'probe.bin'), 'x');
+    assert.equal(cacheDir({ weightCacheDir: named }), named);
+  } finally { rmSync(named, { recursive: true, force: true }); }
   assert.equal(cacheBudgetBytes({}), DEFAULT_BUDGET_GB * 1024 ** 3);
   assert.equal(cacheBudgetBytes({ weightCacheGB: 0 }), 0);
   assert.equal(cacheBudgetBytes({ weightCacheGB: 4.5 }), Math.round(4.5 * 1024 ** 3));
