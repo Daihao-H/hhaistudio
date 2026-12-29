@@ -79,6 +79,8 @@ import { vramGb } from '../../src/vram.mjs';
 import { readCachedVramGb } from '../../src/hardware-cache.mjs';
 import { bindEngineLease, disposeEngineLease, leaseHeld } from './gpu-lease.mjs';
 import { model3dRoute } from './model3d.mjs';
+/* 画布「程序化影片」：Bloodshot 影片程序的进程外调用（列表/参数/渲染/进度/取消） */
+import { bloodshotRoute } from './bloodshot.mjs';
 import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
 import { trackProgressRoute, trackRoute } from './track.mjs';
@@ -573,6 +575,17 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
     if (parts[0] === 'ai') return ai.route(req, res, parts.slice(1));
     /* AI 功能页的 3D 建模（model3d.mjs）：引擎探测/启动、图片生 3D、自动绑骨、进度、产物下载 */
     if (parts[0] === 'model3d') return model3dRoute(req, res, parts.slice(1), url);
+    /* 画布的程序化影片节点（bloodshot.mjs）：列片、--params 问参数、NVENC 渲染、进度、取消。
+       运行时找法按「设置里指的目录 → 库根 runtime/bloodshot → 随包 resources」：库根跟着 MX 换盘符走。 */
+    if (parts[0] === 'bloodshot') {
+      const prefs = readPrefs();
+      const library = typeof prefs.libraryRoot === 'string' && prefs.libraryRoot ? prefs.libraryRoot : '';
+      return bloodshotRoute(req, res, parts.slice(1), {
+        dataDir: studioHome(),
+        log: () => {},
+        extra: [prefs.bloodshotDir, library ? join(library, 'runtime', 'bloodshot') : ''].filter((one) => Boolean(one)).map((one) => String(one))
+      });
+    }
     /* the prompts the person keeps, the same for every project (prompts.mjs) */
     if (parts[0] === 'prompts') return promptsRoute(req, res, parts.slice(1));
     /* the models that run on this computer (Settings → Services → Local services; local-models.mjs) */

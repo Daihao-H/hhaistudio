@@ -30,6 +30,7 @@ const SERVICE_FIELD = /** @type {const} */ ({
   ace: 'aceMusicDir',
   comfy: 'mossFolder',
   tela: 'telaFolder',
+  blood: 'bloodshotDir',
 });
 
 /** 各服务在库里的常见相对目录（覆盖 F:\HMXK 摊平布局与旧 Z:\MX\HHMX 布局），标记和扫描结果优先于它们。 */
@@ -39,6 +40,7 @@ const SERVICE_REL_CANDIDATES = /** @type {Record<string, string[]>} */ ({
   ace: ['ACE-Music-V1-Flash', 'HHMX/ACE-Music-V1-Flash'],
   comfy: ['runtime/comfyui', 'HHMX/runtime/comfyui', 'ComfyUI_windows_portable'],
   tela: ['tela', 'HHMX/tela'],
+  blood: ['runtime/bloodshot', 'HHMX/runtime/bloodshot'],
 });
 
 /** 权重根候选（用于标记里的 weights 描述）；写进 imageWeightRoots 的是库根本身（交给 expandWeightRoots 摊平所有家族）。 */
@@ -117,6 +119,12 @@ function serviceOk(/** @type {string} */ kind, /** @type {string} */ dir) {
   if (kind === 'tela') {
     return isFile(join(dir, 'app', 'bin', process.platform === 'win32' ? 'tela.exe' : 'tela'))
       || isFile(join(dir, 'app', 'bin', 'tela.exe'));
+  }
+  /* Bloodshot 的「渲染运行时」：影厅（films/*.exe）+ 影片要的 DLL 目录（bin 或 win/bin），两样齐了才算认出来 */
+  if (kind === 'blood') {
+    const films = isDir(join(dir, 'films')) || (isDir(dir) && isFile(join(dir, 'celadon.exe')));
+    const dlls = [join(dir, 'bin'), join(dir, 'win', 'bin')].some((one) => isDir(one));
+    return films && dlls;
   }
   return false;
 }
