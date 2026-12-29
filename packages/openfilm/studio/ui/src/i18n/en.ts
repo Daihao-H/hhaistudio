@@ -4231,6 +4231,7 @@ export const en = {
         video: 'Makes a video clip from a description or a picture',
         'video-search': 'Finds video clips on the web',
         translate: 'Translates subtitles into another language',
+        'seed-audio': 'Generates audio from text, dubs a voice from a reference, or dubs a video into another language',
       },
     },
   },

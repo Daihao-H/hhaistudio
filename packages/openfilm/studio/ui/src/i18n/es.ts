@@ -3761,6 +3761,7 @@ export const es: Words = {
         video: 'Crea un clip de video a partir de una descripción o una imagen',
         'video-search': 'Busca clips de vídeo en la web',
         translate: 'Traduce los subtítulos a otro idioma',
+        'seed-audio': 'Genera audio con texto, dobla una voz de una referencia o dobla un vídeo a otro idioma',
       },
     },
   },

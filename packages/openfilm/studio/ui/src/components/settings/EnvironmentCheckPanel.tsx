@@ -77,39 +77,39 @@ export function EnvironmentCheckPanel({ onGo }: { onGo: (section: SettingsSectio
 
   const counts = { pass: 0, warn: 0, fail: 0, unknown: 0 };
   for (const item of answer?.items ?? []) counts[item.status]++;
-  const summary = t('settings.selfCheck.summary')
+  const summary = t('selfCheck.summary')
     .replaceAll('{pass}', String(counts.pass))
     .replaceAll('{warn}', String(counts.warn))
     .replaceAll('{fail}', String(counts.fail))
     .replaceAll('{unknown}', String(counts.unknown));
 
-  const overall = answer ? t(`settings.selfCheck.overall.${answer.overall}`) : t('settings.selfCheck.group');
+  const overall = answer ? t(`selfCheck.overall.${answer.overall}`) : t('selfCheck.group');
 
   return (
-    <SettingsGroup title={t('settings.selfCheck.group')} footnote={t('settings.selfCheck.intro')}>
+    <SettingsGroup title={t('selfCheck.group')} footnote={t('selfCheck.intro')}>
       <SettingsItem
         mark={answer ? MARK[answer.overall] : null}
         title={overall}
-        description={state === 'failed' ? t('settings.selfCheck.failed') : answer ? summary : t('settings.selfCheck.checking')}
+        description={state === 'failed' ? t('selfCheck.failed') : answer ? summary : t('selfCheck.checking')}
         control={(
           <SettingsButton disabled={state === 'loading'} onClick={() => run(true)}>
             {state === 'loading' ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <RefreshCw size={15} aria-hidden />}
-            {state === 'loading' ? t('settings.selfCheck.checking') : t('settings.selfCheck.check')}
+            {state === 'loading' ? t('selfCheck.checking') : t('selfCheck.check')}
           </SettingsButton>
         )}
       >
         {answer ? (
           <ul className="flex flex-col gap-1.5">
             {answer.items.map((item) => {
-              const why = fill(t(`settings.selfCheck.why.${item.code}`), item.params);
-              const advice = item.status === 'pass' ? null : t(`settings.selfCheck.advice.${item.id}`);
+              const why = fill(t(`selfCheck.why.${item.code}`), item.params);
+              const advice = item.status === 'pass' ? null : t(`selfCheck.advice.${item.id}`);
               return (
                 <li key={item.id} className="flex gap-2.5 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-1.5 text-[13px] leading-snug">
                   <span className={`mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full ${TONE[item.status]}`} aria-hidden />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2">
-                      <span className="text-[var(--text)]">{t(`settings.selfCheck.items.${item.id}`)}</span>
-                      <span className="text-[var(--text-faint)]">{t(`settings.selfCheck.status.${item.status}`)}</span>
+                      <span className="text-[var(--text)]">{t(`selfCheck.items.${item.id}`)}</span>
+                      <span className="text-[var(--text-faint)]">{t(`selfCheck.status.${item.status}`)}</span>
                     </div>
                     <div className="break-words text-[var(--text-muted)]">{why}</div>
                     {advice ? <div className="break-words text-[var(--text-faint)]">{advice}</div> : null}
@@ -117,7 +117,7 @@ export function EnvironmentCheckPanel({ onGo }: { onGo: (section: SettingsSectio
                   {item.fix ? (
                     <button type="button" onClick={() => onGo(item.fix === 'general' ? 'general' : 'models')}
                       className="shrink-0 self-center text-[var(--text-muted)] underline underline-offset-2 transition hover:text-[var(--text)]">
-                      {t('settings.selfCheck.fix')}
+                      {t('selfCheck.fix')}
                     </button>
                   ) : null}
                 </li>
@@ -129,3 +129,4 @@ export function EnvironmentCheckPanel({ onGo }: { onGo: (section: SettingsSectio
     </SettingsGroup>
   );
 }
+

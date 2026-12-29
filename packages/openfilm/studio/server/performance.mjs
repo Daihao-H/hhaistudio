@@ -15,6 +15,7 @@ import { json, HttpError } from './http.mjs';
 import { readPrefs } from './prefs.mjs';
 import { inferenceGate } from '../../src/inference-gate.mjs';
 import { probeHardware } from '../../src/hardware-probe.mjs';
+import { modelRoots } from '../../src/model-registry.mjs';
 import { MODES, modePreset, recommendProfile, tierFor } from '../../src/perf-profile.mjs';
 import { previewBudgetOf, proxyHeightFor } from '../../src/preview-budget.mjs';
 
@@ -35,7 +36,9 @@ let pendingProbe=null;
 /** @param {boolean} force */
 async function hardwareOf(force) {
   if (!force && cache && Date.now() - cache.at < CACHE_MS) return cache;
-  if (!pendingProbe) pendingProbe=probeHardware().then(hardware=>{
+  /* 模型所在磁盘要按真正的模型库根算；没有配库根时才退回进程目录兜底 */
+  const modelPath = modelRoots()[0] ?? process.cwd();
+  if (!pendingProbe) pendingProbe=probeHardware({ modelPath }).then(hardware=>{
     cache={hardware,at:Date.now()};
     return cache;
   }).finally(()=>{pendingProbe=null;});

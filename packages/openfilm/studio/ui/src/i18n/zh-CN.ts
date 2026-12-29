@@ -4233,6 +4233,7 @@ export const zhCN: Words = {
         video: '根据描述或图片生成视频片段',
         'video-search': '在网络上查找视频素材',
         translate: '将字幕翻译成其他语言',
+        'seed-audio': '用文字生成音频，参考配音，或把视频翻配成另一种语言',
       },
     },
   },
