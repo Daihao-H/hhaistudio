@@ -33,6 +33,17 @@ test('a write from an older copy: the person\'s edits since stay, the writer\'s 
   assert.ok(readFilm(value).doc);
 });
 
+test('a merge keeps the one track order as well: pictures above sounds, whatever the tracks read before', () => {
+  /* 一份写着 V-A-V 的旧工程，两个人各改一条：合并结果不能再把音频轨夹在画面轨之间 */
+  const base = film([page('v1', { at: 1 })], [{ src: 's.wav', id: 's1' }], [page('v2', { at: 3 })]);
+  const ours = mod(base, (f) => { clip(f, 'v1').at = 2; });
+  const theirs = mod(base, (f) => { clip(f, 'v2').at = 5; });
+  const { value } = merge3(base, ours, theirs);
+  assert.deepEqual(ids(value), [['v1'], ['v2'], ['s1']]);
+  assert.equal(clip(value, 'v1').at, 2);
+  assert.equal(clip(value, 'v2').at, 5);
+});
+
 test('a unit only the writer changed is the writer\'s, a return to an older value too; both changed: the person\'s', () => {
   const base = film([page('t', { at: 4 })]);
   assert.equal(clip(merge3(base, base, film([page('t', { at: 1 })])).value, 't').at, 1);

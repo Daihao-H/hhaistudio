@@ -35,7 +35,8 @@ test('props: track flags, moves planned against the clips (a batch of moves land
   ] }]);
   assert.deepEqual(ids(f), [['a'], ['v', 'b'], ['s']], 'track 0 emptied and went; a on a new track at the top');
   const o = applyOps(film(), [{ op: 'props', edits: [{ clip: 'a', prop: 'trackOrder', value: { from: 0, to: 2 } }] }]);
-  assert.deepEqual(ids(o), [['v'], ['s'], ['a', 'b']]);
+  /* a page asked under the sound track stays above it: Studio keeps pictures above sounds (settleTracks) */
+  assert.deepEqual(ids(o), [['v'], ['a', 'b'], ['s']]);
   const l = applyOps(film(), [{ op: 'props', edits: [{ clip: 'v', prop: 'hidden', value: true }] }]);
   assert.equal(l.tracks[1].hidden, true);
   assert.throws(() => applyOps(film(), [{ op: 'props', edits: [{ clip: 'gone', prop: 'at', value: 1 }] }]), EditError);
@@ -103,7 +104,8 @@ test('insert: a copy of a clip, after a clip, on a new track, or on the last tra
   const after = applyOps(film(), [{ op: 'insert', clip: { src: 'c.html' }, after: 'a' }]);
   assert.deepEqual(ids(after)[0], ['a', 'c', 'b']);
   const fresh = applyOps(film(), [{ op: 'insert', clip: { src: 'x.wav' }, at: 3, track: { insert: 1 } }]);
-  assert.deepEqual(ids(fresh), [['a', 'b'], ['x'], ['v'], ['s']]);
+  /* the sound track opened between the pages and the footage lands in the sound band instead (settleTracks) */
+  assert.deepEqual(ids(fresh), [['a', 'b'], ['v'], ['x'], ['s']]);
   const kind = applyOps(film(), [{ op: 'insert', clip: { src: 'y.wav' }, at: 3 }]);
   assert.deepEqual(ids(kind)[2], ['s', 'y']);
 });

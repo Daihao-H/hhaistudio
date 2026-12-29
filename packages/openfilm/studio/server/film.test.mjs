@@ -135,9 +135,10 @@ test('split keeps the first half and adds the rest right after it, with a new id
 test('track flags and order', async () => {
   const root = folder(film([{ src: 'a.html', id: 'a' }], [{ src: 'b.wav', id: 'b' }]));
   let { doc } = await editProjectFilm(root, null, [{ op: 'track', track: 1, field: 'muted', value: true }, { op: 'reorder', from: 1, to: 0 }]);
-  assert.deepEqual(doc.tracks.map((t) => [t.clips[0].id, Boolean(t.muted)]), [['b', true], ['a', false]]);
-  ({ doc } = await editProjectFilm(root, null, [{ op: 'track', track: 0, field: 'muted', value: false }]));
-  assert.equal(onDisk(root).tracks[0].muted, undefined);
+  /* the sound track asked above the page track stays under it: pictures above sounds, always (settleTracks) */
+  assert.deepEqual(doc.tracks.map((t) => [t.clips[0].id, Boolean(t.muted)]), [['a', false], ['b', true]]);
+  ({ doc } = await editProjectFilm(root, null, [{ op: 'track', track: 1, field: 'muted', value: false }]));
+  assert.equal(onDisk(root).tracks[1].muted, undefined);
 });
 
 test('the revision follows the text, and Studio writes over the file, the rest of it as it was', async () => {
