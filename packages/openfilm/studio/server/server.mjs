@@ -75,6 +75,8 @@ import { engineScanRoute } from './engine-scan.mjs';
 import { disposeTela, releaseTelaForLease, telaRoute } from './tela.mjs';
 import { createResourceBroker, globalResourceBroker, setGlobalResourceBroker } from '../../src/resource-broker.mjs';
 import { defaultRun } from '../../src/hardware-probe.mjs';
+import { vramGb } from '../../src/vram.mjs';
+import { readCachedVramGb } from '../../src/hardware-cache.mjs';
 import { bindEngineLease, disposeEngineLease, leaseHeld } from './gpu-lease.mjs';
 import { model3dRoute } from './model3d.mjs';
 import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
@@ -198,14 +200,21 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
   void refreshCommunity();
   /* 统一资源账本（方案 A P0）：把 inferenceGate 和 gpu-lease 接到同一本真实 MB 显存账上。
      卸载空闲暖模型走 gpu-lease 的 releaseEngine（串行队列，绝不强杀正在生成任务）。 */
+  /* 账本起步容量：先信上次探测落盘的总显存，别把一台 48 GB 卡当成 12 GB（probe 回来后再校准） */
+  const cachedTotalMb = (readCachedVramGb() ?? 12) * 1024;
   const resourceBroker = createResourceBroker({
+    totalVramMb: cachedTotalMb,
     log: (line) => console.log(line),
     probeVram: async () => {
+      const gb = await vramGb().catch(() => null);
+      let freeMb = null;
       try {
-        const out = await defaultRun('nvidia-smi', ['--query-gpu=memory.total,memory.free', '--format=csv,noheader,nounits'], { timeoutMs: 1500 });
-        const m = String(out).match(/(\d+)\s*,\s*(\d+)/);
-        return m ? { totalMb: Number(m[1]), freeMb: Number(m[2]) } : null;
-      } catch { return null; }
+        const out = await defaultRun('nvidia-smi', ['--query-gpu=memory.free', '--format=csv,noheader,nounits'], { timeoutMs: 8000 });
+        const m = String(out).match(/(\d+)/);
+        if (m) freeMb = Number(m[1]);
+      } catch { /* 空闲显存读不到不碍事，总量已经由 vramGb 兜底 */ }
+      if (gb == null && freeMb == null) return null;
+      return { totalMb: gb != null ? Math.round(gb * 1024) : 0, freeMb: freeMb ?? 0 };
     },
   });
   resourceBroker.registerEvictor('llama-prompt', () => import('../../src/prompt-optimizer.mjs').then((mod) => mod.stop()));

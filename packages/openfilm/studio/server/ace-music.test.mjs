@@ -13,7 +13,7 @@ import {
   ACE_MUSIC_ID, ACE_LOW_VRAM_MAX_GB, DEFAULT_PORT, FALLBACK_PORT, SERVICE_BACKEND_ARGS, SERVICE_ENV, aceServiceEnv, buildSessionBody, durationFromEvents,
   portOfServiceJson, portsToTry, sessionBudgetMs, readinessError, runArgs, serviceStartArgs, songRecordPath, aceModelsFolder,
   aceRuntimeReady, portableAceRuntime, prepareAceRuntime, aceDeviceDecision, aceTorchPool, acePythonBase, DEVICE_PROBE,
-  serviceBackendArgs, aceLmDecision, TRITON_PROBE, aceAheadDecision, AHEAD_GAP_MS,
+  serviceBackendArgs, aceLmDecision, TRITON_SMOKE, aceAheadDecision, AHEAD_GAP_MS,
 } from './ace-music.mjs';
 import { LocalError } from '../../src/local-errors.mjs';
 
@@ -655,7 +655,13 @@ test('a runtime with Triton runs the quantized language model, and one without i
   assert.deepEqual(aceLmDecision({ triton: '3.5.1', preferred: 'transformers' }), { quantized: false, bits: 16 });
   /* 强制 nanovllm 但 Triton 没装上：还是基线，别起一个注定崩的 worker */
   assert.deepEqual(aceLmDecision({ triton: null, preferred: 'nanovllm' }), { quantized: false, bits: 16 });
-  assert.ok(TRITON_PROBE.includes('import triton'), '探测就是 import 一次，不加载模型');
+  /* import 得到了 Triton、但内核冒烟编不过（tcc 编译失败）：同样回基线，不装量化路径 */
+  assert.deepEqual(aceLmDecision({ triton: '3.5.1', probeFail: "tcc.exe: cuda_utils.c: No such file" }), { quantized: false, bits: 16 });
+  assert.deepEqual(aceLmDecision({ triton: null, probeFail: 'no-cuda' }), { quantized: false, bits: 16 });
+  /* 冒烟脚本真的在 CUDA 上编一个 triton 核并跑一遍，而不是只 import 一下 */
+  assert.ok(TRITON_SMOKE.includes('@triton.jit'), '探测要真的编译 triton 内核');
+  assert.ok(TRITON_SMOKE.includes('torch.cuda.synchronize'), '探测要等内核跑完');
+  assert.ok(TRITON_SMOKE.includes('HHAITRITONFAIL'), '编不过要打出失败原话');
 });
 
 test('the backend flags carry the quantized language model only when it was chosen', () => {

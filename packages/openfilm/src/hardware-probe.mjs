@@ -12,7 +12,7 @@ import os from 'node:os';
 import { statfs } from 'node:fs/promises';
 
 /** How long any one external command may take. */
-export const PROBE_TIMEOUT_MS = 3000;
+export const PROBE_TIMEOUT_MS = 8000;
 /** The backends the probe can name, in the order they are tried. */
 export const BACKEND_ORDER = /** @type {const} */ (['cuda', 'rocm', 'metal', 'directml', 'cpu', 'unknown']);
 

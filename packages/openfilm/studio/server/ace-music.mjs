@@ -530,11 +530,13 @@ export async function aceMusicStatus() {
   const ready = running && now.ready;
   const loading = running && !ready && now.readiness === 'warming';
   const error = running ? undefined : own.error ?? undefined;
+  /* Triton 内核冒烟失败时回退了 transformers：把原因留在状态消息里，面板能看到「为什么没走量化」 */
+  const lmNote = lastLmProbeError ? `（Triton 内核不可用，已回退 transformers：${lastLmProbeError}）` : '';
   const message = error
     ?? (running
-      ? (ready ? 'ACE Music V1 Flash 已就绪。'
+      ? (ready ? `ACE Music V1 Flash 已就绪。${lmNote}`
         : now.readiness === 'failed' ? 'ACE Music V1 Flash 的模型加载失败（readiness: failed）；看它的日志（~/.config/acemusic/service.log），修好后重启这个服务。'
-          : `ACE Music V1 Flash 已启动，模型还没就绪（${now.readiness}）；生成时会等它。`)
+          : `ACE Music V1 Flash 已启动，模型还没就绪（${now.readiness}）；生成时会等它。${lmNote}`)
       : configured ? 'ACE Music V1 Flash 没有运行；生成时会自动启动。'
         : '没有找到 ACE Music V1 Flash 的目录（里面有 acemusic-windows-amd64\\acemusic.exe 与 models）；在 设置 → 服务 → 本机服务 里指定它的位置。');
   return { folder, configured, running, ready, loading, progress: null, message, port: now.port, readiness: now.readiness, ...(error ? { error } : {}), license: LICENSE };
@@ -575,23 +577,54 @@ export function serviceBackendArgs({ device = 'cuda', quantized = false, bits = 
 export const SERVICE_BACKEND_ARGS = serviceBackendArgs();
 
 /**
- * 这台电脑的运行时 venv 有没有 Triton：有就能跑 nanovllm。打印一行 `HHAITRITON{版本}`。
+ * Triton 冒烟脚本：`import triton` 能过，不等于内核真编得出来。新机上 triton 3.5.1 在 JIT 编译 cuda_utils.c 时
+ * 调自带 tcc 失败，import 那一句照样返回，等到真正出歌才崩。这里直接在 CUDA 上编一个最小加法核并跑一遍：
+ * 成了打 `HHAITRITON{版本}`，编不过打 `HHAITRITONFAIL{原因}`。
  */
-export const TRITON_PROBE = 'import triton;print("HHAITRITON"+triton.__version__)';
+export const TRITON_SMOKE = [
+  'import sys',
+  'try:',
+  '    import torch, triton, triton.language as tl',
+  '    if not torch.cuda.is_available():',
+  '        print("HHAITRITONFAILno-cuda"); sys.exit(0)',
+  '    @triton.jit',
+  '    def _hhai_add(x, y, z, N, BLOCK: tl.constexpr):',
+  '        off = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)',
+  '        m = off < N',
+  '        z[off] = tl.where(m, x[off] + y[off], 0)',
+  '    N = 64',
+  '    x = torch.ones(N, device="cuda")',
+  '    y = torch.ones(N, device="cuda")',
+  '    z = torch.zeros(N, device="cuda")',
+  '    _hhai_add[(1,)](x, y, z, N, BLOCK=64)',
+  '    torch.cuda.synchronize()',
+  '    assert int(z.sum().item()) == 2 * N',
+  '    print("HHAITRITON" + triton.__version__)',
+  'except Exception as e:',
+  '    print("HHAITRITONFAIL" + str(e)[:300].replace("\\n", " "))',
+].join('\n');
 
 /**
- * 量化后端怎么定：Triton 在就走 nanovllm，按 `--bits` 现packing（`lm` 目录的 BF16 权重在加载时打包，不另要权重）。
+ * 量化后端怎么定：Triton 冒烟通过才走 nanovllm，按 `--bits` 现packing（`lm` 目录的 BF16 权重在加载时打包，不另要权重）。
  * `HHAI_ACE_LM_BACKEND=transformers` 强制回基线，`HHAI_ACE_BITS=4|8|16` 换档。
- * @param {{ triton?: string | null, preferred?: string, bits?: number }} [said]
+ * @param {{ triton?: string | null, probeFail?: string | null, preferred?: string, bits?: number }} [said]
  * @returns {{ quantized: boolean, bits: number }}
  */
-export function aceLmDecision({ triton = null, preferred = '', bits = 8 } = {}) {
+export function aceLmDecision({ triton = null, probeFail = null, preferred = '', bits = 8 } = {}) {
   const want = String(preferred || '').trim().toLowerCase();
   if (want === 'transformers') return { quantized: false, bits: 16 };
-  if (!triton) return { quantized: false, bits: 16 };
+  if (!triton || probeFail) return { quantized: false, bits: 16 };
   const asked = Number(bits);
   const width = asked === 4 || asked === 16 ? asked : 8;
   return { quantized: want === 'nanovllm' || want === '' || want === 'auto', bits: width };
+}
+
+/** 最近一次 Triton 冒烟失败的原话（日志/面板用）；null＝Triton 可用或还没探过。 @type {string | null} */
+let lastLmProbeError = null;
+
+/** 读最近一次 Triton 冒烟失败的原话。 */
+export function lastAceLmProbeError() {
+  return lastLmProbeError;
 }
 
 /** 问过就不再问：Triton 不会在两次生成之间自己长出来。 @type {{ quantized: boolean, bits: number } | null} */
@@ -654,11 +687,12 @@ function updateProbeCacheEntry(field, entry) {
 /** 忘掉 Triton 的探测结果（装上 triton 之后、或单测用）。 */
 export function resetAceLm() {
   lmChoice = null;
+  lastLmProbeError = null;
   updateProbeCacheEntry('lm', null);
 }
 
 /**
- * 问一句 venv 里的 Triton（约 1–3 秒），定下这次生成用哪个语言模型后端。
+ * 问一句 venv 里的 Triton 内核能不能真编出 CUDA 算子（约 1–3 秒），定下这次生成用哪个语言模型后端。
  * @param {string} folder @returns {Promise<{ quantized: boolean, bits: number }>}
  */
 export async function aceLmBackend(folder) {
@@ -675,14 +709,16 @@ export async function aceLmBackend(folder) {
     && cached.choice && typeof cached.choice.quantized === 'boolean') {
     const restored = /** @type {{ quantized: boolean, bits: number }} */ (cached.choice);
     lmChoice = restored;
+    lastLmProbeError = typeof cached.reason === 'string' ? cached.reason : null;
     return restored;
   }
-  let said = null;
+  /** @type {{ version: string | null, fail: string | null } | null} */
+  let answer = null;
   if (python) {
-    said = await new Promise((done) => {
+    answer = await new Promise((done) => {
       let child;
       try {
-        child = spawn(python, ['-c', TRITON_PROBE], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        child = spawn(python, ['-c', TRITON_SMOKE], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch { return done(null); }
       let out = '';
       const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } done(null); }, 30_000);
@@ -692,20 +728,26 @@ export async function aceLmBackend(folder) {
       child.once('error', () => { clearTimeout(timer); done(null); });
       child.once('close', () => {
         clearTimeout(timer);
-        const line = out.split(/\r?\n/).find((one) => one.startsWith('HHAITRITON'));
-        done(line ? line.slice('HHAITRITON'.length).trim() || 'yes' : null);
+        const lines = out.split(/\r?\n/);
+        const failLine = lines.find((one) => one.startsWith('HHAITRITONFAIL'));
+        const okLine = lines.find((one) => one.startsWith('HHAITRITON'));
+        if (failLine) done({ version: null, fail: failLine.slice('HHAITRITONFAIL'.length).trim() || 'kernel compile failed' });
+        else if (okLine) done({ version: okLine.slice('HHAITRITON'.length).trim() || 'yes', fail: null });
+        else done(null);
       });
     });
   }
-  const choice = aceLmDecision({ triton: said, preferred: forced, bits: envBits ? Number(envBits) : setBits });
+  const choice = aceLmDecision({ triton: answer?.version ?? null, probeFail: answer?.fail ?? null, preferred: forced, bits: envBits ? Number(envBits) : setBits });
   lmChoice = choice;
-  /* 只有 Triton 探测真的回答了才落盘：起不来（python 还没拷好）时不缓存，下次重问 */
-  if (python && said !== null) {
-    updateProbeCacheEntry('lm', { key: cacheKey, choice, at: Date.now() });
+  lastLmProbeError = answer?.fail ?? null;
+  /* 探针真的回答了（成功或冒烟失败都算回答）才落盘：python 还没拷好时不缓存，下次重问 */
+  if (python && answer !== null) {
+    updateProbeCacheEntry('lm', { key: cacheKey, choice, reason: answer?.fail ?? null, at: Date.now() });
   }
-  logLine(choice.quantized
-    ? `语言模型后端：nanovllm INT${choice.bits}（Triton ${said}）`
-    : `语言模型后端：transformers BF16（Triton ${said ? said : '没装上'}${forced === 'transformers' ? '，HHAI_ACE_LM_BACKEND 指定回基线' : ''}）`);
+  const why = choice.quantized
+    ? `nanovllm INT${choice.bits}（Triton ${answer?.version}）`
+    : `transformers BF16（${answer?.fail ? `Triton 内核冒烟失败：${answer.fail}` : answer?.version ? 'Triton 可用，按档位回基线' : 'Triton 没装上'}${forced === 'transformers' ? '，HHAI_ACE_LM_BACKEND 指定回基线' : ''}）`;
+  logLine(`语言模型后端：${why}`);
   return choice;
 }
 
@@ -1365,18 +1407,20 @@ function startAceShared(waitMs) {
             throw new LocalError('runtime-missing', '这台电脑上 ACE Music 的 Python 环境没装成（第一次用它要联网装一次，约 2–4 GB）。',
               '装的时候的日志在 ~/.hhai-studio/logs/ace-music-setup.log；确认这台电脑能访问 https://pypi.tuna.tsinghua.edu.cn（清华镜像），再点一次生成重试。');
           }
-          /* 环境就位后：先把 v2 短预热补丁补上，并确保 fla 线性注意力内核就位（与 torch CUDA 探测并行跑，失败不阻断） */
+          /* 环境就位后：先把 v2 短预热补丁补上；再问一句 torch 看不看得见显卡，看不见就说清是驱动旧还是没卡 */
           applyAceRuntimePatches(folder);
-          /* 环境就位后再问一句：这台电脑的 torch 看不看得见显卡。看不见就直接说清是驱动旧还是没卡，别起一个注定加载失败的服务 */
-          const [device] = await Promise.all([aceDevice(folder), ensureAceFla(folder)]);
+          const [device] = await Promise.all([aceDevice(folder)]);
           if (device.state !== 'cuda' && String(process.env.HHAI_ACE_DEVICE || '').toLowerCase() !== 'cpu') {
             /* 记在状态里：音乐面板只轮询 /api/ace-music/status，服务没起来时它只会说「没有运行」，
                那句「为什么没起来」不落到 own.error 上，人点「准备模型」就看不到任何反应 */
             own.error = device.fix ? `${device.message}${device.fix}` : device.message;
             throw new LocalError(device.code, device.message, device.fix);
           }
-          /* 再问一句运行时里有没有 Triton：有就走 nanovllm 量化解码（本机实测解码 28.6 → 68.9 tok/s），没有就回 BF16 */
+          /* 再问一句 Triton 内核能不能真编出来：能就走 nanovllm 量化解码（本机实测解码 28.6 → 68.9 tok/s），不能就回 BF16 */
           const lm = device.state === 'cuda' ? await aceLmBackend(folder) : { quantized: false, bits: 16 };
+          /* fla 线性注意力内核同样走 Triton JIT：只有纳米 vLLM 量化路径才装；回基线 transformers 时不装，
+             免得在 Triton 内核编不过的机器上再白装一个同样会 JIT 失败的包 */
+          if (lm.quantized) await ensureAceFla(folder);
           /* 这张卡多大，决定 LOW_VRAM 写不写：48 GB 的卡不该跑 12 GB 的低显存档（见 aceServiceEnv） */
           const vram = device.state === 'cuda' ? await vramGb() : null;
           if (!own.child && !(await aceMusicHealth()).up) {
