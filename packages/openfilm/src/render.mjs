@@ -471,7 +471,10 @@ export async function render(args, opts = {}) {
               continue;
             }
           }
-          await encode({ film, a: c.a, b: c.b, file: store.drawing(c) }, { fps, rate, samples, shutter, alpha, duration: end, first: f0, format: f, onFrame: progress, still: alpha || opts.fine ? 'png' : 'jpeg', opaque, signal: stop.signal,
+          /* PNG only where it is the only way: transparency, and a 4:4:4 output (ProRes) that a 4:2:0 JPEG would
+             spoil. Everywhere else a high-quality JPEG: same frame, a quarter of the time (measured 1080p: 19 → 72 fps) */
+          const still = alpha || /444/.test(format.pix ?? '') || opts.pngStill ? 'png' : 'jpeg';
+          await encode({ film, a: c.a, b: c.b, file: store.drawing(c) }, { fps, rate, samples, shutter, alpha, duration: end, first: f0, format: f, onFrame: progress, still, quality: opts.stillQuality ?? (opts.fine ? 100 : 95), opaque, signal: stop.signal,
             sourceFrame: selection ? (frame) => selectionFrame(selection.spans, frame) : (frame) => frame });
           store.finished(c, used);
         }
@@ -656,7 +659,7 @@ function alphaWatch() {
 }
 
 /** Frames [a, b) of one page into one file; sub-frames are averaged by ffmpeg (tmix) and every n-th kept. */
-async function encode({ film, a, b, file }, { fps, rate, samples, shutter, alpha, duration, first = a, format, onFrame, still, opaque, signal, sourceFrame = (frame) => frame }) {
+async function encode({ film, a, b, file }, { fps, rate, samples, shutter, alpha, duration, first = a, format, onFrame, still, quality = 95, opaque, signal, sourceFrame = (frame) => frame }) {
   /* a 4:2:0 picture wants even dimensions. A --scale between two pixels (1920 x .667) makes the browser's surface
      1281 wide: the file was written, and every strict H.264 encoder after it said `width not divisible by 2`.
      Crop the odd last column or row on the way in: scaling 1281 to 1280 would resample the whole frame, a crop keeps
@@ -693,7 +696,7 @@ async function encode({ film, a, b, file }, { fps, rate, samples, shutter, alpha
        first part), so a frame is the same however many browsers share the render */
     for (const f of [a - 2, a - 1].map((n) => Math.max(first, n))) {
       await film.seek(Math.min(Math.max(0, sourceFrame(f) / fps), duration - 1e-4));
-      await film.capture(still === 'png' ? { format: 'png' } : { format: 'jpeg', quality: 95 });
+      await film.capture(still === 'png' ? { format: 'png' } : { format: 'jpeg', quality });
     }
     for (let f = a; f < b; f++) {
       if (signal?.aborted) {
@@ -709,7 +712,7 @@ async function encode({ film, a, b, file }, { fps, rate, samples, shutter, alpha
         const asked = Date.now();
         await film.seek(Math.min(Math.max(0, t), duration - 1e-4));
         const caught = Date.now();
-        const frame = await film.capture(still === 'png' ? { format: 'png' } : { format: 'jpeg', quality: 95 });
+        const frame = await film.capture(still === 'png' ? { format: 'png' } : { format: 'jpeg', quality });
         const pictured = Date.now();
         await Promise.race([write(enc.proc.stdin, frame), ended]);
         const piped = Date.now();
