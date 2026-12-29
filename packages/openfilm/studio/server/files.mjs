@@ -635,7 +635,9 @@ export async function bringIn(root, into, paths, mode, { anywhere = false, platf
         try { await makeLink(from, at, info.isDirectory() ? 'dir' : 'file'); }
         catch (e) {
           const code = /** @type {NodeJS.ErrnoException} */ (e).code;
-          if (platform !== 'win32' || !rel.startsWith('assets/') || !['UNKNOWN', 'EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL', 'ENOSYS', 'EXDEV'].includes(code ?? '')) throw e;
+          /* Windows 上没有创建符号链接的权限时退回「记一条引用」：实测 1.1.47 的动效同步在
+             non-admin 下报的是 **EBADF**（symlink privilege 缺失），原来那张码表里没有它 */
+          if (platform !== 'win32' || !rel.startsWith('assets/') || !['UNKNOWN', 'EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'EINVAL', 'ENOSYS', 'EXDEV', 'EBADF'].includes(code ?? '')) throw e;
           changeMediaReferences(root, (entries) => [...entries, { name: rel, to: from, directory: info.isDirectory(), added: Date.now(), size: info.size, mtimeMs: info.mtimeMs }]);
         }
         return rel;

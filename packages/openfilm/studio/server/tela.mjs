@@ -622,6 +622,7 @@ export function splitTelaStream(held, chunk) {
   return { lines: parts.slice(0, -1), rest: parts[parts.length - 1] };
 }
 
+/** @param {string} bin @param {string[]} args @param {any} req @param {string} taskId @param {any} state */
 function runTelaProcess(bin, args, req, taskId, state) {
   const timeoutMs = Number.isFinite(req.timeoutMs) && Number(req.timeoutMs) > 0 ? Number(req.timeoutMs) : 1_800_000;
   let held = '';
@@ -701,8 +702,8 @@ function runTelaProcess(bin, args, req, taskId, state) {
       if (!cause && code === 0) { settle(); return; }
       if (cause === 'abort' || cause === 'stop') { settle(cancelledError()); return; }
       const tailLines = state.tail.filter(Boolean);
-      const interesting = tailLines.filter((one) => /error|out of memory|no_kernel_image|cudaMalloc/i.test(one));
-      const stderrLines = String(state.stderr).trim().split(/\r?\n/).map((one) => one.trim()).filter(Boolean);
+      const interesting = tailLines.filter((/** @type {string} */ one) => /error|out of memory|no_kernel_image|cudaMalloc/i.test(one));
+      const stderrLines = String(state.stderr).trim().split(/\r?\n/).map((/** @type {string} */ one) => one.trim()).filter(Boolean);
       const picked = (interesting.length ? interesting.slice(-5) : (stderrLines.length ? stderrLines.slice(-3) : tailLines.slice(-3))).join('\n');
       logTo(`---- render ${cause === 'timeout' ? 'timeout' : 'failed'} ----\n${tailLines.join('\n')}\n${state.stderr}`);
       if (cause === 'timeout') {

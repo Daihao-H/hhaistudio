@@ -35,6 +35,9 @@ import { auditCache, cacheBudgetBytes, cacheDir, cacheStatus, isNetworkDrive, sw
 import { preferLocalRuntime } from './comfy-runtime.mjs';
 import { studioHome } from './projects.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
+/* 进度：moss 的 runs 表是画布那条路的真源，同时往 task-progress 写一份，供 `local-models/runs` 与
+   `transcribe-progress` 读到同一份阶段与百分比 */
+import { endTask, reportTask } from '../../src/task-progress.mjs';
 import { driverNoteForSaid } from './gpu-driver.mjs';
 import { MOSS_LICENSE, buildWorkflow, sizeOk, weightsAt, IDEOGRAM_ID, IDEOGRAM_DIR, buildIdeogramWorkflow, ideogramSizeOk, ideogramWeightsAt } from '../../src/local-image-engines.mjs';
 import { RELAY_ID, KANDINSKY_ID, KANDINSKY_NAME, UPSCALE_SCALES, upscaleWeightsAt, upscaleWantedFiles, scaleOf,
@@ -48,7 +51,7 @@ import { vramGb } from '../../src/vram.mjs';
 import { COMFY_HIGHVRAM_MIN_GB, UPSCALE_MIN_GB, hardwareProfile } from '../../src/hardware-profile.mjs';
 
 /** 解析 nvidia-smi 的 compute_cap（例如 "7.5" → 7.5），解析不出返回 null。 */
-export function parseComputeCap(said) {
+export function parseComputeCap(/** @type {string | null | undefined} */ said) {
   const n = Number(String(said ?? '').trim().split(/\r?\n/)[0]);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
@@ -69,7 +72,7 @@ export function gpuComputeCap() {
  * 在 sm_75（如 RTX 2060，compute cap < 8.0）上实测必报 cutlass Mma not implemented 并 Fatal Python error 崩掉 ComfyUI。
  * 因此 compute cap < 8 的卡强制回退 exact；查询不到时保持用户选择（节点内部图片路径另有 Triton 兜底）。
  */
-export function kernelsForCard(kernels, computeCap) {
+export function kernelsForCard(/** @type {string} */ kernels, /** @type {number | null} */ computeCap) {
   if (kernels === 'exact') return 'exact';
   if (computeCap !== null && Number.isFinite(computeCap) && computeCap < 8) return 'exact';
   return 'fast';
@@ -1231,6 +1234,13 @@ function putRun(taskId, state, token) {
   runs.set(taskId, { ...state, ...(token !== undefined ? { token } : {}), at: Date.now() });
   const timer = setTimeout(() => runs.delete(taskId), 300_000);
   timer.unref?.();
+  /* 同一个进度也写一份到全局进度表：面板走 `/api/local-models/runs/<taskId>`、画布走 `/api/local-image/runs/<taskId>`，
+     两条路读到的阶段与百分比因此是同一份真数据，不用各自再猜 */
+  const pct = typeof state.percent === 'number' && Number.isFinite(state.percent) ? state.percent : 0;
+  const note = typeof state.message === 'string' ? state.message : '';
+  if (state.state === 'running' || state.state === 'queued') reportTask(taskId, 'run', pct, note || undefined);
+  if (state.state === 'done') reportTask(taskId, 'write', 100, note || '正在写入文件');
+  if (state.state === 'done' || state.state === 'failed') endTask(taskId);
 }
 
 /** 连续几次探不到 /history、连 /system_stats 也不通：引擎已经不在了，别把队列堵到 900 秒超时 */
@@ -1718,7 +1728,7 @@ function stageReference(/** @type {string} */ file, /** @type {string} */ tag) {
  * `signal` cancels only this job. Returns the PNG's bytes and what it was made with.
  * @param {{ prompt: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number, ref?: string,
  *   refs?: string[], mask?: string, strength?: number, refStrength?: number, tier?: string, model?: string, magic?: boolean,
- *   snapback?: boolean, signal?: AbortSignal, taskId?: string,
+ *   snapback?: boolean, expand?: { left?: number, top?: number, right?: number, bottom?: number }, signal?: AbortSignal, taskId?: string,
  *   timeoutMs?: number }} asked
  *   `ref` is one reference picture (img2img); `refs` is several (多图参考) and wins over `ref`.
  *   `mask` is an absolute path: the PNG whose transparent part is redrawn, only used with a single reference.

@@ -2220,10 +2220,15 @@ export function setAceMusicFolder(raw) {
   return folder;
 }
 
-/** Stop the instance Studio started itself, when Studio goes away (not waited on: it must not hold up closing). */
+/** Stop the instance Studio started itself, when Studio goes away (not waited on: it must not hold up closing).
+ *  只停「这个 Studio 进程自己起的」实例：aceMusicHealth() 的端口表里永远带着默认 23765/23784，本机另开的
+ *  Studio、单测里起的临时 Studio 关掉时也会走到这里——不认 own.started 就朝别人的服务发 /api/shutdown，
+ *  正在生成的歌会被 ACE 取消成 paused（2026-12-29 实测：并发跑单测时 ACE 连续 paused / 模型加载超时）。 */
 export function dispose() {
+  const mine = own.started;
   resetAceOwn();
   void releaseAceOwnLease();
+  if (!mine) return;
   void aceMusicHealth().then((now) => {
     if (!now.up) return;
     return fetch(`${base(now.port)}/api/shutdown`, { method: 'POST', signal: AbortSignal.timeout(3000), headers: { 'content-type': 'application/json' }, body: '{}' });

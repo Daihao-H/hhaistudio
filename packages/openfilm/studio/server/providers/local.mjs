@@ -27,7 +27,8 @@ import { readPrefs } from '../prefs.mjs';
 import { LocalError } from '../../../src/local-errors.mjs';
 import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progress.mjs';
 import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
-import { breezeEngine } from '../breeze.mjs';
+import { isLoaded, loadedKey } from '../../../src/local-limits.mjs';
+import { breezeEngine, breezeStatus, BREEZE_ID } from '../breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine } from '../indextts.mjs';
 import { ACE_MUSIC_ID, aceMusicFound, coverSong, generate as generateAceMusic, landSong, retakeSong } from '../ace-music.mjs';
 import { claimEngine, finishJob } from '../gpu-lease.mjs';
@@ -80,7 +81,7 @@ export function expandPlan(args, ref) {
   const bh = Number(m[2]);
   if (!(bw > 0 && bh > 0)) return null;
   const asked = Math.min(100, Math.max(5, Math.round(Number(args['expand-pct']) || 50))) / 100;
-  /** @type {{ left: number, right: number, top: number, bottom: number }} 这一方向要不要长 */
+  /** @type {{ left: boolean, right: boolean, top: boolean, bottom: boolean }} 这一方向要不要长 */
   const grows = {
     left: side === 'left' || side === 'horizontal' || side === 'all',
     right: side === 'right' || side === 'horizontal' || side === 'all',
@@ -314,6 +315,27 @@ const kinds = (models) => /** @type {Verb[]} */ (Object.keys(models).filter((ver
 
 const RUN = fileURLToPath(new URL('../../../src/local-run.mjs', import.meta.url));
 
+/**
+ * Breeze TTS 2 是侧车服务：它自己报 `/api/progress` 的 ratio（0–1）与一句 message（「模型正在加载…」「正在合成…」）。
+ * 配音时每 1.5 s 读一次，进度条与阶段文案就是它真说的话——不是我们按秒数猜的。
+ * @param {string} taskId @returns {() => void} 停表
+ */
+function followBreeze(taskId) {
+  let stopped = false;
+  /** @returns {Promise<void>} */
+  const tick = async () => {
+    if (stopped) return;
+    const status = await breezeStatus().catch(() => null);
+    if (stopped || !status) return;
+    const pct = Number.isFinite(status.progress) ? Number(status.progress) * 100 : 0;
+    reportTask(taskId, status.ready ? 'run' : 'load', pct, status.message || (status.ready ? '正在合成语音' : '正在加载语音模型'));
+  };
+  void tick();
+  const timer = setInterval(() => { void tick(); }, 1500);
+  timer.unref?.();
+  return () => { stopped = true; clearInterval(timer); };
+}
+
 /** A model run (local-run.mjs), stopped with `signal`; what it printed, or a sentence saying why it failed. */
 function runLocal(/** @type {string[]} */ args, /** @type {AbortSignal} */ signal, /** @type {(line: string) => void} */ onLine = () => {}) {
   return new Promise((done, fail) => {
@@ -523,6 +545,9 @@ export default {
         const stepsAsked = number(args.steps);
         const runSteps = model.id === IDEOGRAM_ID ? ideogramStepsFor(args.quality, stepsAsked) : run.steps;
         ctx.say(`Making a picture on this computer with ${model.name}…`);
+        /* 出图前先说一句在做什么：冷启时要等 ComfyUI 起进程 + 读十来 GB 权重，进度条先有个阶段文案 */
+        const imageTask = typeof args.taskId === 'string' ? args.taskId : '';
+        if (imageTask) reportTask(imageTask, 'prepare', 0, `正在准备 ${model.name} 引擎（冷启要读权重，第一次最慢）`);
         /* 图生图：面板上传的参考图（绝对路径）与强度；相对路径按项目根解析 */
         /* 参考图：一张走 img2img（可配 mask 局部重绘），多张走模型原生的 reference_latents（多图参考） */
         const refRaws = (Array.isArray(args.ref) ? args.ref : typeof args.ref === 'string' ? [args.ref] : [])
@@ -699,9 +724,20 @@ export default {
         /* 第三层封顶：算力吞吐。大卡上“显存够、但一次跑二十分钟”看着像卡死，所以当这台机器有实测吞吐
            （HHAI_VIDEO_SEC_PER_MP_STEP）时，按帧数往下收到时长护栏以内；没有实测就原样不动——用猜的常数砍预算
            比不砍更糟（见 src/hardware-profile.mjs 的 clampToTimeGuard）。 */
+        /* 2026-12-29：baseName / distilledSteps / steps / loraStrength 原来声明在下面（第 724 行起），
+           这里先引用了 distilledSteps → 任何走 ComfyUI 的视频生成都会在 clampToTimeGuard 处抛
+           ReferenceError: Cannot access 'distilledSteps' before initialization（Tela 分支在 576 行提前 return 才没踩到）。
+           声明全部提到 guard 之前。 */
+        /* speed/quality 现在是「尺寸 + 步数」两件事：speed = 320×256 / 4 步（草稿，热态约 20–30 s）；
+           quality = 480×384 / 8 步（出片，热态约 5 min）。显式 --steps 仍会生效，但被 MAX_VIDEO_STEPS 夹住。
+           蒸馏档（Pika Flex 的 lcm + 固定 sigma 串）步数由方案自己定死，speed/quality 对它只影响尺寸。 */
+        const baseName = recipeAsked?.base ?? 'sulphur-gguf';
+        const distilledSteps = recipeAsked?.steps ?? null;
+        const steps = distilledSteps ?? videoStepsFor(tier, args.steps);
+        const loraStrength = number(args['lora-strength']) ?? 1;
         const guard = clampToTimeGuard({
           width: dims.width, height: dims.height, frames: askedFrameTotal,
-          steps: distilledSteps ?? videoStepsFor(tier, args.steps),
+          steps,
           secPerMpStep: measuredSecPerMpStep(), minFrames: MIN_FRAMES,
         });
         if (guard.trimmed) {
@@ -718,13 +754,6 @@ export default {
         const firstFromRef = Boolean(firstRaw) && !(typeof args['first-frame'] === 'string' && args['first-frame']);
         const lastRaw = typeof args['last-frame'] === 'string' ? args['last-frame'] : '';
         const absOf = (/** @type {string} */ s) => s ? (isAbsolute(s) ? s : join(ctx.root, s)) : '';
-        /* speed/quality 现在是「尺寸 + 步数」两件事：speed = 320×256 / 4 步（草稿，热态约 20–30 s）；
-           quality = 480×384 / 8 步（出片，热态约 5 min）。显式 --steps 仍会生效，但被 MAX_VIDEO_STEPS 夹住。
-           蒸馏档（Pika Flex 的 lcm + 固定 sigma 串）步数由方案自己定死，speed/quality 对它只影响尺寸。 */
-        const baseName = recipeAsked?.base ?? 'sulphur-gguf';
-        const distilledSteps = recipeAsked?.steps ?? null;
-        const steps = distilledSteps ?? videoStepsFor(tier, args.steps);
-        const loraStrength = number(args['lora-strength']) ?? 1;
         const squeezed = !windowed && dims.width < longSide ? `，为放下 ${frames} 帧画面缩到 ${dims.width}×${dims.height}` : '';
         const windowNote = windowed ? `，按 ${CONTEXT_WINDOW_FRAMES} 帧窗口分段采样（耗时较长）` : '';
         const how = distilledSteps
@@ -781,11 +810,13 @@ export default {
           abc: args['leave-score'] === true || args['leave-score'] === 'true',
         };
         ctx.say(`Generating music on this computer with ${model.name}…`);
-        beginTask(taskId, 'analyse');
+        beginTask(taskId, 'prepare');
+        reportTask(taskId, 'prepare', 0, '正在启动 ACE Music 服务');
         let made;
         try {
           const onProgress = (/** @type {number} */ ratio, /** @type {string | undefined} */ note) => {
-            reportTask(taskId, 'analyse', ratio * 100);
+            /* note 是侧车说的「已生成 3.5 / 10 s」，进度条与文案都用它原话，不另编 */
+            reportTask(taskId, 'run', ratio * 100, note ? `正在生成 ${note}` : `正在生成（${model.name}）`);
             if (note) ctx.say(`${model.name}: ${note}`);
           };
           made = retake
@@ -852,7 +883,10 @@ export default {
         const more = Object.values(extra).some((v) => v !== undefined) ? [JSON.stringify(extra)] : [];
         /* 这一跑的名字：进度条（transcribe-progress 同款）与「机器现在忙不忙」（/api/local-models/busy）靠它认 */
         const taskId = typeof args.taskId === 'string' ? args.taskId : '';
-        beginTask(taskId, 'analyse');
+        beginTask(taskId, 'prepare');
+        /* 阶段文案按真实状态写，不按秒数猜：权重已经热着就直接说「正在生成」，冷着才说「正在加载模型」 */
+        reportTask(taskId, 'prepare', 0, '正在腾出显卡（别的引擎先让开）');
+        if (!isLoaded(readPrefs().loadedModels, loadedKey(verb, model.id))) reportTask(taskId, 'load', 0, `正在加载 ${model.name} 的权重`);
         /* 本地 GGUF 音乐/音效（常驻 audiocpp_server 或回退 audiocpp_cli）以前不占租约，会和热着的 ComfyUI / ACE-Music
            抢 12 GB 显存（也是偶发 40–99s 的根因）。现在统一作为第四方租客 'audiocpp-local' 拿卡：开工前由租约先卸对方，
            跑完按保温策略留热，任何 ComfyUI/ACE/Tela 来 claim 时都会先把常驻 server 里的权重卸干净再交接。 */
@@ -860,7 +894,15 @@ export default {
         try {
           await claimEngine('audiocpp-local');
           audioCardClaimed = true;
-          await runLocal([verb, model.id, prompt, sec === null ? '' : String(sec), out, ...more], ctx.signal);
+          reportTask(taskId, 'run', 0, `正在生成（${model.name}）`);
+          await runLocal([verb, model.id, prompt, sec === null ? '' : String(sec), out, ...more], ctx.signal, (line) => {
+            if (!line.startsWith('@@progress ')) return;
+            try {
+              const at = JSON.parse(line.slice(11));
+              if (at && Number.isFinite(Number(at.pct))) reportTask(taskId, 'run', Number(at.pct), `正在生成（${model.name}）`);
+            } catch { /* not ours: ignored */ }
+          });
+          reportTask(taskId, 'write', 100, '正在写入文件');
         } finally {
           endTask(taskId);
           if (audioCardClaimed) await finishJob('audiocpp-local').catch(() => {});
@@ -884,7 +926,22 @@ export default {
         const sample = own ?? join(ctx.root, voice);
         if (!existsSync(sample)) throw new Error(`这个音色不在本机：${voice} 既不是音色库里的音色，也不是项目里的录音。`);
         ctx.say(`Speaking on this computer with ${model.name}…`);
-        await runLocal(['tts', model.id, said, out, JSON.stringify({ voice: sample, ...(scanPath ? { family: familyOf(scanPath), weights: scanPath } : {}) })], ctx.signal);
+        const taskId = typeof args.taskId === 'string' ? args.taskId : '';
+        /* 配音的进度条：Breeze 是侧车服务，它自己报 /api/progress 的比例与文案（「模型正在加载…」），
+           我们就照它说的写；audio.cpp 那条路没有分步，只写阶段（热着的模型直接说「正在合成」）。 */
+        beginTask(taskId, 'prepare');
+        const breeze = model.id === BREEZE_ID;
+        if (breeze) reportTask(taskId, 'load', 0, '正在启动语音引擎（首次加载模型较慢）');
+        else if (isLoaded(readPrefs().loadedModels, loadedKey('tts', model.id))) reportTask(taskId, 'run', 0, `正在合成（${model.name}）`);
+        else reportTask(taskId, 'load', 0, `正在加载 ${model.name} 的权重`);
+        const stopBeat = breeze ? followBreeze(taskId) : null;
+        try {
+          await runLocal(['tts', model.id, said, out, JSON.stringify({ voice: sample, ...(scanPath ? { family: familyOf(scanPath), weights: scanPath } : {}) })], ctx.signal);
+          reportTask(taskId, 'write', 100, '正在写入文件');
+        } finally {
+          stopBeat?.();
+          endTask(taskId);
+        }
         const bytes = new Uint8Array(await readFile(out));
         const dur = wavSeconds(bytes);
         return {
