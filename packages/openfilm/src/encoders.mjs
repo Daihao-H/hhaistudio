@@ -174,6 +174,7 @@ function works(encoder) {
 
 /** Ensure this process has trialled `encoder` (and recorded any verified NVENC fallback binary) at least once.
  * Export render workers fork fresh processes and cannot inherit the parent's in-memory `verified` map. */
+/** @param {string} encoder */
 export async function ensureEncoderWorks(encoder) {
   return works(encoder);
 }

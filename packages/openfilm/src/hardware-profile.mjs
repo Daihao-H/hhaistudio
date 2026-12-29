@@ -108,7 +108,7 @@ export function clampToTimeGuard(run) {
   const mp = (Math.max(1, Number(run.width) || 1) * Math.max(1, Number(run.height) || 1)) / 1_000_000;
   const steps = Math.max(1, Math.round(Number(run.steps) || 1));
   /** 时长≈像素×帧×步×每兆像素每步；按帧数线性缩，缩到 minFrames 为止 */
-  const sec = (frames) => Math.round(mp * frames * steps * rate * 10) / 10;
+  const sec = (/** @type {number} */ frames) => Math.round(mp * frames * steps * rate * 10) / 10;
   let frames = frames0;
   if (sec(frames) > guard && frames > minFrames) {
     /* 帧数落在 17k+5 的格子上（MiniMax 的合法长度），向下取到护栏以内 */
