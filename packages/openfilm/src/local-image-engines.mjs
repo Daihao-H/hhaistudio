@@ -92,9 +92,10 @@ function buildEditWorkflow(
  */
 export function buildWorkflow(
   /** @type {{ prompt: string, width?: number, height?: number, steps?: number, cfg?: number, seed?: number, ref?: string,
-   *   refs?: string[], mask?: string, strength?: number, refStrength?: number, editLora?: string }} */
+   *   refs?: string[], mask?: string, strength?: number, refStrength?: number, editLora?: string,
+   *   expand?: { left: number, top: number, right: number, bottom: number } }} */
   { prompt, width = 1024, height = 1024, steps = 50, cfg = 3, seed = -1, ref = '', refs = undefined,
-    mask = '', strength = 0.6, refStrength = 1, editLora = '' },
+    mask = '', strength = 0.6, refStrength = 1, editLora = '', expand = undefined },
   /** @type {{ dit?: string, clip?: string, vae?: string }} */
   names = {},
 ) {
@@ -115,15 +116,25 @@ export function buildWorkflow(
   const list = (Array.isArray(refs) ? refs : []).filter(Boolean);
   const one = list.length ? list : (ref ? [ref] : []);
   const many = one.length > 1;
+  /* 扩图（outpaint）：单张参考图 + 四边要扩多少像素。ComfyUI 的 ImagePadForOutpaint 把图放到一张更大的画布上、
+     同时给出「扩出来的地方」的 mask（新建区为 1，原图区为 0），正好是 SetLatentNoiseMask 要的语义——
+     和局部重绘用同一条采样路，只是 mask 由节点生成而不是画布刷出来（2026-12-29 加）。 */
+  const pads = expand && one.length === 1 && !many ? {
+    left: Math.max(0, Math.round(Number(expand.left) || 0)),
+    top: Math.max(0, Math.round(Number(expand.top) || 0)),
+    right: Math.max(0, Math.round(Number(expand.right) || 0)),
+    bottom: Math.max(0, Math.round(Number(expand.bottom) || 0)),
+  } : null;
+  const padded = Boolean(pads && (pads.left + pads.top + pads.right + pads.bottom) > 0);
   /* 装了 edit LoRA 就优先走它：对参考图的还原度明显更高（见 buildEditWorkflow 的注释） */
   if (many && editLora) {
     return buildEditWorkflow({ prompt, w, h, steps: count, cfg: scale, seed: chosen, refs: one,
       refStrength: Math.max(0, Math.min(4, Number(refStrength) || 1)), editLora, dit, clip, vae });
   }
-  const redraw = Boolean(mask && one.length === 1);
-  const denoise = redraw || many ? 1 : one.length ? Math.max(0.05, Math.min(0.95, Number(strength) || 0.6)) : 1;
-  /** @type {[string, number]} 采样起点：局部重绘走 mask 后的 latent，单图走编码后的参考图，多图/文生图走空 latent */
-  const latentNode = redraw ? ['14', 0] : one.length && !many ? ['12', 0] : ['6', 0];
+  const redraw = Boolean(mask && one.length === 1 && !padded);
+  const denoise = redraw || padded || many ? 1 : one.length ? Math.max(0.05, Math.min(0.95, Number(strength) || 0.6)) : 1;
+  /** @type {[string, number]} 采样起点：局部重绘走 mask 后的 latent，扩图走「补齐后那张」的 latent，单图走编码后的参考图，多图/文生图走空 latent */
+  const latentNode = redraw || padded ? ['14', 0] : one.length && !many ? ['12', 0] : ['6', 0];
   /** @type {[string, number]} 多图时正/负条件由 ReferenceMultiLatent 带出参考 latent */
   const positiveNode = many ? ['21', 0] : ['4', 0];
   /** @type {[string, number]} */
@@ -143,8 +154,17 @@ export function buildWorkflow(
   };
   if (one.length === 1) {
     nodes['10'] = { class_type: 'LoadImage', inputs: { image: one[0] ?? '' } };
-    nodes['11'] = { class_type: 'ImageScale', inputs: { image: ['10', 0], upscale_method: 'lanczos', width: w, height: h, crop: 'center' } };
+    /* 扩图：不是把参考图缩到 w×h，而是把它放到更大的画布上，扩出来的四边交给采样去补 */
+    nodes['11'] = padded
+      ? { class_type: 'ImagePadForOutpaint', inputs: { image: ['10', 0],
+        left: /** @type {any} */ (pads).left, top: /** @type {any} */ (pads).top,
+        right: /** @type {any} */ (pads).right, bottom: /** @type {any} */ (pads).bottom, feathering: 32 } }
+      : { class_type: 'ImageScale', inputs: { image: ['10', 0], upscale_method: 'lanczos', width: w, height: h, crop: 'center' } };
     nodes['12'] = { class_type: 'VAEEncode', inputs: { pixels: ['11', 0], vae: ['3', 0] } };
+  }
+  if (padded) {
+    /* 补齐节点的第二输出就是「扩出来处为 1」的 mask，不用再套 InvertMask */
+    nodes['14'] = { class_type: 'SetLatentNoiseMask', inputs: { samples: ['12', 0], mask: ['11', 1] } };
   }
   if (redraw) {
     /* 不要再套 InvertMask：ComfyUI 的 LoadImage 已经把 alpha 反转过了（nodes.py 的 `mask = 1. - alpha`）。

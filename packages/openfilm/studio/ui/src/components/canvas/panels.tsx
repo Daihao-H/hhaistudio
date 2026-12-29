@@ -534,6 +534,14 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
   const mode = data.make === 'video' ? modeOf(data.opts, model, pictureCount) : null;
   /* a clip made from frames: its first (and last) frame as slots, the pictures wired in filling them in order */
   const pictureInputs = inputs.filter((i) => i.media === 'image');
+  /* 扩图（outpaint）：接了一张图、选了往哪边长，就把原图真实尺寸一起记下来（服务端按它算要补多少像素，
+     再夹回 1024 上限）。尺寸取画布文件表里的 w/h，不猜。 */
+  const expandSource = pictureInputs.length === 1 && pictureInputs[0]?.path ? board.fileOf(pictureInputs[0].path) : null;
+  const pickExpand = (side: 'left' | 'right' | 'top' | 'bottom' | 'all' | undefined) => {
+    const w = expandSource?.w ?? 0;
+    const h = expandSource?.h ?? 0;
+    setOpts({ expand: side, expandBase: side && w && h ? `${w}x${h}` : undefined, expandPct: data.opts?.expandPct ?? 50 });
+  };
   const slots: Array<{ label: 'first' | 'last'; input: (typeof inputs)[number] | undefined }> = mode === 'first' ? [{ label: 'first', input: pictureInputs[0] }]
     : mode === 'firstLast' ? [{ label: 'first', input: pictureInputs[0] }, { label: 'last', input: pictureInputs[1] }] : [];
   const firstFrame = slots[0]?.input?.path ? board.fileOf(slots[0].input.path) : null;
@@ -565,6 +573,8 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
   const seedable = (SEED_KINDS as readonly string[]).includes(data.make);
   const seed = data.opts?.seed;
   const spec = [data.opts?.format && model?.formats?.includes(data.opts.format) ? data.opts.format.toUpperCase() : null, ratios ? ratio : null, quality ? t(`canvas.make.qualities.${quality}`) : null, size ? size.toUpperCase() : null,
+    /* 扩图也进概览：这一版是往外扩的，看得出来 */
+    data.make === 'image' && data.opts?.expand ? `${t('canvas.make.expand')} ${data.opts.expandPct ?? 50}%` : null,
     /* 加速器与强度也进概览：一眼看出这一条走的是哪套配方 */
     accelName ? (loraRange ? `${accelName}·${(data.opts?.loraStrength ?? 1).toFixed(1)}` : accelName) : null,
     lengths && sec !== null ? t('canvas.make.seconds').replace('{n}', String(sec)) : null,
@@ -844,11 +854,34 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
                   ) : null}
                   {data.make === 'image' && pictureInputs.length && !data.opts?.mask ? (
                     /* 图生图：接了一张图就按它改。幅度低贴近原图（换背景、调细节），高则整个画面重画。
-                       局部重绘（mask）时引擎把 denoise 钉在 1，这个滑块不起作用，所以那种情况不显示。 */
-                    <Slider label={t('canvas.make.strength')} value={Math.round((data.opts?.strength ?? 0.6) * 100)} min={5} max={95} step={5}
-                      shown={t('canvas.make.strengthShown').replace('{n}', String(Math.round((data.opts?.strength ?? 0.6) * 100)))}
-                      hint={t('canvas.make.strengthHint')}
-                      onChange={(n) => setOpts({ strength: n / 100 })} />
+                       局部重绘（mask）时引擎把 denoise 钉在 1，这个滑块不起作用，所以那种情况不显示。
+                       扩图时同样钉在 1（扩出来的地方必须重画），也不显示。 */
+                    data.opts?.expand ? null : (
+                      <Slider label={t('canvas.make.strength')} value={Math.round((data.opts?.strength ?? 0.6) * 100)} min={5} max={95} step={5}
+                        shown={t('canvas.make.strengthShown').replace('{n}', String(Math.round((data.opts?.strength ?? 0.6) * 100)))}
+                        hint={t('canvas.make.strengthHint')}
+                        onChange={(n) => setOpts({ strength: n / 100 })} />
+                    )
+                  ) : null}
+                  {data.make === 'image' && pictureInputs.length === 1 && !data.opts?.mask && expandSource ? (
+                    /* 扩图：接了一张图才有意义。往哪边长、长多少；成品尺寸到 1024 就停，服务端会自动收幅度。
+                       扩图与「重绘」互斥（都是整块补画），选了扩图就不再显示重绘的强度滑块。 */
+                    <>
+                      <Choices title={t('canvas.make.expand')} columns={3} items={[
+                        { key: 'off', label: t('canvas.make.expandOff'), on: !data.opts?.expand, pick: () => pickExpand(undefined) },
+                        { key: 'left', label: t('canvas.make.expandLeft'), on: data.opts?.expand === 'left', pick: () => pickExpand('left') },
+                        { key: 'right', label: t('canvas.make.expandRight'), on: data.opts?.expand === 'right', pick: () => pickExpand('right') },
+                        { key: 'top', label: t('canvas.make.expandTop'), on: data.opts?.expand === 'top', pick: () => pickExpand('top') },
+                        { key: 'bottom', label: t('canvas.make.expandBottom'), on: data.opts?.expand === 'bottom', pick: () => pickExpand('bottom') },
+                        { key: 'all', label: t('canvas.make.expandAll'), on: data.opts?.expand === 'all', pick: () => pickExpand('all') },
+                      ]} />
+                      {data.opts?.expand ? (
+                        <Slider label={t('canvas.make.expandPct')} value={data.opts?.expandPct ?? 50} min={10} max={100} step={5}
+                          shown={t('canvas.make.expandShown').replace('{n}', String(data.opts?.expandPct ?? 50))}
+                          hint={t('canvas.make.expandHint')}
+                          onChange={(n) => setOpts({ expandPct: n })} />
+                      ) : null}
+                    </>
                   ) : null}
                   {sizes ? (
                     /* 视频的 480p 是 12 GB 卡能跑的档，720p 以上要换大显存机器，标签上直接说明 */

@@ -67,7 +67,7 @@ test('a machine with CUDA is read as such, with the physical cores the platform 
   assert.equal(hardware.ram.freeMb, 49152);
   assert.equal(hardware.modelDisk.type, 'unknown');
   assert.ok((hardware.modelDisk.freeGb ?? 0) > 0);
-  assert.deepEqual(hardware.unknown, ['modelDisk.type']);
+  assert.deepEqual(hardware.unknown, ['gpu.computeCap', 'modelDisk.type'], '计算能力问不到要能说出来');
   assert.equal(hardware.probedAt, 1_700_000_000_000);
   assert.equal(hardware.fingerprint, 'NVIDIA GeForce RTX 3090|24GB|6c/12t');
 });

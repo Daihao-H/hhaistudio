@@ -8,6 +8,9 @@
  * `wan` / `qwen3vl` (borrowed labels), but ComfyUI detects the diffusion model from its state_dict as FLOW_AV (H3),
  * and the GGUF CLIP loader needs type='minimax'. These were verified against the pinned ComfyUI on 2026-11-30.
  */
+/* 显存档位只有一处定义（src/hardware-profile.mjs）：这里读出来算预算，不再自己写 12/16/24/32 这些数 */
+import { CARD_TIERS, VIDEO_SCALE_CEILING, cardTier } from './hardware-profile.mjs';
+
 /** The id the model list uses for video. */
 export const VIDEO_ID = 'sulphur3_h3_video';
 /** Its name wherever it is offered. */
@@ -186,18 +189,20 @@ export const FRAME_PIXEL_BUDGET = 56 * 480 * 288;
  * 480p 那一档的像素×帧预算按显存档放大（2026-12-29 新机取证阶段）：`FRAME_PIXEL_BUDGET` 是 12 GB 卡实测出来的
  * 上限，48 GB 的卡照抄它，选 5 秒 480p 就会被缩成 320×192。放大只按显存线性给、有上限，且 12 GB 及以下、
  * 问不到显存时一律是 1×——本机实测的那条路一个字不变。
+ *
+ * 档位本身现在只在 `hardware-profile.mjs` 里定义（`CARD_TIERS` / `VIDEO_SCALE_CEILING`）：这里只是把它按显存读出来，
+ * 不再自己写一份，两个地方的数不会各说各话。
  * @type {{ min: number, scale: number }[]}
  */
-export const VIDEO_BUDGET_SCALES = [{ min: 32, scale: 3 }, { min: 24, scale: 2 }, { min: 16, scale: 1.5 }];
+export const VIDEO_BUDGET_SCALES = CARD_TIERS.map((one) => ({ min: one.min, scale: one.videoScale }));
 
 /**
  * 这张卡的预算倍数：16 GB 1.5×、24 GB 2×、32 GB 及以上 3×；12 GB 及以下、问不到显存都是 1×。
+ * 上限由模型（帧数/分辨率训练区间）与时长护栏封住，不因为显存更大就继续放大。
  * @param {unknown} vram 总显存 GiB（`vramGb()`）；null/NaN＝问不到
  */
 export function videoBudgetScale(vram) {
-  const gb = Number(vram);
-  if (!Number.isFinite(gb) || gb <= 12) return 1;
-  return VIDEO_BUDGET_SCALES.find((one) => gb >= one.min)?.scale ?? 1;
+  return Math.min(VIDEO_SCALE_CEILING, cardTier(vram).videoScale);
 }
 
 /**

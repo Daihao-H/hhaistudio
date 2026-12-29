@@ -58,6 +58,8 @@ import { readPrefs, writePrefs } from './prefs.mjs';
 import { rootsForKind, walkFolders } from './discover.mjs';
 import { claimEngine, finishJob, holdsLease, leaseState, releaseLeaseHolder, retainForWarmup } from './gpu-lease.mjs';
 import { globalResourceBroker } from '../../src/resource-broker.mjs';
+/* ACE 的低显存分界只有一处定义（src/hardware-profile.mjs） */
+import { ACE_LOW_VRAM_MAX_GB as ACE_LOW_VRAM_MAX } from '../../src/hardware-profile.mjs';
 let activeAceJobs = 0;
 async function finishAceJob(keepWarmPort = -1) {
   if (--activeAceJobs !== 0) return;
@@ -736,8 +738,10 @@ export const SERVICE_ENV = {
  * 低显存档的分界（GiB）：上游 `profile/device.py:361` 自己也是「total ≤ 12 GiB 才装 LOW_VRAM」。我方过去把这张表
  * 无条件注入，48 GB 的卡（Quadro RTX 8000）也被钉在 12 GB 档：DiT 与解码器轮流上卡（`worker.py` take_turns）、
  * 文本编码器 tower 被 `.to('cpu')` park 在主机内存（`dit.py`），于是显存永远看着用不满。
+ *
+ * 这个数字现在只有一处定义（`src/hardware-profile.mjs`）：96 GB、128 GB 的卡同样走上游大卡档，不需要第三个档位。
  */
-export const ACE_LOW_VRAM_MAX_GB = 12;
+export const ACE_LOW_VRAM_MAX_GB = ACE_LOW_VRAM_MAX;
 
 /**
  * 这台卡该用的 ACE 环境变量：≤12 GB（或问不到显存）走低显存档，>12 GB 不写 `ACEMUSIC_LOW_VRAM`，交上游自己的

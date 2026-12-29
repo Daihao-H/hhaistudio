@@ -120,6 +120,10 @@ export interface MakeOptions {
   strength?: number;
   /** 多图参考时「多听参考图」的强度（0.5–2）：1 为训练值，越高越贴近参考图（装了 edit LoRA 才生效） */
   refStrength?: number;
+  /** 扩图（outpaint）：往哪边长、长多少（按那一边的百分比）、原图多大（`WxH`，画布按素材真实尺寸记下来）。
+      只在接了一张图时成立；扩出去的部分由模型补画，服务端把它夹回 1024 上限。 */
+  expand?: 'left' | 'right' | 'top' | 'bottom' | 'horizontal' | 'vertical' | 'all';
+  expandPct?: number; expandBase?: string;
   /** a voice-over's voice, its id at its service (`openfilm get tts --voice`) */
   voice?: string;
   /** 本地视频的加速器档位（spec.accels 里的一个）；不选就是用模型自己的默认配方 */
@@ -596,6 +600,14 @@ export function makeRequest(node: CanvasNode & { make: MakeKind }, inputs: reado
     if (refs.length) { args.ref = refs; used = refs.length; }
     /* 图生图的改动幅度：只在接了参考图时有意义；走局部重绘时引擎把 denoise 钉在 1，这时传了也不起作用 */
     if (refs.length && opts.strength !== undefined && !opts.mask) args.strength = String(opts.strength);
+    /* 扩图（outpaint）：一张参考图 + 往哪边长 + 长多少。原图尺寸由画布按素材真实尺寸带过去（expand-base = WxH），
+       服务端按 1024 上限夹回来，扩出去的部分由模型补画；选了扩图就不再传改动幅度（引擎里 denoise 钉在 1）。 */
+    if (refs.length === 1 && opts.expand && opts.expandBase) {
+      args.expand = opts.expand;
+      args['expand-pct'] = String(opts.expandPct ?? 50);
+      args['expand-base'] = opts.expandBase;
+      delete args.strength;
+    }
     /* 多图参考的还原强度：只在接了多张时才有意义（装了 edit LoRA 才生效，没装会被忽略） */
     if (refs.length > 1 && opts.refStrength !== undefined) args['ref-strength'] = String(opts.refStrength);
     /* the first picture wired in redrawn where the mask leaves it clear, or where the changes are drawn on it */

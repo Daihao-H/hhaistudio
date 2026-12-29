@@ -44,6 +44,8 @@ import { cancelDownload, downloadStates, downloadWeight } from '../../src/local-
 import { COMFY_RUNTIME, cancelRuntime, comfyRootIn, installRuntime, runtimeSources, runtimeState } from '../../src/local-image-runtime.mjs';
 import { cancelDep, depsState, installDep } from '../../src/local-python-deps.mjs';
 import { vramGb } from '../../src/vram.mjs';
+/* 显存档位、精度档与超分门槛只有一处定义（src/hardware-profile.mjs），这里只读 */
+import { COMFY_HIGHVRAM_MIN_GB, UPSCALE_MIN_GB, hardwareProfile } from '../../src/hardware-profile.mjs';
 
 /** 解析 nvidia-smi 的 compute_cap（例如 "7.5" → 7.5），解析不出返回 null。 */
 export function parseComputeCap(said) {
@@ -1027,8 +1029,11 @@ export function writeMossCkLauncher() {
 /**
  * 多大的卡才默认让 ComfyUI 把模型留在显存里：16 GB 起（perf-profile 的 xxl / max 档）。12 GB 与问不到显存都维持
  * `auto`，本机实测的那一套一字不动。
+ *
+ * 数字只有一处定义（`src/hardware-profile.mjs` 的 `COMFY_HIGHVRAM_MIN_GB`）：48 GB、96 GB、128 GB 都是同一档，
+ * 更大的卡不需要第二档——它们要的是“权重别卸回主机内存”，这件事 `--highvram` 一件就够。
  */
-export const HIGHVRAM_MIN_GB = 16;
+export const HIGHVRAM_MIN_GB = COMFY_HIGHVRAM_MIN_GB;
 
 /**
  * 这台卡该用 ComfyUI 的哪一档显存策略。优先级：
@@ -1721,11 +1726,25 @@ function stageReference(/** @type {string} */ file, /** @type {string} */ tag) {
  *   `tier` is the画质档位 this run used ('low' … 'max', from providers/local.mjs): it goes into the metrics record so a
  *   run can be read back as「哪一档、多慢」, the same way a video run carries 'quality' / 'speed'.
  */
-export async function generateImage({ prompt, width = 1024, height = 1024, steps = 50, cfg = 3, seed = -1, ref = '', refs = undefined, mask = '', strength = 0.6, refStrength = 1, tier = '', model = '', magic = false, snapback = false, signal, taskId = '', timeoutMs = 900_000 }) {
+export async function generateImage({ prompt, width = 1024, height = 1024, steps = 50, cfg = 3, seed = -1, ref = '', refs = undefined, mask = '', strength = 0.6, refStrength = 1, tier = '', model = '', magic = false, snapback = false, expand = undefined, signal, taskId = '', timeoutMs = 900_000 }) {
   const text = String(prompt ?? '').trim();
   if (!text) throw new LocalError('bad-request', '先写一句要生成什么。', '例如「雨后的旧巷子，清晨，胶片质感」。');
   const w = Math.round(Number(width) || 1024);
   const h = Math.round(Number(height) || 1024);
+  /* 扩图：只有「一张参考图 + 往某边扩」才成立。Ideogram 4.6 没有扩图通路，MOSS 走 ImagePadForOutpaint。 */
+  const pads = expand && typeof expand === 'object' ? {
+    left: Math.max(0, Math.round(Number((/** @type {any} */ (expand)).left) || 0)),
+    top: Math.max(0, Math.round(Number((/** @type {any} */ (expand)).top) || 0)),
+    right: Math.max(0, Math.round(Number((/** @type {any} */ (expand)).right) || 0)),
+    bottom: Math.max(0, Math.round(Number((/** @type {any} */ (expand)).bottom) || 0)),
+  } : null;
+  const expanding = Boolean(pads && (pads.left + pads.top + pads.right + pads.bottom) > 0);
+  if (expanding && !ref) {
+    throw new LocalError('bad-request', '扩图要先接一张图。', '把要扩的那张图连到节点上，再选往哪边扩。');
+  }
+  if (expanding && model === IDEOGRAM_ID) {
+    throw new LocalError('bad-request', 'Ideogram 4.6 不支持扩图。', '扩图走 MOSS-Image；把模型换成 MOSS-Image 再试。');
+  }
   /* 两台引擎的尺寸上限不一样：Ideogram 的 4.6 通路能吃 1MP 出头，MOSS 是 1024×1024 封顶 */
   const ideogram = model === IDEOGRAM_ID;
   if (ideogram ? !ideogramSizeOk(w, h) : !sizeOk(w, h)) {
@@ -1816,7 +1835,9 @@ export async function generateImage({ prompt, width = 1024, height = 1024, steps
         magic: Boolean(magic) && Boolean(ideogramWeightsNow().magic), snapback: Boolean(snapback) && Boolean(stagedRef) })
       : buildWorkflow({ prompt: text, width: w, height: h, steps, cfg, seed,
         ref: stagedRef, refs: stagedRefs.length ? stagedRefs : undefined, mask: stagedMask, strength,
-        refStrength, editLora: refList.length > 1 ? editLoraName() : '' });
+        refStrength, editLora: refList.length > 1 ? editLoraName() : '',
+        /* 扩图：四边要补多少像素（stagedRef 就是那张原图，补齐与 mask 都在 ComfyUI 里做） */
+        expand: expanding ? /** @type {any} */ (pads) : undefined });
     /* 采样 / 解码 / 保存的节点号随引擎走（Ideogram 是 BasicGuider + SamplerCustomAdvanced，id 固定 10/11/12） */
     samplerNode = ideogram ? /** @type {any} */ (workflow).samplerNode : SAMPLER_NODE;
     decodeNode = ideogram ? /** @type {any} */ (workflow).decodeNode : '8';
@@ -2298,12 +2319,14 @@ export async function upscaleVideo({ src, model = '', scale = 2, detail = 1, ker
   /* 视频超分要同时把 KVAE 6.6 GB、DiT 1.5 GB、latent 上采样 2.9 GB 放进显存（2026-12-23 在这台 12 GB 卡上
      实测：2 秒的 320×180 都撑到 Fatal abort，进程直接崩）。先在门口说清，别让用户等二十分钟再看到「连不上」。 */
   const total = await vramGb();
-  if (total !== null && total < 15) {
+  /* 门槛 16 GB 来自 hardware-profile 的 UPSCALE_MIN_GB，这里留 15 是因为“至少 16”按 ≥15 拦更保守（问不到显存放行，
+     由运行本身说话）。48 GB、96 GB、128 GB 都在这条线以上，视频超分不需要为大卡再改参数。 */
+  if (total !== null && total < UPSCALE_MIN_GB - 1) {
     /* 2026-12-28 在 12 GB RTX 2060 上复核：即便 kernels=exact + window_frames=17，第 2 个窗口也会把 ComfyUI 进程
        压到无栈退出，因此 15 GB 门槛必须硬拦截；报错 message 会被任务 error 直接展示，必须把「图片超分可用」写全。 */
     throw new LocalError('engine-failed',
-      `视频超分需要至少 16 GB 显存，这台显卡总显存是 ${total} GB（模型权重约 11 GB，低显存卡放大时会把引擎压崩）。图片超分不受影响，可正常使用。`,
-      '图片超分照常可用；视频超分请在显存 16 GB 及以上的电脑上做。');
+      `视频超分需要至少 ${UPSCALE_MIN_GB} GB 显存，这台显卡总显存是 ${total} GB（模型权重约 11 GB，低显存卡放大时会把引擎压崩）。图片超分不受影响，可正常使用。`,
+      `图片超分照常可用；视频超分请在显存 ${UPSCALE_MIN_GB} GB 及以上的电脑上做。`);
   }
   const openGate = await enterComfy(signal);
 

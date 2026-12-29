@@ -89,8 +89,29 @@ test('a mask ties redrawing to the brushed area, and needs a reference picture',
   assert.deepEqual(maskOnly['7'].inputs.latent_image, ['6', 0]);
 });
 
-test('两张以上参考图走 ReferenceMultiLatent；一张仍走 img2img', () => {
+test('扩图把参考图放到更大的画布上，扩出来的四边靠 mask 重画', () => {
   /** @param {{ prompt: unknown }} w */
+  const nodes = (w) => /** @type {Record<string, { class_type: string, inputs: Record<string, any> }>} */ (w.prompt);
+
+  const padded = nodes(buildWorkflow({ prompt: 'x', seed: 1, ref: 'ref.png', expand: { left: 128, top: 0, right: 0, bottom: 64 } }));
+  /* 不是把原图缩到 w×h，而是往外长：ImagePadForOutpaint 同时给「扩出来的地方」的 mask */
+  assert.equal(padded['11'].class_type, 'ImagePadForOutpaint');
+  assert.deepEqual(padded['11'].inputs.left, 128);
+  assert.deepEqual(padded['11'].inputs.bottom, 64);
+  assert.equal(padded['11'].inputs.feathering, 32, 'soft edge, otherwise the seam shows');
+  assert.deepEqual(padded['12'].inputs.pixels, ['11', 0], 'the encoded start is the padded picture');
+  assert.deepEqual(padded['14'].inputs.mask, ['11', 1], 'the mask is the padding node’s own second output');
+  assert.deepEqual(padded['7'].inputs.latent_image, ['14', 0]);
+  assert.equal(padded['7'].inputs.denoise, 1, 'the new area must be painted from scratch');
+
+  /* 没有任何一边要长（服务端已经收到 0 的那种）就退回普通 img2img，不多挂一个节点 */
+  const none = nodes(buildWorkflow({ prompt: 'x', seed: 1, ref: 'ref.png', expand: { left: 0, top: 0, right: 0, bottom: 0 } }));
+  assert.equal(none['11'].class_type, 'ImageScale');
+  assert.ok(!('14' in none));
+  assert.ok(!('ImagePadForOutpaint' in Object.values(none).map((n) => n.class_type)));
+});
+
+test('两张以上参考图走 ReferenceMultiLatent；一张仍走 img2img', () => {  /** @param {{ prompt: unknown }} w */
   const nodes = (w) => /** @type {Record<string, { class_type: string, inputs: Record<string, any> }>} */ (w.prompt);
 
   /* 一张：保持 img2img —— 参考图编码成 latent 当采样起点 */

@@ -36,7 +36,9 @@ import { generateImage, mossReadyNow, ideogramReadyNow, generateVideo, videoRead
 import { generateVideo as generateTelaVideo, telaFound, telaBaseReady, telaAccelReady, recipeWeightsFor, telaModelSearchDirs, telaStageForLine } from '../tela.mjs';
 import { TELA_ID, TELA_ACCELS, TELA_LONG_SIDES, telaFrames, telaRecipe, telaSize } from '../../../src/local-tela-engines.mjs';
 import { IDEOGRAM_ID, IDEOGRAM_NAME } from '../../../src/local-image-engines.mjs';
-import { snapFrames, sizeOk, sizeForFrames, frameBudgetFor, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
+import { snapFrames, sizeOk, sizeForFrames, frameBudgetFor, SAFE_MAX_FRAMES, MAX_FRAMES, MIN_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
+/* 第三层封顶：时长护栏。没有实测吞吐时不启用（clampToTimeGuard 自己会返回原样） */
+import { clampToTimeGuard, DEFAULT_TIME_GUARD_SEC } from '../../../src/hardware-profile.mjs';
 import { allocation, inferenceEnv, inferenceGate } from '../../../src/inference-gate.mjs';
 import { currentProfile, performanceReport } from '../performance.mjs';
 import { imageRequest } from '../../../src/perf-profile.mjs';
@@ -44,6 +46,63 @@ import { landing, list, madePicture, needed, number, round, wavSeconds } from '.
 import { vramGb } from '../../../src/vram.mjs';
 
 /** @typedef {import('./contract.mjs').Provider} Provider @typedef {import('./contract.mjs').Verb} Verb */
+
+/**
+ * 这台机器实测出来的吞吐：每百万像素每步多少秒（`HHAI_VIDEO_SEC_PER_MP_STEP`）。
+ * 没实测就返回 null，时长护栏不启用——拿猜的常数砍帧数比不砍更糟。取证脚本
+ * （scripts/collect-vram-evidence.ps1）跑完一次 480p 就能把这条填上。
+ * @returns {number | null}
+ */
+function measuredSecPerMpStep() {
+  const said = Number(String(process.env.HHAI_VIDEO_SEC_PER_MP_STEP ?? '').trim());
+  return Number.isFinite(said) && said > 0 ? said : null;
+}
+
+/** 画布给的扩图方向。`both` 是两个方向一起长（横向左右、纵向上下）。 */
+export const EXPAND_SIDES = /** @type {const} */ (['left', 'right', 'top', 'bottom', 'horizontal', 'vertical', 'all']);
+
+/**
+ * 扩图要怎么补：原图多大（`expand-base` = `WxH`，由画布按素材真实尺寸给）、往哪边长（`expand`）、
+ * 长多少（`expand-pct`，按那一边的百分比）。
+ *
+ * 服务端只做一件事：把它夹回 MOSS 的上限（单边 ≤ 1024、总像素 ≤ 1 MP）。夹法是按比例收，不是拒绝——
+ * 一张 1024×1024 的图想往外扩，收到 0 的意思就是“已经到顶了”，这时说明白比报错好。
+ * @param {Record<string, unknown>} args @param {string} ref 参考图（没有就不扩）
+ * @returns {{ pads: { left: number, top: number, right: number, bottom: number }, width: number, height: number, pct: number } | null}
+ */
+export function expandPlan(args, ref) {
+  const side = typeof args.expand === 'string' ? args.expand : '';
+  if (!ref || !(EXPAND_SIDES.includes(/** @type {any} */ (side)))) return null;
+  const base = String(typeof args['expand-base'] === 'string' ? args['expand-base'] : '').trim();
+  const m = /^(\d{2,5})\s*[x×]\s*(\d{2,5})$/.exec(base);
+  if (!m) return null;
+  const bw = Number(m[1]);
+  const bh = Number(m[2]);
+  if (!(bw > 0 && bh > 0)) return null;
+  const asked = Math.min(100, Math.max(5, Math.round(Number(args['expand-pct']) || 50))) / 100;
+  /** @type {{ left: number, right: number, top: number, bottom: number }} 这一方向要不要长 */
+  const grows = {
+    left: side === 'left' || side === 'horizontal' || side === 'all',
+    right: side === 'right' || side === 'horizontal' || side === 'all',
+    top: side === 'top' || side === 'vertical' || side === 'all',
+    bottom: side === 'bottom' || side === 'vertical' || side === 'all',
+  };
+  /* 比例从问的那一档往下收，直到落在上限内（单边 1024、总像素 1024×1024） */
+  for (let pct = asked; pct >= 0.05; pct -= 0.05) {
+    const pads = {
+      left: grows.left ? Math.round(bw * pct) : 0,
+      right: grows.right ? Math.round(bw * pct) : 0,
+      top: grows.top ? Math.round(bh * pct) : 0,
+      bottom: grows.bottom ? Math.round(bh * pct) : 0,
+    };
+    const width = bw + pads.left + pads.right;
+    const height = bh + pads.top + pads.bottom;
+    if (width <= 1024 && height <= 1024 && width * height <= 1024 * 1024) {
+      return { pads, width, height, pct: Math.round(pct * 100) };
+    }
+  }
+  return { pads: { left: 0, top: 0, right: 0, bottom: 0 }, width: bw, height: bh, pct: 0 };
+}
 
 const NAME = 'Local services';
 /** @typedef {{ id: string, name: string, base?: string, engine?: 'tela' | 'comfy', spec?: import('./contract.mjs').ModelSpec }} LocalModel */
@@ -476,10 +535,16 @@ export default {
         const strength = Math.max(0.05, Math.min(0.95, number(args.strength) ?? 0.6));
         /* 多图参考时对参考图的还原强度（装了 edit LoRA 才生效） */
         const refStrength = Math.max(0.5, Math.min(2, number(args['ref-strength']) ?? 1));
+        /* 扩图：接了图、选了方向才算；服务端把它夹回 1024 上限，夹小了要说出来 */
+        const expand = expandPlan(args, ref);
+        if (expand && !expand.pct) ctx.say('这张图已经到 1024 上限，扩不动了——先把它缩到 768 以内再扩。');
+        else if (expand && expand.pct !== Math.round(Number(args['expand-pct']) || 50)) {
+          ctx.say(`扩图幅度收到 ${expand.pct}%（上限 1024×1024），成品 ${expand.width}×${expand.height}。`);
+        }
         const made = await generateImage({
           prompt,
-          width: run.width,
-          height: run.height,
+          width: expand?.width ?? run.width,
+          height: expand?.height ?? run.height,
           steps: runSteps,
           cfg: run.cfg,
           seed: number(args.seed) ?? -1,
@@ -488,6 +553,8 @@ export default {
           mask,
           strength,
           refStrength,
+          /* 扩图：四边各补多少像素（没有就是 undefined，照旧走 img2img/局部重绘） */
+          expand: expand?.pads,
           /* 哪台引擎：空串＝MOSS（老路径），'ideogram46_int8' 走 4.6 通路 */
           model: model.id === IDEOGRAM_ID ? IDEOGRAM_ID : '',
           /* Ideogram 专属的两个开关：Magic Prompt 改写提示词、Snapback 只贴回改动区域 */
@@ -618,10 +685,9 @@ export default {
            10 / 15 秒（243 / 362 帧）超过单遍上限，走官方 MiniMaxH3ContextWindows：每步只采一个 56 帧窗口，
            显存由窗口决定而不是总长，画面保持 480×288 满尺寸，不再缩到 128p 换时长（那低于训练分布必糊）。
            720/1080 档是大显存机器的，维持原预算逻辑。 */
-        const frames = Math.min(askedFrames, MAX_FRAMES);
-        const realSec = Math.round((frames / 24) * 10) / 10;
-        const windowed = longSide <= 480 && frames > 124;
-        const budgetFrames = windowed ? CONTEXT_WINDOW_FRAMES : frames;
+        const askedFrameTotal = Math.min(askedFrames, MAX_FRAMES);
+        const windowed = longSide <= 480 && askedFrameTotal > 124;
+        const budgetFrames = windowed ? CONTEXT_WINDOW_FRAMES : askedFrameTotal;
         const askedW = number(args.width) ?? 0;
         const askedH = number(args.height) ?? 0;
         /* 长边就是这一档的上限：给了 width/height 也只在档内生效，越档一律按比例重算。
@@ -630,6 +696,19 @@ export default {
         const dims = askedW && askedH && Math.max(askedW, askedH) <= longSide && sizeOk(askedW, askedH, longSide)
           ? { width: askedW, height: askedH }
           : sizeForFrames(ratio, budgetFrames, longSide, frameBudget(longSide, cardVram));
+        /* 第三层封顶：算力吞吐。大卡上“显存够、但一次跑二十分钟”看着像卡死，所以当这台机器有实测吞吐
+           （HHAI_VIDEO_SEC_PER_MP_STEP）时，按帧数往下收到时长护栏以内；没有实测就原样不动——用猜的常数砍预算
+           比不砍更糟（见 src/hardware-profile.mjs 的 clampToTimeGuard）。 */
+        const guard = clampToTimeGuard({
+          width: dims.width, height: dims.height, frames: askedFrameTotal,
+          steps: distilledSteps ?? videoStepsFor(tier, args.steps),
+          secPerMpStep: measuredSecPerMpStep(), minFrames: MIN_FRAMES,
+        });
+        if (guard.trimmed) {
+          ctx.say(`按实测吞吐把帧数从 ${askedFrameTotal} 收到 ${guard.frames}（预计 ${guard.sec} s，超过 ${DEFAULT_TIME_GUARD_SEC / 60} 分钟护栏）。`);
+        }
+        const frames = guard.frames;
+        const realSec = Math.round((frames / 24) * 10) / 10;
         /* 首帧：先认显式的 --first-frame；没有时退一步，把 --input-reference 的第一张当首帧。
            老画布（spec 未声明 frames 时）走的是「参考图」路径，本机 FL2VA 只有首帧能力，接住它比丢掉它有用得多。 */
         const refGiven = Array.isArray(args['input-reference'])

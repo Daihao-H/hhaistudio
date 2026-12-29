@@ -81,18 +81,32 @@ function isNumberField(field) {
 }
 
 /**
- * The cards `nvidia-smi` printed, each with its name and total/free memory in MiB. Accepts `name,total,free` (the query
- * this module asks) and the shorter `name,total`; a line with no number is skipped.
+ * The cards `nvidia-smi` printed, each with its name and total/free memory in MiB, plus the compute capability when the
+ * query asked for it. Two shapes are accepted:
+ *  - `name,total[,free]` — what this module used to ask, and what older machines' own scripts print;
+ *  - `name,compute_cap,total,free` — the query this module now asks (2026-12-29: 精度档要看架构，所以把计算能力一起问回来).
+ * A line with no number is skipped.
  * @param {unknown} text
- * @returns {{ name: string, totalMb: number, freeMb: number | null }[]}
+ * @returns {{ name: string, totalMb: number, freeMb: number | null, computeCap?: number }[]}
  */
 export function parseNvidiaSmi(text) {
-  /** @type {{ name: string, totalMb: number, freeMb: number | null }[]} */
+  /** @type {{ name: string, totalMb: number, freeMb: number | null, computeCap?: number }[]} */
   const cards = [];
   for (const line of String(text ?? '').split(/\r?\n/)) {
     const row = line.trim();
     if (!row) continue;
     const fields = row.split(',').map((field) => field.trim());
+    /* 四段且后三段都是数：新查询（name,计算能力,总量,剩余），计算能力在第二位 */
+    if (fields.length === 4 && fields.slice(1).every(isNumberField)) {
+      const cap = numberOrNull(fields[1]);
+      const totalMb = numberOrNull(fields[2]);
+      if (totalMb == null) continue;
+      /** @type {{ name: string, totalMb: number, freeMb: number | null, computeCap?: number }} */
+      const card = { name: fields[0]?.trim() ?? '', totalMb, freeMb: numberOrNull(fields[3]) };
+      if (cap != null) card.computeCap = cap;
+      cards.push(card);
+      continue;
+    }
     /** @type {string[]} */
     const tail = [];
     while (fields.length > 1 && isNumberField(fields[fields.length - 1] ?? '')) {
@@ -137,20 +151,34 @@ export function parseRocmSmi(text) {
 
 /**
  * The GPU this machine has, asked of `nvidia-smi` first and then `rocm-smi` on Linux; null when neither named a card.
+ *
+ * One card is the working one — the largest — but every card is kept in `cards`: 多卡合计不能当成一张卡，本软件还没有跨卡
+ * 切模型，按合计放开只会每张卡各自 OOM（2026-12-29）。`aggregate` 只是把这台机器有几张卡说清楚。
  * @param {(cmd: string, args?: string[]) => Promise<unknown>} run @param {string} platform
- * @returns {Promise<{ vendor: string, name: string, totalVramGb: number | null, freeVramGb: number | null } | null>}
+ * @returns {Promise<{
+ *   vendor: string, name: string, totalVramGb: number | null, freeVramGb: number | null, computeCap: number | null,
+ *   count: number, sumVramGb: number | null, aggregate: boolean,
+ * } | null>}
  */
 async function probeGpu(run, platform) {
-  const nvidia = await tryRun(run, 'nvidia-smi', ['--query-gpu=name,memory.total,memory.free', '--format=csv,noheader,nounits']);
+  const nvidia = await tryRun(run, 'nvidia-smi', [
+    '--query-gpu=name,compute_cap,memory.total,memory.free',
+    '--format=csv,noheader,nounits',
+  ]);
   if (nvidia) {
     const cards = parseNvidiaSmi(nvidia);
     if (cards.length) {
       const card = cards.reduce((best, one) => (one.totalMb > best.totalMb ? one : best));
+      const total = cards.reduce((sum, one) => sum + one.totalMb, 0);
       return {
         vendor: 'nvidia',
         name: card.name || 'NVIDIA GPU',
         totalVramGb: gbFromMb(card.totalMb),
         freeVramGb: gbFromMb(card.freeMb),
+        computeCap: card.computeCap ?? null,
+        count: cards.length,
+        sumVramGb: gbFromMb(total),
+        aggregate: cards.length > 1,
       };
     }
   }
@@ -158,7 +186,15 @@ async function probeGpu(run, platform) {
     const rocm = await tryRun(run, 'rocm-smi', ['--showproductname', '--showmeminfo', 'vram', '--json']);
     if (rocm) {
       const card = parseRocmSmi(rocm);
-      if (card) return card;
+      if (card) {
+        return {
+          ...card,
+          computeCap: null,
+          count: 1,
+          sumVramGb: card.totalVramGb,
+          aggregate: false,
+        };
+      }
     }
   }
   return null;
@@ -250,10 +286,13 @@ export function hardwareFingerprint(hardware) {
   const name = String(gpu?.name ?? '').trim().replace(/\s+/g, ' ').replace(/\|/g, '/') || 'no-gpu';
   const vram = numberOrNull(gpu?.totalVramGb);
   const vramText = vram == null ? 'vram-unknown' : `${Math.round(vram * 10) / 10}GB`;
+  /* 计算能力决定精度档，所以进了指纹：同一张卡换了架构（或探测结果变了）就要重算档案 */
+  const cc = numberOrNull(gpu?.computeCap);
+  const smText = cc == null ? '' : `|sm${cc}`;
   const cpu = hw.cpu && typeof hw.cpu === 'object' ? hw.cpu : {};
   const physical = numberOrNull(cpu.physicalCores);
   const logical = numberOrNull(cpu.logicalCores);
-  return `${name}|${vramText}|${physical == null ? '?' : Math.round(physical)}c/${logical == null ? '?' : Math.round(logical)}t`;
+  return `${name}|${vramText}${smText}|${physical == null ? '?' : Math.round(physical)}c/${logical == null ? '?' : Math.round(logical)}t`;
 }
 
 /**
@@ -309,19 +348,26 @@ export async function probeHardware(options = {}) {
       if (!gpu.name) unknown.push('gpu.name');
       if (gpu.totalVramGb == null) unknown.push('gpu.vram');
       if (gpu.freeVramGb == null) unknown.push('gpu.vram.free');
+      if (gpu.computeCap == null) unknown.push('gpu.computeCap');
     }
     if (backend === 'unknown') unknown.push('backend');
     if (modelDisk.type === 'unknown') unknown.push('modelDisk.type');
     if (modelDisk.totalGb == null) unknown.push('modelDisk.space');
 
-    /** @type {{ vendor: string, name: string, totalVramGb: number | null, freeVramGb: number | null } | null} */
+    /** @type {{
+     *   vendor: string, name: string, totalVramGb: number | null, freeVramGb: number | null,
+     *   computeCap: number | null, count: number, sumVramGb: number | null,
+     * } | null} */
     const card = gpu
-      ? { vendor: gpu.vendor, name: gpu.name, totalVramGb: gpu.totalVramGb, freeVramGb: gpu.freeVramGb }
+      ? { vendor: gpu.vendor, name: gpu.name, totalVramGb: gpu.totalVramGb, freeVramGb: gpu.freeVramGb,
+        computeCap: gpu.computeCap, count: gpu.count, sumVramGb: gpu.sumVramGb }
       : null;
     const hardware = {
       gpu: card,
       backend,
       backends: backend === 'unknown' ? ['cpu'] : [backend, 'cpu'],
+      /* 多卡：只标出来，档位仍按最大的单卡算（hardware-profile.mjs 的约定） */
+      aggregate: Boolean(gpu?.aggregate),
       cpu: { physicalCores, logicalCores },
       ram: { totalMb, freeMb },
       modelDisk,
@@ -337,6 +383,7 @@ export async function probeHardware(options = {}) {
       gpu: null,
       /** @type {'unknown'} */ backend: 'unknown',
       backends: ['cpu'],
+      aggregate: false,
       cpu: { physicalCores: 1, logicalCores: 1 },
       ram: { totalMb: null, freeMb: null },
       modelDisk: { path: modelPath, totalGb: null, freeGb: null, type: 'unknown' },
