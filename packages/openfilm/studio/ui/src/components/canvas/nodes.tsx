@@ -25,7 +25,6 @@ import { Words, WritingBar, useDraft } from './words';
 import { SoundCard } from './sound';
 import { CanvasVideo } from './video';
 import { CompareSlider } from '../ai/CompareSlider';
-import { CompareVideo } from '../ai/CompareVideo';
 import { useCompareShown } from './compare';
 import { MeshCard, useGlbUpload } from './MeshCard';
 
@@ -317,8 +316,7 @@ function mediaUrl(board: ReturnType<typeof useBoard>, path: string | undefined, 
 }
 
 /**
- * 做出来的图（或片子），对着做它用的那一个：一条分隔线，右边是刚做出来的，左边是原来的（CompareSlider /
- * CompareVideo —— 片子两张一起走、一起停）。
+ * 做出来的图对着做它用的那一个：一条分隔线，右边是刚做出来的，左边是原来的（CompareSlider）。
  *
  * 卡片左上角就是这枚开关，一开所有节点都按对比画，选择记在本机（compare.ts 的 useCompareShown）——所以超分一次、
  * 修图一次选过之后，后面每张新结果都是对比着看，不用再点。只有一边的节点没有什么可比，照旧只画它自己。
@@ -326,7 +324,7 @@ function mediaUrl(board: ReturnType<typeof useBoard>, path: string | undefined, 
 function Against({ before, after, kind = 'image', children }: { before?: string; after?: string; kind?: 'image' | 'video'; children: React.ReactNode }) {
   const t = useT();
   const [on, setOn] = useCompareShown();
-  const comparable = Boolean(before && after);
+  const comparable = kind === 'image' && Boolean(before && after);
   return (
     <>
       {comparable ? (
@@ -339,9 +337,7 @@ function Against({ before, after, kind = 'image', children }: { before?: string;
       ) : null}
       {comparable && on ? (
         <div className="nodrag nowheel absolute inset-0 p-2">
-          {kind === 'video'
-            ? <CompareVideo before={before!} after={after!} beforeLabel={t('canvas.compare.before')} afterLabel={t('canvas.compare.after')} />
-            : <CompareSlider before={before!} after={after!} beforeLabel={t('canvas.compare.before')} afterLabel={t('canvas.compare.after')} />}
+          <CompareSlider before={before!} after={after!} beforeLabel={t('canvas.compare.before')} afterLabel={t('canvas.compare.after')} />
         </div>
       ) : children}
     </>

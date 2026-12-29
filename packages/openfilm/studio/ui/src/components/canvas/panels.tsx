@@ -48,8 +48,8 @@ const PROMPT = 'mt-2.5 block max-h-[42vh] w-full resize-none bg-transparent px-1
 const COMPOSER_FOOTER = 'mt-1 flex min-w-0 items-center gap-0.5';
 const SEND = 'flex h-8 w-8 shrink-0 items-center justify-center rounded-[16px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)] transition hover:opacity-90 disabled:bg-[var(--cv-chip)] disabled:text-[var(--cv-ink-3)]';
 
-function Composer({ id, shown, expanded, setExpanded, children }: {
-  id: string; shown: boolean; expanded: boolean; setExpanded: (expanded: boolean) => void; children: React.ReactNode;
+function Composer({ id, shown, expanded = false, setExpanded, expandable = true, children }: {
+  id: string; shown: boolean; expanded?: boolean; setExpanded?: (expanded: boolean) => void; expandable?: boolean; children: React.ReactNode;
 }) {
   const t = useT();
   const board = useBoard();
@@ -57,14 +57,16 @@ function Composer({ id, shown, expanded, setExpanded, children }: {
   return (
     <NodeToolbar nodeId={id} isVisible={shown} position={Position.Bottom} offset={14}>
       <div data-canvas-composer="" className={`nodrag nopan nowheel w-[min(660px,86vw)] px-3 pb-2 pt-3 ${PANEL}`} onKeyDown={(event) => event.stopPropagation()}>
-        <Tooltip label={label}>
-          <button type="button" aria-label={label} aria-expanded={expanded} onClick={() => {
-            setExpanded(!expanded);
-            if (!expanded) board.showComposer?.(id);
-          }} className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-[8px] text-[var(--cv-ink-2)] transition hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]">
-            {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-          </button>
-        </Tooltip>
+        {expandable ? (
+          <Tooltip label={label}>
+            <button type="button" aria-label={label} aria-expanded={expanded} onClick={() => {
+              setExpanded?.(!expanded);
+              if (!expanded) board.showComposer?.(id);
+            }} className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-[8px] text-[var(--cv-ink-2)] transition hover:bg-[var(--cv-float-hover)] hover:text-[var(--cv-ink)]">
+              {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
+          </Tooltip>
+        ) : null}
         {children}
       </div>
     </NodeToolbar>
@@ -401,7 +403,6 @@ function Chip({ label, on, onClick, disabled }: { label: string; on: boolean; on
 export function ToolPanel({ id, data }: { id: string; data: ToolData }) {
   const t = useT();
   const board = useBoard();
-  const [expanded, setExpanded] = React.useState(false);
   const shown = board.single === id && !board.readOnly;
   const run = board.run(id);
   const error = board.error(id);
@@ -417,7 +418,7 @@ export function ToolPanel({ id, data }: { id: string; data: ToolData }) {
   const rig = data.toolOpts?.rig === 'human' ? 'human' : 'none';
   const faceLabels: Record<number, string> = { 100000: t('canvas.tool.faces100k'), 300000: t('canvas.tool.faces300k'), 700000: t('canvas.tool.faces700k') };
   return (
-    <Composer id={id} shown={shown} expanded={expanded} setExpanded={setExpanded}>
+    <Composer id={id} shown={shown} expandable={false}>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span className="mr-0.5 min-w-0 max-w-[280px] truncate text-[13px] text-[var(--cv-ink-2)]" title={taking.map((i) => i.path).join('\n')}>
           {taking.length ? t('canvas.tool.worksOn').replace('{name}', taking.map((i) => board.fileOf(i.path!)?.name ?? i.path!).join(' · ')) : t('canvas.tool.needs').replace('{what}', want)}

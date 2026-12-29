@@ -36,10 +36,9 @@ test('the canvas compares on the node: what was made, against what it was made f
   /* the node draws the slider itself, so the two can be looked at without leaving the canvas */
   assert.match(nodes, /import \{ CompareSlider \} from '\.\.\/ai\/CompareSlider';/);
   assert.match(nodes, /<CompareSlider before=\{before!\} after=\{after!\}/);
-  /* an upscaled clip is compared as two clips that play together */
-  assert.match(nodes, /import \{ CompareVideo \} from '\.\.\/ai\/CompareVideo';/);
-  assert.match(nodes, /<CompareVideo before=\{before!\} after=\{after!\}/);
-  assert.match(nodes, /kind === 'video'/);
+  /* clips do not get a compare overlay: a video result falls back to the plain card player, only pictures keep the slider */
+  assert.doesNotMatch(nodes, /CompareVideo/);
+  assert.match(nodes, /kind === 'image' && Boolean\(before && after\)/);
   /* the switch sits on the card, in the canvas, and says which of the two is shown */
   assert.match(nodes, /data-canvas-compare=\{on \? 'on' : 'off'\}/);
   assert.match(nodes, /onClick=\{\(event\) => \{ event\.stopPropagation\(\); setOn\(!on\); \}\}/);
@@ -49,7 +48,7 @@ test('the canvas compares on the node: what was made, against what it was made f
   assert.match(nodes, /const after = data\.make === 'image' \? mediaUrl\(board, data\.path\) : undefined;/);
   assert.match(nodes, /const after = data\.tool === 'upscale' && !mesh \? mediaUrl\(board, data\.path, resultKind\) : undefined;/);
   /* a node with only one picture has nothing to compare: the switch is not drawn, and nothing claims it */
-  assert.match(nodes, /const comparable = Boolean\(before && after\);/);
+  assert.match(nodes, /const comparable = kind === 'image' && Boolean\(before && after\);/);
   /* the webp/png a job writes may not be in the file list yet: the made-file route is asked for it then */
   assert.match(nodes, /api\.canvasMadeFile\(board\.projectId, \{ path, make, at: 0 \}\)/);
 });
