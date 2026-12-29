@@ -14,7 +14,7 @@
  */
 import React from 'react';
 import { AudioWaveform, Check, ChevronDown, Music, Settings, Sparkles, Square } from 'lucide-react';
-import { api, type AceMusicStatus } from '@/api';
+import { api, ApiError, type AceMusicStatus } from '@/api';
 import { useT } from '@/i18n';
 import { aiAssistantError } from '@/lib/ai-page';
 import { useLocalModelFolders, useLocalModels } from '@/lib/local-models';
@@ -147,6 +147,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
   /* 准备模型（Q6 不自动弹）：ACE 的就绪状态每 3 秒问一次；点「现在准备」才去预热，预热中按钮禁用 */
   const [aceStatus, setAceStatus] = React.useState<AceMusicStatus | null>(null);
   const [waking, setWaking] = React.useState<number | null>(null);
+  /** 「准备模型」这一次失败的原因（服务端说了什么、下一步做什么）；成功或再点一次就清掉 */
+  const [wakeProblem, setWakeProblem] = React.useState<string | null>(null);
   const [stoppingWake, setStoppingWake] = React.useState(false);
   const [wakeClock, setWakeClock] = React.useState(() => Date.now());
   /* whether the files these runs made are still there: one that was deleted is not offered */
@@ -449,13 +451,20 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
     const timer = window.setInterval(() => setWakeClock(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, [warming]);
-  /** 现在准备：预热完成才回答（首次约 2 分钟，走 nanovllm+INT8；整段 warmup 是服务自带的）；失败的原因由状态轮询如实显示，按钮随即可用。 */
+  /** 现在准备：预热完成才回答（首次约 2 分钟，走 nanovllm+INT8；整段 warmup 是服务自带的）；失败的原因当场显示
+   *  （服务端也会落到 status.error 上，见 ace-music.mjs 的 own.error），按钮随即可用。 */
   const wakeNow = async () => {
     if (waking !== null) return;
     setWaking(Date.now());
     setWakeClock(Date.now());
-    try { await api.aceMusicWake(); } catch { /* 状态轮询会显示真实原因 */ }
-    finally { setWaking(null); }
+    setWakeProblem(null);
+    try { await api.aceMusicWake(); } catch (e) {
+      /* 以前这里是空 catch：起不来（比如显卡驱动旧、ACE 直接拒绝启动）时界面什么都不说，人以为按钮坏了。
+         现在把服务端那一句 + 下一步都摆出来，并把这次失败留在 status 轮询也会带回来的位置。 */
+      const said = e instanceof Error ? e.message : String(e);
+      const action = e instanceof ApiError ? e.action : undefined;
+      setWakeProblem(action && !said.includes(action) ? `${said}${action}` : said);
+    } finally { setWaking(null); }
   };
   /** 取消这次准备：请服务端把服务停掉、把卡还回去；就绪状态轮询会看到它回到 cold */
   const stopWarming = async () => {
@@ -624,14 +633,18 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
       {/* 准备模型（Q6 不自动弹）：只在 ACE 未就绪时摆一条静态提示 + 按钮。三态都是真的：
           预热中（不管是谁点的）只说正在准备与已等多少秒、可取消；加载失败说失败；其余才是「还没启动」 */}
       {ace && aceStatus && !aceStatus.ready ? (
-        <div data-wake-block="" data-wake-state={warming ? 'warming' : aceStatus.readiness === 'failed' ? 'failed' : 'cold'}
+        <div data-wake-block="" data-wake-state={warming ? 'warming' : (wakeProblem || aceStatus.error || aceStatus.readiness === 'failed') ? 'failed' : 'cold'}
           className="mt-2 flex flex-wrap items-center gap-2 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
-          <span className="min-w-0 flex-1">
+          <span data-wake-said="" className={`min-w-0 flex-1 ${wakeProblem || aceStatus.error ? 'text-[var(--err)]' : ''}`}>
             {warming
               ? `${t('aiAudio.wake.busy').replace('{n}', '1')}${waited !== null ? ` · ${waited} s` : ''}`
-              : aceStatus.readiness === 'failed'
-                ? (aceStatus.error || t('aiAudio.wake.failed'))
-                : t('aiAudio.wake.cold')}
+              : wakeProblem
+                ? wakeProblem
+                : aceStatus.error
+                  ? aceStatus.error
+                  : aceStatus.readiness === 'failed'
+                    ? t('aiAudio.wake.failed')
+                    : t('aiAudio.wake.cold')}
           </span>
           {warming ? (
             <button type="button" data-wake-cancel="" onClick={() => void stopWarming()} disabled={stoppingWake}

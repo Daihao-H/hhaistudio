@@ -35,6 +35,7 @@ import { auditCache, cacheBudgetBytes, cacheDir, cacheStatus, isNetworkDrive, sw
 import { preferLocalRuntime } from './comfy-runtime.mjs';
 import { studioHome } from './projects.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
+import { driverNoteForSaid } from './gpu-driver.mjs';
 import { MOSS_LICENSE, buildWorkflow, sizeOk, weightsAt, IDEOGRAM_ID, IDEOGRAM_DIR, buildIdeogramWorkflow, ideogramSizeOk, ideogramWeightsAt } from '../../src/local-image-engines.mjs';
 import { RELAY_ID, KANDINSKY_ID, KANDINSKY_NAME, UPSCALE_SCALES, upscaleWeightsAt, upscaleWantedFiles, scaleOf,
   buildRelayVsrImageWorkflow, buildRelayVsrVideoWorkflow, buildKandinskyImageWorkflow, buildKandinskyVideoWorkflow } from '../../src/local-upscale-engines.mjs';
@@ -1096,7 +1097,8 @@ function spawnSidecar(folder, python, port, weightsRoot, smartMemory = false) {
     own.child = null;
     logLine(`exited with ${code ?? 'unknown'}`);
     if (!own.stopping && code !== 0) {
-      own.error = `ComfyUI 启动后立刻退出了（退出码 ${code ?? '未知'}）${tail() ? `：${tail()}` : ''}。完整原因见设置 → 服务里的日志（app\\logs）；端口 ${port} 被其它程序占用时也会这样。`;
+      const said = tail();
+      own.error = `ComfyUI 启动后立刻退出了（退出码 ${code ?? '未知'}）${said ? `：${said}` : ''}。完整原因见设置 → 服务里的日志（app\\logs）；端口 ${port} 被其它程序占用时也会这样。${driverNoteForSaid(said)}`;
     }
   });
   child.unref();

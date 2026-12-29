@@ -557,3 +557,13 @@ test('disposeTela cancels queued renders without spawning them and kills running
   assertTmpClean();
   await assert.rejects(generateVideo({ prompt: '3', width: 480, height: 288, frames: 5, base: 'tela-fl2va-int8', accel: 'none' }), (e) => e.code === 'cancelled');
 });
+
+test('sm_0（显卡都问不到）时把本机驱动号一起说出来，别只让人去换内核', () => {
+  const doc = { gpu: { cc: 0, kernel_image_ok: false }, build: { cuda_architectures: '90' } };
+  const old = gpuIssueFromDoctor(doc, { driver: '516.94', cuda: '11.7' });
+  assert.match(old, /sm_0|本机显卡/);
+  assert.match(old, /install-models\.cmd/);
+  assert.match(old, /516\.94/, '驱动旧成这样，换内核也白换');
+  /* 驱动够新时不加这句 */
+  assert.doesNotMatch(gpuIssueFromDoctor(doc, { driver: '597.16', cuda: '13.0' }), /516\.94|低于 HHAIStudio/);
+});

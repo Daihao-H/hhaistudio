@@ -778,3 +778,18 @@ test('打开面板的提前热只在卡真的空着时发生，别把别人正�
   /* 刚热过一次：面板开关几下不反复搬 9 GB 权重 */
   assert.deepEqual(aceAheadDecision({ sinceHintMs: 1000 }), { accepted: false, reason: 'recent' });
 });
+
+test('the verdict names the driver this machine actually has, so nobody only upgrades to 525 and stays broken', () => {
+  /* 2026-12-29 那台新装机：ACE 借 cu128（自己够 525），但随包 ComfyUI 的 cu130 内核要 580 */
+  const old = aceDeviceDecision({ torch: '2.7.1+cu128', cu: '12.8', ok: false }, { driver: '516.94', cuda: '11.7' });
+  assert.match(old.message, /516\.94/);
+  assert.match(old.message, /CUDA 11\.7/);
+  assert.match(old.fix, /516\.94/);
+  assert.match(old.fix, /580/, '整链的线是 580：只升到 525 会在这里好、在画布继续坏');
+  /* 驱动已经够新：不塞「本机低于 580」那种话，只留引擎自己那条门槛 */
+  const fresh = aceDeviceDecision({ torch: '2.9.1+cu130', cu: '13.0', ok: false }, { driver: '597.16', cuda: '13.0' });
+  assert.doesNotMatch(fresh.fix, /低于/);
+  assert.doesNotMatch(fresh.message, /597\.16 低于/);
+  /* 问不到驱动时还是一句完整的话，不编驱动号 */
+  assert.doesNotMatch(aceDeviceDecision({ torch: '2.7.1+cu128', cu: '12.8', ok: false }).message, /驱动是/);
+});

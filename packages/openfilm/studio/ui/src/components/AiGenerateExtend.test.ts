@@ -163,3 +163,19 @@ test('设置页：ACE Music 行有「准备模型」，SheetSage2 区块有状�
   assert.match(en, /sheetsage2: \{\s*name: 'SheetSage2 \(the cover transcriber\)'/);
   assert.match(zh, /sheetsage2: \{\s*name: 'SheetSage2（复刻转谱）'/);
 });
+
+/**
+ * 2026-12-29 一台新装机（Quadro RTX 8000，驱动只到 CUDA 11.7）：音乐面板点「准备模型」什么都没发生。
+ * 原因是 wakeNow 的 `catch {}` 把服务端的拒绝吞了，而 /api/ace-music/status 在服务没起来时只会说「没有运行」。
+ * 现在失败当场说，并且下一次状态轮询也带着同一句（服务端把它落在 own.error 上）。
+ */
+test('准备模型失败当场说话，不再静默吞掉', () => {
+  assert.match(panel, /const \[wakeProblem, setWakeProblem\] = React\.useState<string \| null>\(null\)/, '失败原因有自己的状态');
+  assert.match(panel, /setWakeProblem\(null\)/, '再点一次就清掉上一次的失败');
+  assert.match(panel, /catch \(e\) \{/, '不再空 catch');
+  assert.doesNotMatch(panel, /catch \{ \/\* 状态轮询会显示真实原因 \*\/ \}/, '那正是让它像「按钮坏了」的写法');
+  assert.match(panel, /const action = e instanceof ApiError \? e\.action : undefined/, '服务端给的下一步也要摆出来');
+  assert.match(panel, /data-wake-said=""/, '失败的那句话有落点');
+  assert.match(panel, /: wakeProblem/, '有失败就先说失败');
+  assert.match(panel, /import \{ api, ApiError, type AceMusicStatus \} from '@\/api'/, 'ApiError 真的引进来');
+});

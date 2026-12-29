@@ -30,6 +30,7 @@ import { studioHome } from './projects.mjs';
 import { breezeManifest } from './service-manifests.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { claimEngine, finishJob } from './gpu-lease.mjs';
+import { driverNoteForSaid, driverShortfallNote, nvidiaDriver } from './gpu-driver.mjs';
 
 /** Where VoiceLab is looked for when the person has not said where it is. */
 /** Where VoiceLab used to be installed on the computers this was built for: last candidates, used only if still there. */
@@ -64,6 +65,27 @@ let saidLines = [];
 const own = /** @type {{ pid: number | null, child: import('node:child_process').ChildProcess | null, error: string | null, stopping: boolean, idleTimer: NodeJS.Timeout | null }} */ ({ pid: null, child: null, error: null, stopping: false, idleTimer: null });
 /** 正在 Breeze 里跑着的语音请求数：显卡租约卸载器只在它为 0（模型热着但空闲）时停掉 Breeze 释放显存。 */
 let activeSpeech = 0;
+/** 上一次自己起的 VoiceLab 以非 0 退出是何时：同一个端口短时间里反复起（每个都 `[Errno 10048]`）只会刷日志、
+ *  还会把先起来的那个挤掉。失败后这么久的再起请求先不复试，让状态里那句原因留得住。 */
+const SPAWN_COOLDOWN_MS = 15_000;
+let failedSpawnAt = 0;
+
+/** 测试用的注入点：不起真进程也能验「同一个端口只起一次」（`spawn` 换成假的 ChildProcess）。 */
+export const testHooks = /** @type {{ spawn?: typeof spawn }} */ ({});
+
+/**
+ * 还该不该再起一个新进程：自己的那个还在启动/运行（`own.child`）时不起；
+ * 刚起失败过（端口被占、进程立刻退）时等一会儿再试。
+ * @param {number} port
+ */
+function shouldSpawn(port) {
+  if (own.child) return false;
+  if (failedSpawnAt && Date.now() - failedSpawnAt < SPAWN_COOLDOWN_MS) {
+    logLine(`not spawning again for ${port} yet: the last attempt failed ${Math.round((Date.now() - failedSpawnAt) / 1000)} s ago (${tail() || own.error || 'no reason kept'})`);
+    return false;
+  }
+  return true;
+}
 
 /**
  * Studio 自己拉起的 VoiceLab：最后一段语音做完这么久仍没再用到，就把它停掉。
@@ -234,7 +256,7 @@ import { portOpen } from './local-service-port.mjs';
 function humanStatusError(raw, port) {
   const said = typeof raw === 'string' ? raw : '';
   if (!said) return null;
-  if (/cuda/i.test(said)) return '显卡（CUDA）不可用，Breeze TTS 2 没能加载模型；在 VoiceLab 里把设备切到 CPU，或更新显卡驱动后再试。';
+  if (/cuda/i.test(said)) return `显卡（CUDA）不可用，Breeze TTS 2 没能加载模型；在 VoiceLab 里把设备切到 CPU，或更新显卡驱动后再试。${driverShortfallNote(nvidiaDriver())}`;
   if (/out of memory|OutOfMemory|显存|内存/i.test(said)) return '显存或内存不够，Breeze TTS 2 没能加载模型；关掉占显存的程序再试（模型本身要约 10–17 GB 内存）。';
   if (/address already in use|EADDRINUSE|端口|port/i.test(said)) return `端口 ${port} 已被其它程序占用；关掉占用它的程序，或在 VoiceLab 里换一个端口。`;
   return 'Breeze TTS 2 报告了一个错误；看 VoiceLab 的日志（app\\logs），重启后再试。';
@@ -308,7 +330,7 @@ function spawnSidecar(folder, python, port) {
   saidLines = [];
   let child;
   try {
-    child = spawn(python, [entry, '--host', '127.0.0.1', '--port', String(port)], {
+    child = (testHooks.spawn ?? spawn)(python, [entry, '--host', '127.0.0.1', '--port', String(port)], {
       cwd: app,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -348,7 +370,8 @@ function spawnSidecar(folder, python, port) {
     own.child = null;
     logLine(`exited with ${code ?? 'unknown'}`);
     if (!own.stopping && code !== 0) {
-      own.error = `Breeze TTS 2 启动后立刻退出了（退出码 ${code ?? '未知'}）${tail() ? `：${tail()}` : ''}；常见原因是端口 ${port} 被占用，或显存/内存不足。日志：app\\logs。`;
+      failedSpawnAt = Date.now();
+      own.error = `Breeze TTS 2 启动后立刻退出了（退出码 ${code ?? '未知'}）${tail() ? `：${tail()}` : ''}；常见原因是端口 ${port} 被占用，或显存/内存不足。日志：app\\logs。${driverNoteForSaid(tail())}`;
     }
   });
   /* not kept alive by this handle: the service outlives an idle event loop, and Studio ends it in dispose */
@@ -363,6 +386,7 @@ export function dispose() {
   own.stopping = true;
   own.child = null;
   own.pid = null;
+  failedSpawnAt = 0;
   if (own.idleTimer) {
     clearTimeout(own.idleTimer);
     own.idleTimer = null;
@@ -439,12 +463,13 @@ async function waitReady(port, waitMs, signal) {
 export async function startBreeze({ waitMs = 900_000 } = {}) {
   const port = breezePort();
   const live = await liveStatus(port);
-  if (!live) {
+  if (!live && shouldSpawn(port)) {
     const { folder, python } = mustFolder();
     if (await portOpen(port)) {
       throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，Breeze TTS 2 没法启动。`, '关掉占用该端口的程序，或在 VoiceLab 里换一个端口。');
     }
-    spawnSidecar(folder, python, port);
+    /* 上面那次 await 之后可能已经有人起了一个（状态轮询和生成撞在一起）：再问一次，只起一个 */
+    if (shouldSpawn(port)) spawnSidecar(folder, python, port);
   }
   const ready = await waitReady(port, waitMs);
   if (!ready && !(await liveStatus(port))) {
@@ -462,6 +487,8 @@ export async function stopBreeze() {
   const live = await liveStatus(port);
   const child = own.child;
   const pid = own.pid;
+  /* 停是人有意的动作：下一次起不许被「刚才失败过」的冷却挡着 */
+  failedSpawnAt = 0;
   if (own.idleTimer) {
     clearTimeout(own.idleTimer);
     own.idleTimer = null;
@@ -501,11 +528,11 @@ export async function releaseBreezeForLease() {
 export async function ensureBreeze({ timeoutMs = 600_000, signal } = {}) {
   const { folder, python } = mustFolder();
   const port = breezePort();
-  if (!(await liveStatus(port))) {
+  if (!(await liveStatus(port)) && shouldSpawn(port)) {
     if (await portOpen(port)) {
       throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，Breeze TTS 2 没法启动。`, '关掉占用该端口的程序，或在 VoiceLab 里换一个端口。');
     }
-    spawnSidecar(folder, python, port);
+    if (shouldSpawn(port)) spawnSidecar(folder, python, port);
   }
   if (!(await waitReady(port, timeoutMs, signal))) {
     throw new LocalError('timeout', `Breeze TTS 2 在 ${Math.round(timeoutMs / 1000)} 秒内没有加载完。`, '第一次加载要读 7 GB 权重要几分钟；等它加载完再试。');

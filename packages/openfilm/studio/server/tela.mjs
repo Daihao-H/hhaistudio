@@ -29,6 +29,7 @@ import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { findFolders, walkFolders } from './discover.mjs';
 import { createLibraryLocator } from '../../src/library-locator.mjs';
+import { driverShortfallNote, nvidiaDriver } from './gpu-driver.mjs';
 import { planTelaSsdCache } from '../../src/tela-cache-policy.mjs';
 import { statfsSync } from 'node:fs';
 import { studioHome } from './projects.mjs';
@@ -873,10 +874,14 @@ export async function generateVideo(req) {
  * Parse `doctor --json` for a binary/GPU kernel mismatch (`gpuIssue`): sm architecture mismatch between
  * `build.cuda_architectures` and `gpu.cc`, or `gpu.kernel_image_ok === false`. Returns null when doctor gave nothing
  * conclusive.
+ *
+ * `gpu.cc` 读成 0（`sm_0`）时先别怪内核：那说明 doctor 连卡都没问出来（2026-12-29 一台新装机驱动只到 CUDA 11.7
+ * 时就是这样），所以这时把本机驱动号一起说出来（gpu-driver.mjs），否则人换了内核还是坏。
  * @param {Record<string, any> | null} doc
+ * @param {{ driver: string, cuda: string } | null} [driver]
  * @returns {string | null}
  */
-export function gpuIssueFromDoctor(doc) {
+export function gpuIssueFromDoctor(doc, driver = null) {
   if (!doc || typeof doc !== 'object') return null;
   const gpu = doc.gpu && typeof doc.gpu === 'object' ? doc.gpu : null;
   const build = doc.build && typeof doc.build === 'object' ? doc.build : null;
@@ -894,7 +899,9 @@ export function gpuIssueFromDoctor(doc) {
     return `当前 tela.exe 编译架构为 ${archText}，与本机显卡 sm_${sm}（${gpu.name || '当前显卡'}）不匹配，请运行 Tela 目录里的 install-models.cmd（选 -Bin orig 或自动）切换到官方预编译内核。`;
   }
   const why = gpu.kernel_image_error ? `（${String(gpu.kernel_image_error).slice(0, 160)}）` : '';
-  return `当前 tela.exe 的 CUDA 内核在本机显卡（${gpu.name || `sm_${sm}`}）上无法加载${why}，请运行 Tela 目录里的 install-models.cmd 切换到匹配的官方预编译内核。`;
+  const said = `当前 tela.exe 的 CUDA 内核在本机显卡（${gpu.name || `sm_${sm}`}）上无法加载${why}，请运行 Tela 目录里的 install-models.cmd 切换到匹配的官方预编译内核。`;
+  const note = sm === 0 ? driverShortfallNote(driver) : '';
+  return note ? `${said} ${note}` : said;
 }
 
 /**
@@ -958,7 +965,7 @@ export function telaStatus() {
     version: versionCache ?? '',
     ready: Boolean(bin) && (bases.fl2va || bases.ref2va),
     bases,
-    gpuIssue: bin && doctorCache.bin === bin ? gpuIssueFromDoctor(doctorCache.data) : null,
+    gpuIssue: bin && doctorCache.bin === bin ? gpuIssueFromDoctor(doctorCache.data, nvidiaDriver()) : null,
     missing: weights.missing.map((one) => ({
       file: one.file, folder: one.folder, name: one.name, bytes: one.bytes,
       ...(one.reason ? { reason: one.reason, size: one.size, expected: one.expected } : {}),

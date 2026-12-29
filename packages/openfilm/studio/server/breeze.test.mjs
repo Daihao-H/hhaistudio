@@ -276,3 +276,36 @@ test('stop leaves alone an instance the person started', async () => {
   assert.equal(viaApi.answer.stopped, false);
   assert.equal(viaApi.answer.external, true);
 });
+
+/** A port nothing listens on: `liveStatus` is null and `portOpen` is false there. */
+async function closedPort() {
+  const idle = createServer();
+  await new Promise((done) => idle.listen(0, '127.0.0.1', () => done(undefined)));
+  const free = /** @type {import('node:net').AddressInfo} */ (idle.address()).port;
+  await new Promise((done) => idle.close(() => done(undefined)));
+  return free;
+}
+
+/**
+ * 2026-12-29 一台新装机上，状态轮询与生成撞在一起，同一个端口被拉起三个 python：只有第一个绑上 7870，
+ * 另两个 `[Errno 10048]` 退掉，界面刷的是「409 正在生成或加载中」。同一个端口只许起一个。
+ */
+test('two callers arriving together spawn one VoiceLab, not two', async () => {
+  const { startBreeze, testHooks } = await import('./breeze.mjs');
+  const { EventEmitter } = await import('node:events');
+  const free = await closedPort();
+  setPrefs(free);
+  let spawned = 0;
+  /** the shape spawnSidecar listens on: pid + streams + exit; nothing is really started */
+  const child = Object.assign(new EventEmitter(), { pid: 4242, stdout: null, stderr: null, kill() {}, unref() {} });
+  testHooks.spawn = () => { spawned += 1; return /** @type {any} */ (child); };
+  try {
+    const both = await Promise.allSettled([startBreeze({ waitMs: 0 }), startBreeze({ waitMs: 0 })]);
+    assert.equal(spawned, 1, 'one spawn is enough; the second sees own.child and only waits');
+    assert.ok(both.every((one) => one.status === 'rejected'), 'waitMs 0 时两次都如实说「没有回应」');
+  } finally {
+    child.emit('exit', 1);
+    delete testHooks.spawn;
+    setPrefs(port);
+  }
+});

@@ -85,6 +85,7 @@ export async function releaseAceLease() {
 import { studioHome } from './projects.mjs';
 import { patchAceWarmupRuntimes } from './patches/ace-warmup.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
+import { MIN_DRIVER_MAJOR, driverShortfallNote, nvidiaDriver } from './gpu-driver.mjs';
 
 /** The id the model list uses for it. */
 export const ACE_MUSIC_ID = 'ace-music-v1-flash';
@@ -881,10 +882,15 @@ export const DEVICE_PROBE = [
  *
  * CUDA 的驱动下限是 NVIDIA 自己的表（CUDA 13.0 Release Notes，Table 2）：13.x 需 ≥ 580，12.x 需 ≥ 525，11.x ≥ 450。
  * 所以驱动旧了不是「CPU 行不行」的问题，而是「这份 torch 用不了显卡」——话要照实说。
+ *
+ * `driver` 是本机驱动（gpu-driver.mjs 读的 `nvidia-smi`，见 `nvidiaDriver()`）：有它就把「这台装的是几」说成数字，
+ * 并且当它低于 580 时顺带提醒——ACE 自己那份 cu128 到 525 就够，但随包 ComfyUI 的 cu130 内核要 580，
+ * 只升到 525 的人会在这里修好、去画布继续坏。
  * @param {{ torch: string, cu: string, ok: boolean, name?: string, cc?: number[] } | null} probe
+ * @param {{ driver: string, cuda: string } | null} [driver]
  * @returns {{ state: 'cuda' | 'no-gpu' | 'unavailable', code: string, message: string, fix: string }}
  */
-export function aceDeviceDecision(probe) {
+export function aceDeviceDecision(probe, driver = null) {
   if (!probe || !probe.torch) {
     return {
       state: 'unavailable', code: 'ace-torch-missing',
@@ -895,10 +901,16 @@ export function aceDeviceDecision(probe) {
   if (!probe.ok) {
     const cu = String(probe.cu || '');
     const need = /^13\./.test(cu) ? '580' : /^12\./.test(cu) ? '525' : '450';
+    const driverSaid = driver?.driver
+      ? `这台电脑的 NVIDIA 驱动是 ${driver.driver}${driver.cuda ? `（CUDA ${driver.cuda}）` : ''}。`
+      : '';
     return {
       state: 'no-gpu', code: 'ace-gpu-missing',
-      message: `ACE 的 PyTorch ${probe.torch}（CUDA ${cu || '未知'}）在这台电脑上看不到可用的显卡。`,
-      fix: `多半是 NVIDIA 驱动太旧：CUDA ${cu || '这个版本'} 要求驱动 ${need} 以上（这台装的是旧驱动），把显卡驱动更新到 ${need} 以上再试；如果这台电脑没有 NVIDIA 显卡，ACE Music 只能走 CPU，一首歌要几小时，不建议用。`,
+      message: `ACE 的 PyTorch ${probe.torch}（CUDA ${cu || '未知'}）在这台电脑上看不到可用的显卡。${driverSaid}`.trim(),
+      fix: [
+        `多半是 NVIDIA 驱动太旧：CUDA ${cu || '这个版本'} 要求驱动 ${need} 以上，把显卡驱动更新到 ${need} 以上再试；如果这台电脑没有 NVIDIA 显卡，ACE Music 只能走 CPU，一首歌要几小时，不建议用。`,
+        driverShortfallNote(driver, { need: MIN_DRIVER_MAJOR }),
+      ].filter(Boolean).join(' '),
     };
   }
   const cc = Array.isArray(probe.cc) ? probe.cc : [];
@@ -967,7 +979,7 @@ export async function aceDevice(folder, { force = false } = {}) {
       try { done(JSON.parse(line.slice('HHAIPROBE'.length))); } catch { done(null); }
     });
   });
-  const verdict = aceDeviceDecision(said);
+  const verdict = aceDeviceDecision(said, said && !said.ok ? nvidiaDriver() : null);
   /* 「问不到」不算答案：环境还没就位（第一次用、正在拷运行时）时下一次还要再问 */
   if (said) deviceCache = verdict;
   if (said && verdict.state === 'cuda' && python) {
@@ -1295,6 +1307,9 @@ function startAceShared(waitMs) {
           /* 环境就位后再问一句：这台电脑的 torch 看不看得见显卡。看不见就直接说清是驱动旧还是没卡，别起一个注定加载失败的服务 */
           const [device] = await Promise.all([aceDevice(folder), ensureAceFla(folder)]);
           if (device.state !== 'cuda' && String(process.env.HHAI_ACE_DEVICE || '').toLowerCase() !== 'cpu') {
+            /* 记在状态里：音乐面板只轮询 /api/ace-music/status，服务没起来时它只会说「没有运行」，
+               那句「为什么没起来」不落到 own.error 上，人点「准备模型」就看不到任何反应 */
+            own.error = device.fix ? `${device.message}${device.fix}` : device.message;
             throw new LocalError(device.code, device.message, device.fix);
           }
           /* 再问一句运行时里有没有 Triton：有就走 nanovllm 量化解码（本机实测解码 28.6 → 68.9 tok/s），没有就回 BF16 */
