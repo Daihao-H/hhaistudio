@@ -28,7 +28,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { findLibraryRoots } from './library-wiring.mjs';
-import { claimEngine, leaseState, releaseEngine } from './gpu-lease.mjs';
+import { claimEngine, holdsLease, leaseState, releaseEngine } from './gpu-lease.mjs';
 import { COMFY_CATEGORIES, expandWeightRoots } from './weights-roots.mjs';
 import { isServiceInstall } from './sfx-weights.mjs';
 import { auditCache, cacheBudgetBytes, cacheDir, cacheStatus, isNetworkDrive, sweepPartials, warmCache, yamlSection } from './weight-cache.mjs';
@@ -747,7 +747,7 @@ const CACHE_RESTART_IDLE_MS = 30_000;
 async function restartForCache() {
   if (!own.child || !own.pid) return 'skipped:not-ours';
   await sleep(CACHE_RESTART_IDLE_MS);
-  if (activeRuns > 0 || leaseState().holder !== 'comfy') return 'skipped:busy';
+  if (activeRuns > 0 || !holdsLease('comfy')) return 'skipped:busy';
   if (!own.child || !own.pid) return 'skipped:not-ours';
   const port = mossPort();
   logLine('cache: weights are in place — restarting ComfyUI so the next picture reads them');
@@ -892,7 +892,8 @@ async function startMossOnce({ waitMs = START_WAIT_MS, needImageWeights = true, 
        “端口已被其它程序占用”，而引擎其实好端端在跑。有自己 child 的时候只等，不再 spawn、也不判占用。 */
     const ours = Boolean(own.child && own.pid);
     if (!ours && (await portOpen(port))) throw new LocalError('port-busy', `端口 ${port} 已被其它程序占用，ComfyUI 没法启动。`, '关掉占用该端口的程序，或在设置里换一个端口。');
-    if (!ours) spawnSidecar(folder, python, port, root, smartMemory);
+    /* 这张卡多大：≥16 GB 默认让 ComfyUI 把模型留在显存（--highvram），12 GB 与问不到显存维持 auto */
+    if (!ours) spawnSidecar(folder, python, port, root, smartMemory, await vramGb());
   }
   const epoch = stopEpoch;
   const until = Date.now() + waitMs;
@@ -930,11 +931,12 @@ async function startMossOnce({ waitMs = START_WAIT_MS, needImageWeights = true, 
  *
  * `HHAI_COMFYUI_SMART_MEMORY=1` forces residency, `=0` forces eviction; both override the per-path choice.
  * @param {string} folder @param {number} port @param {string} modelPaths @param {string} [mode]
- * @param {{ smartMemory?: boolean, reserveVram?: boolean }} [options]
+ * @param {{ smartMemory?: boolean, reserveVram?: boolean, vramGb?: number | null }} [options]
  */
-export function comfyArguments(folder, port, modelPaths, mode = process.env.HHAI_COMFYUI_VRAM_MODE ?? 'auto', options = {}) {
+export function comfyArguments(folder, port, modelPaths, mode = undefined, options = {}) {
   const flags = { auto: [], normal: [], low: ['--lowvram'], high: ['--highvram'], cpu: ['--cpu'] };
-  const selected = Object.hasOwn(flags, mode) ? mode : 'auto';
+  const asked = typeof mode === 'string' ? mode : comfyVramMode(options.vramGb);
+  const selected = Object.hasOwn(flags, asked) ? asked : 'auto';
   const envSmart = process.env.HHAI_COMFYUI_SMART_MEMORY;
   const smart = envSmart === '1' ? true : envSmart === '0' ? false : options.smartMemory === true;
   const memory = smart ? [] : ['--disable-smart-memory'];
@@ -1023,8 +1025,33 @@ export function writeMossCkLauncher() {
 }
 
 /**
+ * 多大的卡才默认让 ComfyUI 把模型留在显存里：16 GB 起（perf-profile 的 xxl / max 档）。12 GB 与问不到显存都维持
+ * `auto`，本机实测的那一套一字不动。
+ */
+export const HIGHVRAM_MIN_GB = 16;
+
+/**
+ * 这台卡该用 ComfyUI 的哪一档显存策略。优先级：
+ * 显式 `HHAI_COMFYUI_VRAM_MODE`（auto / normal / low / high / cpu 原样，无效值由 comfyArguments 落回 auto）
+ * > `HHAI_COMFYUI_AUTO_HIGHVRAM=0` 关掉自动常驻 > 显存 ≥16 GB 走 `high` > 其余 `auto`。
+ *
+ * 为什么大卡要 `--highvram`：ComfyUI 默认开 DynamicVRAM（`cli_args.py:339`），模型用完卸回主机内存、下次再装；
+ * 而 `--highvram` 让它用完留在显存（`:171`）。48 GB 的卡上权重（MOSS 12.7 GB / H3 20 GB+）本来装得下，留在显存
+ * 换来的是第二次生成不再冷加载。
+ * @param {number | null} [vram] 这张卡的总显存 GiB（`vramGb()`）；null＝问不到
+ * @param {string} [env] 显式策略（默认读环境变量）
+ */
+export function comfyVramMode(vram = null, env = process.env.HHAI_COMFYUI_VRAM_MODE) {
+  const asked = typeof env === 'string' ? env.trim().toLowerCase() : '';
+  if (asked) return asked;
+  if (process.env.HHAI_COMFYUI_AUTO_HIGHVRAM === '0') return 'auto';
+  const gb = typeof vram === 'number' && Number.isFinite(vram) ? vram : null;
+  return gb !== null && gb >= HIGHVRAM_MIN_GB ? 'high' : 'auto';
+}
+
+/**
  * @param {string} folder @param {number} port @param {string} modelPaths
- * @param {{ smartMemory?: boolean, reserveVram?: boolean, ckCudaEnv?: string, ckCudaPref?: boolean }} [options]
+ * @param {{ smartMemory?: boolean, reserveVram?: boolean, ckCudaEnv?: string, ckCudaPref?: boolean, vramGb?: number | null }} [options]
  */
 export function comfySpawnPlan(folder, port, modelPaths, options = {}) {
   const args = comfyArguments(folder, port, modelPaths, undefined, options);
@@ -1055,15 +1082,16 @@ export function vramReserve(pref = undefined) {
  * Spawn ComfyUI in a process of its own; its words go to Studio's log, its last lines are kept for a failure.
  * @param {string} folder @param {string} python @param {number} port @param {string} weightsRoot
  * @param {boolean} [smartMemory]
+ * @param {number | null} [vram] 这张卡的总显存 GiB（`vramGb()`），决定 ComfyUI 用哪一档显存策略（comfyVramMode）
  */
-function spawnSidecar(folder, python, port, weightsRoot, smartMemory = false) {
+function spawnSidecar(folder, python, port, weightsRoot, smartMemory = false, vram = null) {
   own.stopping = false;
   own.error = null;
   own.smartMemory = smartMemory;
   saidLines = [];
   let child;
   try {
-    const plan = comfySpawnPlan(folder, port, extraModelPaths(weightsRoot), { smartMemory, reserveVram: readPrefs().reserveVram === true });
+    const plan = comfySpawnPlan(folder, port, extraModelPaths(weightsRoot), { smartMemory, reserveVram: readPrefs().reserveVram === true, vramGb: vram });
     if (plan.envPatch.HHAI_MOSS_CK_CUDA === '1') writeMossCkLauncher();
     child = spawn(python, plan.args, {
       cwd: join(folder, 'ComfyUI'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
@@ -1079,7 +1107,7 @@ function spawnSidecar(folder, python, port, weightsRoot, smartMemory = false) {
   own.pid = child.pid ?? null;
   own.child = child;
   void assignToEngineJob(child);
-  logLine(`started ${python} --port ${port} (pid ${child.pid ?? '?'}) smartMemory=${smartMemory}`);
+  logLine(`started ${python} --port ${port} (pid ${child.pid ?? '?'}) smartMemory=${smartMemory} vramMode=${comfyVramMode(vram)} (card ${vram ?? '?'} GB)`);
   for (const stream of [child.stdout, child.stderr]) {
     stream?.setEncoding('utf8');
     stream?.on('data', (chunk) => keepSaid(String(chunk)));
@@ -1447,13 +1475,13 @@ function scheduleIdleRelease() {
   cancelIdleRelease();
   if (activeRuns > 0) return;
   const prefs = readPrefs();
-  if (prefs.releaseAfterJob === 'never' || leaseState().holder !== 'comfy') return;
+  if (prefs.releaseAfterJob === 'never' || !holdsLease('comfy')) return;
   if (prefs.releaseAfterJob === 'always' || prefs.mossKeepWarm === false) { void releaseEngine('comfy'); return; }
   const ms = idleMsOf(prefs.mossIdleReleaseMs ?? DEFAULT_IDLE_RELEASE_MS);
   if (ms === 0) return;
   idleTimer = setTimeout(() => {
     idleTimer = null;
-    if (activeRuns > 0 || leaseState().holder !== 'comfy') return;
+    if (activeRuns > 0 || !holdsLease('comfy')) return;
     /* 空闲到点后默认连进程一起停；「保持常驻」（mossStayLaunched，独立于启动预热的 mossWarmOnLaunch）
        打开时只 /free 卸模型、留着 ComfyUI 进程。 */
     if (readPrefs().mossStayLaunched === true) { void releaseEngine('comfy'); return; }

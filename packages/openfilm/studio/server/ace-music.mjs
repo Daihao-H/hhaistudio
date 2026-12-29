@@ -43,7 +43,7 @@
  * Nothing is spawned inside this module's load: the computer it runs on may have no ACE Music at all, and Studio's own
  * server must start the same with or without it.
  */
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { assignToEngineJob } from '../../src/job-guard/job-guard.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -56,7 +56,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { HttpError, json, readJson } from './http.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { rootsForKind, walkFolders } from './discover.mjs';
-import { claimEngine, finishJob, leaseState, retainForWarmup } from './gpu-lease.mjs';
+import { claimEngine, finishJob, holdsLease, leaseState, releaseLeaseHolder, retainForWarmup } from './gpu-lease.mjs';
 import { globalResourceBroker } from '../../src/resource-broker.mjs';
 let activeAceJobs = 0;
 async function finishAceJob(keepWarmPort = -1) {
@@ -73,12 +73,41 @@ async function finishAceJob(keepWarmPort = -1) {
   await finishJob('ace');
 }
 
+/** 复位本机实例的进程句柄/状态（不碰外部服务）。 */
+function resetAceOwn() {
+  own.child = null;
+  own.pid = null;
+  own.started = false;
+  own.error = null;
+}
+
+/** 强杀本 Studio 起的 ACE 进程树（Windows taskkill 带子进程；其他平台退到句柄 kill）。 @param {number} pid */
+function killAceTree(pid) {
+  return new Promise((done) => {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true }, () => done(undefined));
+    } else {
+      try { own.child?.kill(); } catch { /* gone */ }
+      done(undefined);
+    }
+  });
+}
+
+/** 把 ACE 租约还回去（没有活动任务时）；活动任务在跑时返回 busy，不强杀。 */
+async function releaseAceOwnLease() {
+  if (activeAceJobs) return { released: false, reason: 'busy' };
+  await releaseLeaseHolder('ace');
+  return { released: true };
+}
+
 /** Automatic handoff must never interrupt a song or kill an external service. */
 export async function releaseAceLease() {
   if (activeAceJobs) return { released: false, reason: 'busy' };
   const health = await aceMusicHealth();
-  if (!health.up) return { released: false, reason: 'not-running' };
-  if (!own.started) return { released: false, reason: 'external-service' };
+  /* 服务没起来 / 不是本 Studio 起的实例：失败启动留下的残留租约必须清掉，
+     不能把 holder 卡在 ace 上挡住下一台引擎（2026-12-29 实测：超分被误判 busy）。 */
+  if (!health.up) { await releaseLeaseHolder('ace'); return { released: true, reason: 'not-running' }; }
+  if (!own.started) { await releaseLeaseHolder('ace'); return { released: true, reason: 'external-service' }; }
   const result = await stopAceMusic();
   return { released: result.stopped && !(await aceMusicHealth()).up };
 }
@@ -86,6 +115,7 @@ import { studioHome } from './projects.mjs';
 import { patchAceWarmupRuntimes } from './patches/ace-warmup.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { MIN_DRIVER_MAJOR, driverShortfallNote, nvidiaDriver } from './gpu-driver.mjs';
+import { vramGb } from '../../src/vram.mjs';
 
 /** The id the model list uses for it. */
 export const ACE_MUSIC_ID = 'ace-music-v1-flash';
@@ -679,7 +709,7 @@ export async function aceLmBackend(folder) {
 
 /**
  * The environment the service is started with: no auto-config (it would rewrite a runtime that may have been built by
- * hand), and the low-VRAM profile the 12 GB card of this build needs.
+ * hand), and — on a card up to 12 GB — the low-VRAM profile this build was tuned on.
  *
  * `ACEMUSIC_DECODER_HALF` is deliberately absent, although `service.md:100` recommends it for 12 GB: as soon as a C
  * compiler is visible in the environment (`CC`), the decoder worker takes the Triton path and dies before the first
@@ -701,6 +731,28 @@ export const SERVICE_ENV = {
   PIP_INDEX_URL: 'https://pypi.tuna.tsinghua.edu.cn/simple',
   UV_PYTHON_INSTALL_MIRROR: 'https://registry.npmmirror.com/-/binary/python-build-standalone',
 };
+
+/**
+ * 低显存档的分界（GiB）：上游 `profile/device.py:361` 自己也是「total ≤ 12 GiB 才装 LOW_VRAM」。我方过去把这张表
+ * 无条件注入，48 GB 的卡（Quadro RTX 8000）也被钉在 12 GB 档：DiT 与解码器轮流上卡（`worker.py` take_turns）、
+ * 文本编码器 tower 被 `.to('cpu')` park 在主机内存（`dit.py`），于是显存永远看着用不满。
+ */
+export const ACE_LOW_VRAM_MAX_GB = 12;
+
+/**
+ * 这台卡该用的 ACE 环境变量：≤12 GB（或问不到显存）走低显存档，>12 GB 不写 `ACEMUSIC_LOW_VRAM`，交上游自己的
+ * 大卡档（DiT/解码器同时在卡、编码器常驻显存）。`ACEMUSIC_AUTO_CONFIG` 永远是 0：手搭的运行时不被改写。
+ * @param {number | null} [vram] nvidia-smi 报的总显存 GiB；null/NaN＝问不到，按保守的低显存档
+ * @returns {Record<string, string>}
+ */
+export function aceServiceEnv(vram = null) {
+  const gb = typeof vram === 'number' && Number.isFinite(vram) ? vram : null;
+  if (gb !== null && gb > ACE_LOW_VRAM_MAX_GB) {
+    const { ACEMUSIC_LOW_VRAM: _low, ...big } = SERVICE_ENV;
+    return { ...big };
+  }
+  return { ...SERVICE_ENV };
+}
 
 /** ACE 自己的 home（`%LOCALAPPDATA%\acemusic`）：运行时、uv 与锁文件都在这里，不属于模型库。 @returns {string} */
 function aceHome() {
@@ -1192,8 +1244,9 @@ export function syncSettings(models, out) {
  * `/api/info` (the command itself returns once the service is ready, and the service keeps running afterwards).
  * @param {string} folder @param {string} exe @param {'cuda' | 'cpu'} [device]
  * @param {{ quantized?: boolean, bits?: number } | null} [lm] 语言模型后端（`aceLmBackend` 问来的）
+ * @param {number | null} [vram] 这张卡的总显存 GiB（`vramGb()`）；≤12 GB 走低显存档，>12 GB 交上游大卡档
  */
-function spawnSidecar(folder, exe, device = 'cuda', lm = null) {
+function spawnSidecar(folder, exe, device = 'cuda', lm = null, vram = null) {
   /* 任何起 sidecar 的路径都先确认短预热补丁在（幂等纯文件检查，已打补丁时只读不写） */
   applyAceRuntimePatches(folder);
   if (own.child) return;
@@ -1205,11 +1258,12 @@ function spawnSidecar(folder, exe, device = 'cuda', lm = null) {
   let fd = -1;
   try { fd = openSync(join(studioHome(), 'logs', 'ace-music-service.log'), 'a'); } catch { fd = -1; }
   let child;
+  const env = aceServiceEnv(vram);
   try {
     child = spawn(exe, serviceStartArgs(folder, out, undefined, device, lm), {
       cwd: folder,
-      /* a runtime built by hand is not rewritten, and the 12 GB card runs in its low-VRAM profile (SERVICE_ENV) */
-      env: { ...inferenceEnv(), ...SERVICE_ENV },
+      /* a runtime built by hand is not rewritten; the VRAM profile follows the card (aceServiceEnv) */
+      env: { ...inferenceEnv(), ...env },
       windowsHide: true,
       detached: true,
       stdio: fd >= 0 ? ['ignore', fd, fd] : 'ignore',
@@ -1219,6 +1273,7 @@ function spawnSidecar(folder, exe, device = 'cuda', lm = null) {
     own.child = null;
     own.error = `ACE Music V1 Flash 没有启动（${e instanceof Error ? e.message : String(e)}）；看它的日志（~/.hhai-studio/logs/ace-music-service.log）。`;
     logLine(`spawn failed: ${own.error}`);
+    if (holdsLease('ace')) void releaseAceOwnLease();
     return;
   } finally {
     if (fd >= 0) { try { closeSync(fd); } catch { /* already closed */ } }
@@ -1228,6 +1283,7 @@ function spawnSidecar(folder, exe, device = 'cuda', lm = null) {
   void assignToEngineJob(child);
   own.started = true;
   logLine(`started ${exe} service start --models ${join(folder, 'models')} (pid ${child.pid ?? '?'})`);
+  logLine(`ACE VRAM profile: ${env.ACEMUSIC_LOW_VRAM === '1' ? `low (card ${vram ?? '?'} GB)` : `full (card ${vram ?? '?'} GB, LOW_VRAM off)`}`);
   child.once('error', (e) => {
     if (own.child !== child) return;
     own.started = false;
@@ -1235,12 +1291,15 @@ function spawnSidecar(folder, exe, device = 'cuda', lm = null) {
     own.child = null;
     own.error = `ACE Music V1 Flash 没有启动（${e.message}）；看它的日志（~/.hhai-studio/logs/ace-music-service.log）。`;
     logLine(`spawn failed: ${e.message}`);
+    if (holdsLease('ace')) void releaseAceOwnLease();
   });
   child.once('exit', (code) => {
     if (own.child !== child) return;
     if (code !== 0) own.started = false;
     own.pid = null;
     own.child = null;
+    /* 非零退出＝进程崩了：把残留租约还回去，别让下一台引擎被误判 busy */
+    if (code !== 0 && holdsLease('ace')) void releaseAceOwnLease();
     /* `service start` itself exits once the service is ready: that is normal, and `/api/info` is what is watched */
     logLine(`service start exited with ${code ?? 'unknown'}`);
   });
@@ -1314,8 +1373,10 @@ function startAceShared(waitMs) {
           }
           /* 再问一句运行时里有没有 Triton：有就走 nanovllm 量化解码（本机实测解码 28.6 → 68.9 tok/s），没有就回 BF16 */
           const lm = device.state === 'cuda' ? await aceLmBackend(folder) : { quantized: false, bits: 16 };
+          /* 这张卡多大，决定 LOW_VRAM 写不写：48 GB 的卡不该跑 12 GB 的低显存档（见 aceServiceEnv） */
+          const vram = device.state === 'cuda' ? await vramGb() : null;
           if (!own.child && !(await aceMusicHealth()).up) {
-            spawnSidecar(folder, exe, device.state === 'cuda' ? 'cuda' : 'cpu', lm);
+            spawnSidecar(folder, exe, device.state === 'cuda' ? 'cuda' : 'cpu', lm, vram);
           }
         }
         if (!(await waitReady(waitMs, prefetch.signal))) {
@@ -1324,6 +1385,10 @@ function startAceShared(waitMs) {
             '这台电脑上第一次用它时，装 Python 环境（acemusic setup，走清华镜像）与加载 5 GB 权重都算在内；装到一半失败的话看 ~/.hhai-studio/logs/ace-music-setup.log 与 ace-music-service.log，装着的时候别点第二次。');
         }
       }
+    } catch (e) {
+      /* 启动失败（装环境 / 看不见显卡 / 超时）：服务没起来就把拿到的租约还回去，别让 holder 卡在 ace 上 */
+      if (!(await aceMusicHealth()).up) await releaseAceOwnLease();
+      throw e;
     } finally {
       prefetch.abort();
     }
@@ -1377,21 +1442,37 @@ function readlogTail() {
  */
 export async function stopAceMusic() {
   const before = await aceMusicHealth();
-  if (!before.up || !own.started) return { ok: true, stopped: false, status: await aceMusicStatus() };
-  try {
-    await fetch(`${base(before.port)}/api/shutdown`, { method: 'POST', signal: AbortSignal.timeout(5000), headers: { 'content-type': 'application/json' }, body: '{}' });
-  } catch { /* it may already be gone */ }
-  const until = Date.now() + 15_000;
-  while (Date.now() < until) {
-    if (!(await aceMusicHealth()).up) break;
-    await sleep(400);
+  const wasOurs = Boolean(own.child || own.pid);
+  /* 外部起的实例（服务在跑但不是本 Studio 拉起来的）：不杀它，只清我们自己的句柄与残留租约。 */
+  if (before.up && !own.started) {
+    resetAceOwn();
+    await releaseAceOwnLease();
+    return { ok: true, stopped: false, status: await aceMusicStatus() };
   }
-  if ((await aceMusicHealth()).up) return { ok: false, stopped: false, status: await aceMusicStatus() };
-  own.child = null;
-  own.pid = null;
-  own.started = false;
-  own.error = null;
-  logLine('stopped through /api/shutdown');
+  /* 服务没起来、也没有我们的句柄：失败启动残留的租约必须清掉，否则下一台引擎会被误判 busy。 */
+  if (!before.up && !wasOurs) {
+    resetAceOwn();
+    await releaseAceOwnLease();
+    return { ok: true, stopped: false, status: await aceMusicStatus() };
+  }
+  if (before.up) {
+    try {
+      await fetch(`${base(before.port)}/api/shutdown`, { method: 'POST', signal: AbortSignal.timeout(5000), headers: { 'content-type': 'application/json' }, body: '{}' });
+    } catch { /* it may already be gone */ }
+    const until = Date.now() + 15_000;
+    while (Date.now() < until) {
+      if (!(await aceMusicHealth()).up) break;
+      await sleep(400);
+    }
+  }
+  const stillUp = (await aceMusicHealth()).up;
+  if (stillUp && own.pid) {
+    logLine('shutdown did not answer; killing the child tree');
+    await killAceTree(own.pid);
+  }
+  resetAceOwn();
+  await releaseAceOwnLease();
+  logLine(stillUp ? 'stopped after killing the child tree' : 'stopped through /api/shutdown');
   return { ok: true, stopped: true, status: await aceMusicStatus() };
 }
 
@@ -2093,10 +2174,8 @@ export function setAceMusicFolder(raw) {
 
 /** Stop the instance Studio started itself, when Studio goes away (not waited on: it must not hold up closing). */
 export function dispose() {
-  if (!own.started) return;
-  own.started = false;
-  own.child = null;
-  own.pid = null;
+  resetAceOwn();
+  void releaseAceOwnLease();
   void aceMusicHealth().then((now) => {
     if (!now.up) return;
     return fetch(`${base(now.port)}/api/shutdown`, { method: 'POST', signal: AbortSignal.timeout(3000), headers: { 'content-type': 'application/json' }, body: '{}' });

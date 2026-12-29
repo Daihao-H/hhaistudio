@@ -183,6 +183,33 @@ export const MAX_SIDE = 832;
  */
 export const FRAME_PIXEL_BUDGET = 56 * 480 * 288;
 /**
+ * 480p 那一档的像素×帧预算按显存档放大（2026-12-29 新机取证阶段）：`FRAME_PIXEL_BUDGET` 是 12 GB 卡实测出来的
+ * 上限，48 GB 的卡照抄它，选 5 秒 480p 就会被缩成 320×192。放大只按显存线性给、有上限，且 12 GB 及以下、
+ * 问不到显存时一律是 1×——本机实测的那条路一个字不变。
+ * @type {{ min: number, scale: number }[]}
+ */
+export const VIDEO_BUDGET_SCALES = [{ min: 32, scale: 3 }, { min: 24, scale: 2 }, { min: 16, scale: 1.5 }];
+
+/**
+ * 这张卡的预算倍数：16 GB 1.5×、24 GB 2×、32 GB 及以上 3×；12 GB 及以下、问不到显存都是 1×。
+ * @param {unknown} vram 总显存 GiB（`vramGb()`）；null/NaN＝问不到
+ */
+export function videoBudgetScale(vram) {
+  const gb = Number(vram);
+  if (!Number.isFinite(gb) || gb <= 12) return 1;
+  return VIDEO_BUDGET_SCALES.find((one) => gb >= one.min)?.scale ?? 1;
+}
+
+/**
+ * 这一档（长边）能用的像素×帧预算。480p 是 12 GB 实测值按显存放大；720p/1080p 本来就是给大显存机器的
+ * 12 倍档，不再二次放大。显存读不到时都是 12 GB 档，降级路径不因为猜错而 OOM。
+ * @param {number} [longSide] @param {unknown} [vram]
+ */
+export function frameBudgetFor(longSide = 480, vram = null) {
+  const scale = videoBudgetScale(vram);
+  return longSide <= 480 ? FRAME_PIXEL_BUDGET * scale : FRAME_PIXEL_BUDGET * 12;
+}
+/**
  * 按时长把画面缩到预算内：帧数越多，尺寸越小，总像素不超预算。
  * @param {string} aspectRatio @param {number} frames @param {number} long 这一档的长边上限 @param {number} [budget]
  */

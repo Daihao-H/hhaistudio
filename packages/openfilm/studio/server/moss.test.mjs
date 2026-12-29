@@ -105,7 +105,7 @@ test('a queued task is told how many runs are ahead of it, and cancelling it lea
   (await next)();
 });
 
-const { comfyArguments, DEFAULT_IDLE_RELEASE_MS, findVideoClip, generateImage, humanError, imageSmartMemory,
+const { comfyArguments, comfyVramMode, HIGHVRAM_MIN_GB, DEFAULT_IDLE_RELEASE_MS, findVideoClip, generateImage, humanError, imageSmartMemory,
   mossIdleState, mossMetrics, mossRunRecord, mossComfySaid } = await import('./moss.mjs');
 
 const base = (mode) => comfyArguments('D:/runtime', 8188, 'D:/models.yaml', mode);
@@ -123,6 +123,39 @@ test('MOSS keeps explicit VRAM and CPU fallbacks available', () => {
   assert.ok(base('low').includes('--lowvram'));
   assert.ok(base('high').includes('--highvram'));
   assert.ok(base('cpu').includes('--cpu'));
+});
+
+test('a card of 16 GB and more keeps its models resident; 12 GB and unknown memory keep ComfyUI’s own choice', () => {
+  assert.equal(HIGHVRAM_MIN_GB, 16);
+  /* 小卡与问不到显存：一个字都不加，本机实测的那套（auto + DynamicVRAM）原样 */
+  for (const gb of [6, 8, 12, 12.5, null, undefined, Number.NaN]) {
+    assert.equal(comfyVramMode(gb, ''), 'auto', String(gb));
+    assert.equal(comfyArguments('D:/runtime', 8188, 'D:/models.yaml', undefined, { vramGb: gb ?? null }).includes('--highvram'), false, String(gb));
+  }
+  /* 大卡（RTX 8000 48 GB / 24 GB 等）：默认 --highvram，权重用完留在显存 */
+  for (const gb of [16, 24, 48]) {
+    assert.equal(comfyVramMode(gb, ''), 'high', String(gb));
+    assert.ok(comfyArguments('D:/runtime', 8188, 'D:/models.yaml', undefined, { vramGb: gb }).includes('--highvram'), String(gb));
+  }
+  /* 显式策略永远优先：环境变量指 low 时 48 GB 也不许自作主张常驻 */
+  assert.equal(comfyVramMode(48, 'low'), 'low');
+  const prevMode = process.env.HHAI_COMFYUI_VRAM_MODE;
+  process.env.HHAI_COMFYUI_VRAM_MODE = 'low';
+  try {
+    const args = comfyArguments('D:/runtime', 8188, 'D:/models.yaml', undefined, { vramGb: 48 });
+    assert.equal(args.includes('--highvram'), false);
+    assert.ok(args.includes('--lowvram'));
+  } finally { if (prevMode === undefined) delete process.env.HHAI_COMFYUI_VRAM_MODE; else process.env.HHAI_COMFYUI_VRAM_MODE = prevMode; }
+  /* 显式 mode 参数优先于显存判定 */
+  assert.ok(comfyArguments('D:/runtime', 8188, 'D:/models.yaml', 'high', { vramGb: 12 }).includes('--highvram'));
+  assert.equal(comfyArguments('D:/runtime', 8188, 'D:/models.yaml', 'auto', { vramGb: 48 }).includes('--highvram'), false);
+  /* 一个环境变量就能关掉自动常驻（新机 A/B 对照用） */
+  const prev = process.env.HHAI_COMFYUI_AUTO_HIGHVRAM;
+  process.env.HHAI_COMFYUI_AUTO_HIGHVRAM = '0';
+  try {
+    assert.equal(comfyVramMode(48, ''), 'auto');
+    assert.equal(comfyArguments('D:/runtime', 8188, 'D:/models.yaml', undefined, { vramGb: 48 }).includes('--highvram'), false);
+  } finally { if (prev === undefined) delete process.env.HHAI_COMFYUI_AUTO_HIGHVRAM; else process.env.HHAI_COMFYUI_AUTO_HIGHVRAM = prev; }
 });
 
 test('MOSS keeps local-only serving and external model paths in every mode', () => {

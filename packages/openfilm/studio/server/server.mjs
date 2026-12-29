@@ -75,7 +75,7 @@ import { engineScanRoute } from './engine-scan.mjs';
 import { disposeTela, releaseTelaForLease, telaRoute } from './tela.mjs';
 import { createResourceBroker, globalResourceBroker, setGlobalResourceBroker } from '../../src/resource-broker.mjs';
 import { defaultRun } from '../../src/hardware-probe.mjs';
-import { bindEngineLease, disposeEngineLease, leaseHolder } from './gpu-lease.mjs';
+import { bindEngineLease, disposeEngineLease, leaseHeld } from './gpu-lease.mjs';
 import { model3dRoute } from './model3d.mjs';
 import { effectiveProxyHeight, performanceReport, performanceRoute } from './performance.mjs';
 import { cutoutRoute } from './cutout.mjs';
@@ -343,7 +343,7 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       const prefs = readPrefs();
       if (prefs.mossWarmOnLaunch === false || prefs.mossKeepWarm === false) return;
       if (!mossFound()) return;
-      const busy = musicEditBusy() || Boolean(leaseHolder()) || ((inferenceGate.snapshot?.().active ?? []).length > 0);
+      const busy = musicEditBusy() || leaseHeld() || ((inferenceGate.snapshot?.().active ?? []).length > 0);
       if (busy) {
         if (++warmRetries <= 15) setTimeout(warmEngines, 20_000).unref?.();
         else console.log('[moss] warm at launch deferred: background inference busy');

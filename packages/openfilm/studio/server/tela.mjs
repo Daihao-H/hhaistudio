@@ -775,14 +775,23 @@ async function executeRender(bin, req, recipe, refs, budgets) {
 /**
  * 纯函数：按剩余真实可用显存算 Tela 流式预算，取代旧的「已占用 > 3.6GB 一刀切」——
  * 旧规则在多屏 4K 桌面/副屏吃掉 4GB 显存或 24GB 大卡上全是误伤，而 Tela 本来就能把 DiT 分块流式跑在较小预算里。
- * @param {{ cardMb?: number|null, usedMb?: number|null, minBudgetGb?: number, reserveGb?: number }} p
+ *
+ * 问不到卡（nvidia-smi 没应答、输出解析不出数）时不能静默按 10 GB 当预算：返回 `fallback: true` 与一句 why，
+ * 由调用方写进 tela.log —— 48 GB 的卡被按 10 GB 跑，人从日志里能看出来，而不是以为引擎只能吃这么多。
+ * @param {{ cardMb?: number|null, usedMb?: number|null, minBudgetGb?: number, reserveGb?: number, fallbackGb?: number }} p
  */
-export function planTelaVram({ cardMb, usedMb, minBudgetGb = 5, reserveGb = 1 }) {
-  if (!cardMb) return { ok: true, vramBudget: '10gb', budgetGb: 10, freeMb: null, minBudgetGb };
+export function planTelaVram({ cardMb, usedMb, minBudgetGb = 5, reserveGb = 1, fallbackGb = 10 }) {
+  if (!cardMb) {
+    const gb = Math.max(4, Math.round(Number(fallbackGb) || 10));
+    return {
+      ok: true, vramBudget: `${gb}gb`, budgetGb: gb, freeMb: null, minBudgetGb, fallback: true,
+      why: '显存总量没读到（nvidia-smi 没应答或解析失败）：按保守预算运行，这张卡的显存可能没用满',
+    };
+  }
   const capGb = Math.max(4, Math.round(cardMb / 1024) - 2);
   const remainGb = Math.floor(Math.max(0, cardMb - (usedMb ?? 0)) / 1024) - reserveGb;
   const budgetGb = Math.max(4, Math.min(capGb, remainGb));
-  return { ok: remainGb >= minBudgetGb, vramBudget: `${budgetGb}gb`, budgetGb, freeMb: Math.max(0, cardMb - (usedMb ?? 0)), minBudgetGb };
+  return { ok: remainGb >= minBudgetGb, vramBudget: `${budgetGb}gb`, budgetGb, freeMb: Math.max(0, cardMb - (usedMb ?? 0)), minBudgetGb, fallback: false, why: '' };
 }
 
 /**
@@ -820,6 +829,10 @@ async function runQueuedRender(req, recipe, refs) {
         '请关闭占显存的软件，或在设置 → 服务 里点停止其它引擎后再试。');
     }
     const vramBudget = plan.vramBudget;
+    /* 每次出片都记一行实际预算：取证时能直接看出「48 GB 的卡拿到的是 46gb 还是兜底的 10gb」 */
+    logTo(plan.fallback
+      ? `vram budget ${vramBudget} (${plan.why})`
+      : `vram budget ${vramBudget} (card ${Math.round((cardMb ?? 0) / 1024)} GB, used ${Math.round((stillUsed ?? 0) / 1024)} GB)`);
     const ramBudget = process.env.TELA_RAM_BUDGET || 'auto';
     return await executeRender(bin, req, recipe, refs, { vramBudget, ramBudget });
   } finally {

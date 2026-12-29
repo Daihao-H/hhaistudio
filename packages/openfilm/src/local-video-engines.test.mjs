@@ -1,7 +1,7 @@
 // @ts-check
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WEIGHTS, CLIP_PREFERRED, VIDEO_ID, buildVideoWorkflow, weightsAt, sizeOk, snapFrames, safeSize, MAX_SIDE, MAX_FRAMES, SAFE_MAX_FRAMES, frameCapFor } from './local-video-engines.mjs';
+import { WEIGHTS, CLIP_PREFERRED, VIDEO_ID, buildVideoWorkflow, weightsAt, sizeOk, sizeForFrames, snapFrames, safeSize, MAX_SIDE, MAX_FRAMES, SAFE_MAX_FRAMES, frameCapFor, FRAME_PIXEL_BUDGET, videoBudgetScale, frameBudgetFor } from './local-video-engines.mjs';
 
 test('the five H3 weights are distinct, with the folders ComfyUI lists', () => {
   assert.equal(WEIGHTS.length, 5);
@@ -181,4 +181,53 @@ test('safeSize keeps the aspect ratio but shrinks to the area a 12 GB card can e
   assert.ok(big.width * big.height <= SAFE);
   const arIn = 832 / 480, arOut = big.width / big.height;
   assert.ok(Math.abs(arIn - arOut) < 0.15, `aspect ratio kept: ${arIn} -> ${arOut}`);
+});
+
+/* 大卡用不满显存（2026-12-29 新机 RTX 8000 48 GB 取证阶段）：480p 那一档的像素×帧预算原本固定为 12 GB 实测值，
+   48 GB 的卡照抄它，5 秒 480p 会被缩到 320×192。这里锁住「按显存放大」的边界：小卡/问不到显存一个字不变。 */
+test('videoBudgetScale only opens up above 12 GB, and never guesses when VRAM is unknown', () => {
+  const cases = [
+    [null, 1], [undefined, 1], [Number.NaN, 1], [0, 1], [-8, 1], ['abc', 1],
+    [4, 1], [6, 1], [8, 1], [10, 1], [12, 1], [12.5, 1],
+    [16, 1.5], [20, 1.5], [23.9, 1.5],
+    [24, 2], [30, 2], [31.9, 2],
+    [32, 3], [40, 3], [48, 3], [80, 3],
+  ];
+  for (const [vram, want] of cases) assert.equal(videoBudgetScale(vram), want, `vram ${String(vram)} -> ${want}x`);
+});
+
+test('frameBudgetFor scales only the 480p tier; 720p/1080p keep their 12x budget', () => {
+  assert.equal(frameBudgetFor(480, null), FRAME_PIXEL_BUDGET);
+  assert.equal(frameBudgetFor(480, 12), FRAME_PIXEL_BUDGET);
+  assert.equal(frameBudgetFor(480, 16), FRAME_PIXEL_BUDGET * 1.5);
+  assert.equal(frameBudgetFor(480, 24), FRAME_PIXEL_BUDGET * 2);
+  assert.equal(frameBudgetFor(480, 48), FRAME_PIXEL_BUDGET * 3);
+  /* 720p 以上本来就是给大显存机器的 12 倍档，不再二次放大 */
+  for (const vram of [null, 12, 16, 24, 48]) {
+    assert.equal(frameBudgetFor(720, vram), FRAME_PIXEL_BUDGET * 12);
+    assert.equal(frameBudgetFor(1080, vram), FRAME_PIXEL_BUDGET * 12);
+  }
+});
+
+test('a 5 s 480p request keeps full 480x288 on a big card and shrinks to 320x192 on 12 GB', () => {
+  const frames = 124;                       /* 5 秒 @24fps，走单遍（不换窗口） */
+  const at = (vram) => {
+    const s = sizeForFrames('16:9', frames, 480, frameBudgetFor(480, vram));
+    return `${s.width}x${s.height}`;
+  };
+  /* 实测台阶：12 GB 与问不到显存同一档（320×192），往上每档抬一次，32 GB 起吃满 480×288 */
+  assert.equal(at(null), '320x192');
+  assert.equal(at(12), '320x192');
+  assert.equal(at(16), '384x224');
+  assert.equal(at(24), '448x256');
+  assert.equal(at(32), '480x288');
+  assert.equal(at(48), '480x288');
+  /* 12.1 GB 这种「刚过线」的卡不给放大，仍按 12 GB 档走 */
+  assert.equal(at(12.5), '320x192');
+  /* 放大只到「这一档满尺寸」为止：56 帧窗口档在两种卡上都已经是 480×288，不会超过档位 */
+  for (const vram of [null, 16, 24, 48]) {
+    const s = sizeForFrames('16:9', 56, 480, frameBudgetFor(480, vram));
+    assert.ok(Math.max(s.width, s.height) <= 480, `${String(vram)}: ${s.width}x${s.height}`);
+    assert.equal(s.width % 32, 0);
+  }
 });

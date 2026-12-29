@@ -10,7 +10,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import {
-  ACE_MUSIC_ID, DEFAULT_PORT, FALLBACK_PORT, SERVICE_BACKEND_ARGS, SERVICE_ENV, buildSessionBody, durationFromEvents,
+  ACE_MUSIC_ID, ACE_LOW_VRAM_MAX_GB, DEFAULT_PORT, FALLBACK_PORT, SERVICE_BACKEND_ARGS, SERVICE_ENV, aceServiceEnv, buildSessionBody, durationFromEvents,
   portOfServiceJson, portsToTry, sessionBudgetMs, readinessError, runArgs, serviceStartArgs, songRecordPath, aceModelsFolder,
   aceRuntimeReady, portableAceRuntime, prepareAceRuntime, aceDeviceDecision, aceTorchPool, acePythonBase, DEVICE_PROBE,
   serviceBackendArgs, aceLmDecision, TRITON_PROBE, aceAheadDecision, AHEAD_GAP_MS,
@@ -137,6 +137,33 @@ test('the two fallback commands are assembled from the CLI’s own words', () =>
   assert.ok(run.includes('--json'));
   /* no duration/seed/lyrics: only the words that were given */
   assert.deepEqual(runArgs('lofi', {}, 'o.flac'), ['run', 'lofi', '-o', 'o.flac', '--json', '--quiet']);
+});
+
+test('the low-VRAM profile follows the card: 12 GB and below keeps it, bigger cards run upstream’s own profile', () => {
+  assert.equal(ACE_LOW_VRAM_MAX_GB, 12);
+  /* ≤12 GB（含本机 2060 的 12 GB）：与现状一字不差 */
+  for (const gb of [6, 8, 10, 12]) {
+    assert.equal(aceServiceEnv(gb).ACEMUSIC_LOW_VRAM, '1', `${gb} GB stays low`);
+    assert.deepEqual(aceServiceEnv(gb), SERVICE_ENV, `${gb} GB is the baseline table`);
+  }
+  /* >12 GB（Quadro RTX 8000 48 GB 这类）：不写 LOW_VRAM，DiT/解码器同时在卡、编码器常驻显存 */
+  for (const gb of [12.1, 16, 24, 48]) {
+    assert.equal(Object.hasOwn(aceServiceEnv(gb), 'ACEMUSIC_LOW_VRAM'), false, `${gb} GB drops the low profile`);
+  }
+  /* 问不到显存（nvidia-smi 没应答 / 解析空）：保守回退低显存档，不要让大卡猜成小卡或相反 */
+  for (const unknown of [null, undefined, Number.NaN]) {
+    assert.equal(aceServiceEnv(unknown).ACEMUSIC_LOW_VRAM, '1', String(unknown));
+  }
+  /* 大卡这一档只掉 LOW_VRAM 一项：不自动改写运行时、预热秒数、国内镜像都照旧 */
+  const big = aceServiceEnv(48);
+  assert.equal(big.ACEMUSIC_AUTO_CONFIG, '0');
+  assert.equal(big.ACEMUSIC_WARMUP_SECONDS, '8');
+  assert.equal(big.UV_INDEX_URL, 'https://pypi.tuna.tsinghua.edu.cn/simple');
+  assert.deepEqual(Object.keys(big).sort(), Object.keys(SERVICE_ENV).filter((one) => one !== 'ACEMUSIC_LOW_VRAM').sort());
+  /* 基线表本身不被改：多次调用不互相污染 */
+  assert.equal(SERVICE_ENV.ACEMUSIC_LOW_VRAM, '1');
+  assert.equal(aceServiceEnv(48).ACEMUSIC_LOW_VRAM, undefined);
+  assert.equal(aceServiceEnv(12).ACEMUSIC_LOW_VRAM, '1');
 });
 
 /* ── T01：session 拆出来的能力层（retake / cover / score / wake / cover 状态 / song 反查）──

@@ -5,8 +5,9 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindEngineLease, claimEngine, disposeEngineLease, engineOfKind, finishJob, leaseHolder, releaseEngine } from './gpu-lease.mjs';
+import { bindEngineLease, claimEngine, disposeEngineLease, engineOfKind, finishJob, holdsLease, leaseHolder, leaseHolders, leaseState, releaseAllIdle, releaseEngine } from './gpu-lease.mjs';
 import { retainForWarmup } from './gpu-lease.mjs';
+import { createResourceBroker, setGlobalResourceBroker } from '../../src/resource-broker.mjs';
 
 test('speculative warmup may retain only the current owner and never overrides release preference',async()=>{
   disposeEngineLease();
@@ -223,4 +224,165 @@ test('a second engine cannot start while an idle unload is still in progress', a
   await Promise.all([releaseEngine('comfy'), claimEngine('ace').then(() => order.push('ace'))]);
   assert.deepEqual(order, ['start', 'end', 'ace']);
   disposeEngineLease();
+});
+
+test('an external-service / not-running leftover clears the holder instead of blocking the next engine', async () => {
+  harness();
+  disposeEngineLease();
+  await claimEngine('comfy');
+  bindEngineLease({ unloadComfy: async () => ({ released: false, reason: 'external-service' }) });
+  await claimEngine('ace');
+  assert.equal(leaseHolder(), 'ace', 'a half-started / external leftover must not keep comfy on the card');
+  disposeEngineLease();
+});
+
+test('releaseAllIdle unloads idle engines but keeps a busy engine and never kills it', async () => {
+  const calls = [];
+  disposeEngineLease();
+  bindEngineLease({
+    unloadComfy: async () => { calls.push('comfy'); return { released: true }; },
+    unloadAce: async () => { calls.push('ace'); return { released: false, reason: 'busy' }; },
+    unloadTela: async () => { calls.push('tela'); return { released: true }; },
+    unloadBreeze: async () => { calls.push('breeze'); return { released: true }; },
+  });
+  await claimEngine('ace');
+  const said = await releaseAllIdle();
+  const by = Object.fromEntries(said.engines.map((e) => [e.engine, e]));
+  assert.equal(by.ace.released, false);
+  assert.equal(by.ace.reason, 'busy');
+  assert.equal(by.comfy.released, true);
+  assert.equal(by.tela.released, true);
+  assert.equal(by.breeze.released, true);
+  assert.ok(calls.includes('ace'), 'busy engine was still asked to release (reported back, not killed)');
+  disposeEngineLease();
+});
+
+test('on a card with enough free VRAM a busy holder does not block the next engine', async () => {
+  harness();
+  disposeEngineLease();
+  const broker = createResourceBroker({ totalVramMb: 48 * 1024, systemReserveMb: 1024, log: () => {} });
+  setGlobalResourceBroker(broker);
+  try {
+    await claimEngine('comfy');
+    bindEngineLease({ unloadComfy: async () => ({ released: false, reason: 'busy' }) });
+    /* 48GB 账本空闲充足：不再弹「被占用」，直接让新引擎拿账本 */
+    await claimEngine('ace');
+    assert.equal(leaseHolder(), 'ace');
+  } finally {
+    setGlobalResourceBroker(null);
+    disposeEngineLease();
+  }
+});
+
+test('without a VRAM broker, a busy holder still refuses conservatively (small-card behavior kept)', async () => {
+  harness();
+  disposeEngineLease();
+  await claimEngine('comfy');
+  bindEngineLease({ unloadComfy: async () => ({ released: false, reason: 'busy' }) });
+  await assert.rejects(claimEngine('ace'), /显存不足/);
+  assert.equal(leaseHolder(), 'comfy');
+  disposeEngineLease();
+});
+
+/* 大卡共存（方案书 P2-1，2026-12-29）：估算峰值装得下就谁都不用卸，切引擎不再付一次冷启。
+   12 GB 卡永远不会满足容量（8+9+1=18 GB > 11 GB），所以小卡的老行为一字不变。 */
+function withCard(totalGb, work) {
+  const broker = createResourceBroker({ totalVramMb: totalGb * 1024, systemReserveMb: 1024, log: () => {} });
+  setGlobalResourceBroker(broker);
+  return Promise.resolve()
+    .then(work)
+    .finally(() => { setGlobalResourceBroker(null); disposeEngineLease(); });
+}
+
+test('on a 48 GB card ComfyUI and ACE stay resident: no unload, both in the lease', async () => {
+  const { calls } = harness({ mode: 'idle' });
+  disposeEngineLease();
+  await withCard(48, async () => {
+    await claimEngine('comfy');
+    const got = await claimEngine('ace');
+    assert.equal(got.shared, true);
+    assert.deepEqual(calls, [], 'nothing needs unloading when both fit');
+    assert.deepEqual(leaseHolders(), ['comfy', 'ace']);
+    assert.equal(leaseHolder(), 'ace', 'the newcomer is the last holder');
+    assert.equal(leaseState().shared, true);
+    assert.equal(holdsLease('comfy'), true);
+    assert.equal(holdsLease('ace'), true);
+  });
+});
+
+test('the same request on a 12 GB or 16 GB card still evicts (the old exclusion)', async () => {
+  for (const gb of [12, 16]) {
+    const { calls } = harness({ mode: 'idle' });
+    disposeEngineLease();
+    await withCard(gb, async () => {
+      await claimEngine('comfy');
+      const got = await claimEngine('ace');
+      assert.equal(got.shared, undefined, `${gb} GB must not share`);
+      assert.deepEqual(calls, ['comfy'], `${gb} GB: ComfyUI let go first`);
+      assert.deepEqual(leaseHolders(), ['ace']);
+    });
+  }
+});
+
+test('24 GB is the first card that holds both (18 GB of estimates + 1 GB margin)', async () => {
+  const { calls } = harness({ mode: 'idle' });
+  disposeEngineLease();
+  await withCard(24, async () => {
+    await claimEngine('ace');
+    await claimEngine('comfy');
+    assert.deepEqual(calls, []);
+    assert.deepEqual(leaseHolders(), ['ace', 'comfy']);
+  });
+});
+
+test('HHAI_LEASE_SHARE=0 keeps the one-at-a-time rule even on a 48 GB card', async () => {
+  const { calls } = harness({ mode: 'idle' });
+  disposeEngineLease();
+  process.env.HHAI_LEASE_SHARE = '0';
+  try {
+    await withCard(48, async () => {
+      await claimEngine('comfy');
+      await claimEngine('ace');
+      assert.deepEqual(calls, ['comfy']);
+      assert.deepEqual(leaseHolders(), ['ace']);
+    });
+  } finally { delete process.env.HHAI_LEASE_SHARE; disposeEngineLease(); }
+});
+
+test('Tela never shares: a leftover tela.exe is reaped even on a 48 GB card', async () => {
+  const { calls } = harness({ mode: 'idle' });
+  disposeEngineLease();
+  await withCard(48, async () => {
+    await claimEngine('tela');
+    await claimEngine('ace');
+    assert.deepEqual(calls, ['tela']);
+    assert.deepEqual(leaseHolders(), ['ace']);
+  });
+});
+
+test('a resident engine can still give its VRAM back without touching the newcomer', async () => {
+  const { calls } = harness({ mode: 'idle' });
+  disposeEngineLease();
+  await withCard(48, async () => {
+    await claimEngine('comfy');
+    await claimEngine('ace');
+    await releaseEngine('comfy');
+    assert.deepEqual(calls, ['comfy']);
+    assert.deepEqual(leaseHolders(), ['ace'], 'ACE keeps the card');
+    assert.equal(holdsLease('ace'), true);
+  });
+});
+
+test('finishing a job on the engine that is not the last holder still schedules its own unload', async () => {
+  const { calls } = harness({ mode: 'idle', idleMs: 20 });
+  disposeEngineLease();
+  await withCard(48, async () => {
+    await claimEngine('comfy');
+    await claimEngine('ace');
+    const done = await finishJob('comfy');
+    assert.equal(done.released, false);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepEqual(calls, ['comfy'], 'only ComfyUI went away; ACE was left alone');
+    assert.deepEqual(leaseHolders(), ['ace']);
+  });
 });

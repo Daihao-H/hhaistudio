@@ -32,7 +32,7 @@ delete process.env.TELA_RAM_BUDGET;
 const {
   telaFolder, telaModels, telaModelSearchDirs, telaEnv, weightsAt, weightsFor, recipeWeightsFor,
   telaBaseReady, telaAccelReady, telaStatus, buildTelaArgs, generateVideo, setTelaTestHooks,
-  releaseTelaForLease, stopTelaRenders, disposeTela, refreshTelaDoctor, gpuIssueFromDoctor, setTelaFolder,
+  releaseTelaForLease, stopTelaRenders, disposeTela, refreshTelaDoctor, gpuIssueFromDoctor, setTelaFolder, planTelaVram,
 } = await import('./tela.mjs');
 const { writePrefs } = await import('./prefs.mjs');
 
@@ -300,8 +300,34 @@ test('telaStatus exposes models/modelDirs/bases/gpuIssue; gpuIssue detects sm mi
   assert.equal(telaStatus().folder, resolve(f.telaDir));
 });
 
-test('buildTelaArgs: Ref2VA uses repeatable --ref (never --first-frame), FL2VA uses --first-frame/--last-frame, none has no --lora', () => {
-  const paths = { promptFile: 'p.txt', out: 'o.mp4', vramBudget: '10gb', ramBudget: 'auto' };
+test('the Tela budget follows the real card, and a card it cannot read is flagged instead of silently run at 10 GB', () => {
+  /* 48 GB 空着跑：预算按真实总量给（46 GB），不是 10 GB */
+  const big = planTelaVram({ cardMb: 48 * 1024, usedMb: 1024 });
+  assert.equal(big.fallback, false);
+  assert.equal(big.why, '');
+  assert.equal(big.budgetGb, 46);
+  assert.equal(big.vramBudget, '46gb');
+  assert.equal(big.ok, true);
+  /* 12 GB 卡（本机）：仍按剩余显存给，够 5 GB 就放行 */
+  const small = planTelaVram({ cardMb: 12 * 1024, usedMb: 2048 });
+  assert.equal(small.budgetGb, Math.max(4, Math.min(10, 9)));
+  assert.equal(small.ok, true);
+  /* 问不到卡（nvidia-smi 没应答 / 输出解析不出）：照旧给保守预算，但要带上 fallback 与原因 */
+  for (const unknown of [null, undefined, 0]) {
+    const plan = planTelaVram({ cardMb: unknown, usedMb: 512 });
+    assert.equal(plan.fallback, true, String(unknown));
+    assert.equal(plan.vramBudget, '10gb');
+    assert.match(plan.why, /显存总量没读到/);
+    assert.equal(plan.ok, true, 'a card it cannot measure is not a refusal');
+  }
+  /* 显存被别的程序吃光：不是兜底，而是「不足」——按真实剩余算，给的是人手能处理的判断 */
+  const busy = planTelaVram({ cardMb: 12 * 1024, usedMb: 11 * 1024 });
+  assert.equal(busy.fallback, false);
+  assert.equal(busy.ok, false);
+  assert.ok(busy.budgetGb >= 4);
+});
+
+test('buildTelaArgs: Ref2VA uses repeatable --ref (never --first-frame), FL2VA uses --first-frame/--last-frame, none has no --lora', () => {  const paths = { promptFile: 'p.txt', out: 'o.mp4', vramBudget: '10gb', ramBudget: 'auto' };
   const refRecipe = telaRecipe('tela-ref2va-int8', 'tela-turbo-8');
   const refArgs = buildTelaArgs(refRecipe, { width: 480, height: 288, frames: 124, refs: ['r1.png', 'r2.png'], firstFrame: 'bad.png', lastFrame: 'bad2.png' }, paths);
   const refIdx = refArgs.map((a, i) => (a === '--ref' ? i : -1)).filter((i) => i >= 0);

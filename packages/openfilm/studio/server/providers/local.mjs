@@ -36,11 +36,12 @@ import { generateImage, mossReadyNow, ideogramReadyNow, generateVideo, videoRead
 import { generateVideo as generateTelaVideo, telaFound, telaBaseReady, telaAccelReady, recipeWeightsFor, telaModelSearchDirs, telaStageForLine } from '../tela.mjs';
 import { TELA_ID, TELA_ACCELS, TELA_LONG_SIDES, telaFrames, telaRecipe, telaSize } from '../../../src/local-tela-engines.mjs';
 import { IDEOGRAM_ID, IDEOGRAM_NAME } from '../../../src/local-image-engines.mjs';
-import { snapFrames, sizeOk, sizeForFrames, FRAME_PIXEL_BUDGET, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
+import { snapFrames, sizeOk, sizeForFrames, frameBudgetFor, SAFE_MAX_FRAMES, MAX_FRAMES, MAX_VIDEO_STEPS, VIDEO_ACCELS, VIDEO_LONG_SIDES, frameCapFor, videoRecipe, CONTEXT_WINDOW_FRAMES, CONTEXT_WINDOW_OVERLAP } from '../../../src/local-video-engines.mjs';
 import { allocation, inferenceEnv, inferenceGate } from '../../../src/inference-gate.mjs';
 import { currentProfile, performanceReport } from '../performance.mjs';
 import { imageRequest } from '../../../src/perf-profile.mjs';
 import { landing, list, madePicture, needed, number, round, wavSeconds } from './common.mjs';
+import { vramGb } from '../../../src/vram.mjs';
 
 /** @typedef {import('./contract.mjs').Provider} Provider @typedef {import('./contract.mjs').Verb} Verb */
 
@@ -129,9 +130,9 @@ const ALL = /** @type {Partial<Record<Verb, LocalModel[]>>} */ ({
  */
 const VIDEO_STEPS = /** @type {Record<string, number>} */ ({ quality: 8, speed: 8 });
 
-/** 各分辨率档的像素×帧总预算：480p 是 12 GB 实测值，720p 以上按 12 倍放（给 24 GB 以上的机器）。 */
-function frameBudget(/** @type {number} */ longSide) {
-  return longSide <= 480 ? FRAME_PIXEL_BUDGET : FRAME_PIXEL_BUDGET * 12;
+/** 各分辨率档的像素×帧总预算：480p 是 12 GB 实测值，按显存放大（frameBudgetFor）；720p 以上按 12 倍放（给 24 GB 以上的机器）。 */
+function frameBudget(/** @type {number} */ longSide, /** @type {number | null} */ vram = null) {
+  return frameBudgetFor(longSide, vram);
 }
 
 /**
@@ -623,10 +624,12 @@ export default {
         const budgetFrames = windowed ? CONTEXT_WINDOW_FRAMES : frames;
         const askedW = number(args.width) ?? 0;
         const askedH = number(args.height) ?? 0;
-        /* 长边就是这一档的上限：给了 width/height 也只在档内生效，越档一律按比例重算 */
+        /* 长边就是这一档的上限：给了 width/height 也只在档内生效，越档一律按比例重算。
+           预算按这张卡的真实显存放大：12 GB 卡与问不到显存都是 1×（本机实测值），大卡才放开 5 秒 480p 不被缩小。 */
+        const cardVram = await vramGb();
         const dims = askedW && askedH && Math.max(askedW, askedH) <= longSide && sizeOk(askedW, askedH, longSide)
           ? { width: askedW, height: askedH }
-          : sizeForFrames(ratio, budgetFrames, longSide, frameBudget(longSide));
+          : sizeForFrames(ratio, budgetFrames, longSide, frameBudget(longSide, cardVram));
         /* 首帧：先认显式的 --first-frame；没有时退一步，把 --input-reference 的第一张当首帧。
            老画布（spec 未声明 frames 时）走的是「参考图」路径，本机 FL2VA 只有首帧能力，接住它比丢掉它有用得多。 */
         const refGiven = Array.isArray(args['input-reference'])
