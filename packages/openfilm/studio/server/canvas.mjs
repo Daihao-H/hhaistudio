@@ -61,8 +61,10 @@ const NAME_MAX = 80;
 
 /** what a node can make, and how much of what it made it keeps */
 const MAKE_KINDS = ['image', 'video', 'sfx', 'music', 'tts', 'seed-audio'];
-/** the jobs a tool node runs (the AI page's upscaler and modeller, now on the canvas) */
-const TOOL_KINDS = ['upscale', 'model3d'];
+/** the jobs a tool node runs (the AI page's upscaler and modeller, now on the canvas; plus Bloodshot's films) */
+const TOOL_KINDS = ['upscale', 'model3d', 'blood'];
+/** 程序化影片的三档画质，和 studio/server/bloodshot.mjs 的 QUALITY 同键 */
+const BLOOD_QUALITIES = ['draft', 'preview', 'final'];
 const VERSIONS_MAX = 50;
 const SHORT_MAX = 120;
 
@@ -177,12 +179,22 @@ function readTool(n) {
   /** @param {unknown} v */
   const short = (v) => (typeof v === 'string' && v.length > 0 && v.length <= SHORT_MAX ? v : undefined);
   const o = isRecord(n.toolOpts) ? n.toolOpts : {};
+  /* 程序化影片（blood）：模板、画质、影片自声明的参数（名字 → 数），和前端 canvas.ts 的清洗一个口径；
+     `tool` 不在白名单里的话这个节点会在保存时掉成普通文件节点，模板/画质/参数一起丢 */
+  const params = isRecord(o.params)
+    ? Object.fromEntries(Object.entries(o.params)
+      .filter(([name, value]) => /^[A-Za-z_]\w{0,40}$/.test(name) && typeof value === 'number' && Number.isFinite(value))
+      .slice(0, 32))
+    : undefined;
   const toolOpts = {
     ...(o.engine === 'kandinsky' || o.engine === 'relayvsr' ? { engine: o.engine } : {}),
     ...(o.scale === 2 || o.scale === 4 ? { scale: o.scale } : {}),
     ...(typeof o.faces === 'number' && Number.isFinite(o.faces) && o.faces > 0 && o.faces <= 2_000_000 ? { faces: Math.round(o.faces) } : {}),
     ...(typeof o.texture === 'boolean' || (typeof o.texture === 'number' && Number.isFinite(o.texture)) ? { texture: o.texture } : {}),
     ...(o.rig === 'none' || o.rig === 'human' ? { rig: o.rig } : {}),
+    ...(typeof o.film === 'string' && /^[\w.-]{1,60}$/.test(o.film) ? { film: o.film } : {}),
+    ...(BLOOD_QUALITIES.includes(/** @type {any} */ (o.quality)) ? { quality: o.quality } : {}),
+    ...(params && Object.keys(params).length ? { params } : {}),
   };
   const versions = (Array.isArray(n.versions) ? n.versions : []).filter(projectPath).slice(-VERSIONS_MAX);
   const a = isRecord(n.asset) ? n.asset : null;
