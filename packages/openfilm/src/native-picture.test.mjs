@@ -189,23 +189,26 @@ test('expanded plan localizes gaps, overlaps and fade edges to merged browser in
     { browser: true, src: undefined, a: 25, b: 50 },
     { browser: false, src: 'b.mp4', a: 50, b: 75 },
   ]);
-  // overlap on one lane
+  // overlap on one lane：两层原生叠加（P3），不再交给页面
   const ov = expandedPicturePlan(filmHtml({ stage: st, tracks: [{ clips: [
     { id: 'a', src: 'a.mp4', time: [0, 2] },
     { id: 'b', src: 'b.mp4', at: 1.5, time: [1, 2.5] },
   ] }] }), st, size, 3, 30);
-  assert.deepEqual(ov.map(({ browser, src, a, b }) => ({ browser: Boolean(browser), src, a, b })), [
-    { browser: false, src: 'a.mp4', a: 0, b: 45 },
-    { browser: true, src: undefined, a: 45, b: 60 },
-    { browser: false, src: 'b.mp4', a: 60, b: 90 },
+  assert.deepEqual(ov.map(({ browser, src, a, b, layers }) => ({ browser: Boolean(browser), src, a, b, layers: layers?.length ?? 0 })), [
+    { browser: false, src: 'a.mp4', a: 0, b: 45, layers: 0 },
+    { browser: false, src: undefined, a: 45, b: 60, layers: 2 },
+    { browser: false, src: 'b.mp4', a: 60, b: 90, layers: 0 },
   ]);
-  // fades only yield their translucent ends
+  // fades no longer fall back to the page: the ends are alpha ramps computed from fadeGain (P4)
   const fd = expandedPicturePlan(filmHtml({ stage: st, tracks: [{ clips: [
     { id: 'f', src: 'f.mp4', time: [0, 3], overrides: [{ fade: [0.25, 0.5] }] },
   ] }] }), st, size, 3, 30);
-  assert.deepEqual(fd.map(({ browser, a, b }) => ({ browser: Boolean(browser), a, b })), [
-    { browser: true, a: 0, b: 8 }, { browser: false, a: 8, b: 75 }, { browser: true, a: 75, b: 90 },
-  ]);
+  assert.ok(!fd.some((p) => p.browser), 'a fading clip stays native');
+  assert.equal(fd[0].a, 0);
+  assert.equal(fd.at(-1).b, 90);
+  assert.ok(fd[0].layers?.[0]?.alpha, 'the first slice ramps alpha in');
+  assert.ok(fd.at(-1).layers?.[0]?.alpha, 'the last slice ramps alpha out');
+  assert.ok(fd.some((p) => !p.layers?.[0]?.alpha), 'the middle stays fully opaque');
   // non-16:9 output aspect is refused rather than stretched/cropped blindly
   assert.equal(expandedPicturePlan(filmHtml({ stage: st, tracks: [{ clips: [{ id: 'a', src: 'a.mp4', time: [0, 1] }] }] }), st, { w: 640, h: 480 }, 1, 25), null);
 });

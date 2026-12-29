@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { availableParallelism, freemem, totalmem, tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { clipKind, FILM_FILE } from './film-doc.mjs';
+import { onlyClipCss } from './compose-bake.mjs';
 import { alphaCompositeFilter, broken, encoders, ensureEncoderWorks, FRAMES_709, hardwareEncoder, hardwareOptions, prores709 } from './encoders.mjs';
 import { memoryError } from './browser-memory.mjs';
 import { FilmPage, launch } from './host.mjs';
@@ -19,6 +20,8 @@ import { isLoudness, LOUDNESS_RANGE, LOUDNESS_SLACK, loudnessText, toLoudness, T
 import { chunkStore, chunksOf, settingsOf, signature } from './render-resume.mjs';
 import { cssTextOfEffects } from './fx-css-server.mjs';
 import { nativeSource, encodePicture, pictureChunks, pictureSegment } from './native-picture.mjs';
+import { encodeComposed } from './compose-graph.mjs';
+import { conformSource } from './compose-conform.mjs';
 import { copyableFilm, streamCopy } from './stream-copy.mjs';
 import { pictureCache } from './picture-cache.mjs';
 /* the effect stylesheet's composer lives in its own module (E-10d): exports of stills inject the same CSS, from one
@@ -259,17 +262,31 @@ export async function render(args, opts = {}) {
      subtitle export is, reads the project's); a page's own videos are the ones it asked for. filmVideos leaves out
      a clip with data-source: its picture is the source page the timeline draws, so no copy is made for it; the
      sound still comes from its file, mixed below from filmSound — a copy never carried the sound */
+  /* 归一钩子（C 级 P1）：严格门槛拒绝的源片，先归一成 h264 / yuv420p / 无音轨 / bt709 / 帧率对齐，再交给 native。
+     同一源片在一次导出里只归一一次，产物进 .film/cache/conform；HHAI_EXPORT_COMPOSER=off 时完全不介入 */
+  const conformed = new Map();
+  const conformer = process.env.HHAI_EXPORT_COMPOSER === 'off' ? null : (src) => {
+    if (!conformed.has(src)) {
+      conformed.set(src, conformSource(root, src, {
+        fps, size, cacheDir: join(root, '.film', 'cache', 'conform'), signal: opts.signal,
+      }).catch(() => null));
+    }
+    return conformed.get(src);
+  };
   const nativeBaseOk = process.env.HHAI_NATIVE_PICTURE !== '0' && isFilm && entry === FILM_FILE &&
     !opts.root && !opts.nameAs && !selection && !alpha && !opts.clear && !opts.fine &&
     !opts.fxAnimations?.length && !cssTextOfEffects(opts.fxCss) && samples === 1 && extname(out) === '.mp4';
   let native = nativeBaseOk && scale === 1 && size.w === meta.width && size.h === meta.height &&
     (format.pix === 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p' ||
      format.pix === `scale=${size.w}:${size.h}:flags=lanczos,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,${FRAMES_709}`)
-    ? await nativeSource(root, size, end, fps, opts.signal, f0, f1) : null;
+    ? await nativeSource(root, size, end, fps, opts.signal, f0, f1, { conform: conformer }) : null;
   /* Direct native path with scale / clip-path inset / box placement: avoids drawing 4K footage frame-by-frame
      through Chromium screenshots when exporting at 480p/720p or after trimming the frame edges. */
   if (!native && nativeBaseOk && /format=yuv420p/.test(format.pix || '')) {
-    native = await nativeSource(root, size, end, fps, opts.signal, f0, f1, { stage: { w: meta.width, h: meta.height } });
+    native = await nativeSource(root, size, end, fps, opts.signal, f0, f1, { stage: { w: meta.width, h: meta.height }, conform: conformer });
+  }
+  if (process.env.HHAI_COMPOSER_DEBUG === '1') {
+    console.error(`openfilm composer: 原生计划 ${native ? `${native.length} 段` : 'null'}（nativeBaseOk=${nativeBaseOk}，stage=${meta.width}x${meta.height}，size=${size.w}x${size.h}，fps=${fps}，end=${end}，f0=${f0}，f1=${f1}）`);
   }
   /* 直通（stream-copy.mjs）：整片都是已按导出参数编好的素材、每个切点都落在关键帧上时，导出只是把源片段接起来——
      不画、不编码，分钟级的导出变成秒级。任何一条不满足就往下走，照原样逐帧画，一行不少 */
@@ -381,6 +398,8 @@ export async function render(args, opts = {}) {
     const pages = await unlessCancelled(Promise.all(opening));
     /* a film paints its stage behind its clips (black, or its own background): with alpha, only what the clips draw is kept */
     if (alpha && isFilm) await Promise.all(pages.map((p) => p.page.addStyleTag({ content: 'html, body { background: transparent !important; }' })));
+    /* P5 烘焙层：只画一层时，别的片段不画（布局与动画时钟保留），输出带 alpha 交给合成 */
+    if (opts.only && isFilm) await Promise.all(pages.map((p) => p.page.addStyleTag({ content: onlyClipCss(opts.only) })));
     /* E-10b: bake the effect CSS the editor previewed into the frames. The patch is computed by the one composer the
        editor uses (composeFxCss) and sent with the export, so there is no second implementation here to drift.
        `!important` wins over the clip's inline style, but never touches opacity — the renderer's own fades keep that. */
@@ -422,10 +441,13 @@ export async function render(args, opts = {}) {
           const clip = direct && pictureSegment(direct,c);
           if (clip && !clip.browser) {
             try {
-              const cached = lookup && await lookup(clip,c,store.drawing(c)).catch(()=>null);
+              /* 多层段（P3）没有单图缓存键，直接现叠；单层仍走原来的分段缓存 */
+              const cached = clip.multi ? null : lookup && await lookup(clip,c,store.drawing(c)).catch(()=>null);
               if (stop.signal.aborted) throw Error('cancelled');
               if (cached?.hit) cachedFrames += c.b-c.a;
-              else {
+              else if (clip.multi) {
+                await encodeComposed(direct, c, store.drawing(c), fps, f, stop.signal);
+              } else {
                 const route=await encodePicture(direct, c, store.drawing(c), fps, f, stop.signal,allowCuda);
                 if (route==='cuda') cudaFrames+=c.b-c.a;
                 if (route==='retry') allowCuda=false;
@@ -433,6 +455,10 @@ export async function render(args, opts = {}) {
               }
             } catch (error) {
               if (stop.signal.aborted || diskFull(error)) throw error;
+              /* 合成层诊断：一段没编成会整片退回页面，这里必须说清是哪一段、为什么（默认只在问了才说） */
+              if (process.env.HHAI_COMPOSER_DEBUG === '1') {
+                console.error(`openfilm composer: 原生段 ${c.a}-${c.b} 失败，退回页面：${error instanceof Error ? error.message : error}`);
+              }
               direct = null;
             }
             if (direct) {

@@ -91,6 +91,10 @@ test('a VP9 with an alpha and key frames far apart keeps its alpha: it gets no c
 
 test('a render serves the film\'s slow-seeking videos as their copies', ffmpeg, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'of-seekable-render-'));
+  /* a film the native picture draws (one clip, no layers) needs no browser at all, so no copy: the copies are the
+     page's, and only a film the page draws asks for them */
+  const native = process.env.HHAI_NATIVE_PICTURE;
+  process.env.HHAI_NATIVE_PICTURE = '0';
   try {
     clip(join(dir, 'a.mp4'), 120);
     writeFileSync(join(dir, 'film.html'), filmHtml({ stage: { w: 320, h: 180 }, tracks: [{ clips: [{ id: 'v', src: 'a.mp4', at: 0, time: [0, 3] }] }] }));
@@ -98,6 +102,7 @@ test('a render serves the film\'s slow-seeking videos as their copies', ffmpeg, 
     assert.ok(existsSync(done.out));
     assert.equal(readdirSync(join(dir, '.film/cache/seek')).filter((f) => f.endsWith('.mp4') && !f.includes('.part')).length, 1);
   } finally {
+    if (native === undefined) delete process.env.HHAI_NATIVE_PICTURE; else process.env.HHAI_NATIVE_PICTURE = native;
     rmSync(dir, { recursive: true, force: true });
   }
 });

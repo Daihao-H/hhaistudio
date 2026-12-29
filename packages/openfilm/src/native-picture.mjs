@@ -2,8 +2,9 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
-import { clipFade, fittedFade, filmHtml, kindOf, pictureRect, readFilmFile } from './film-doc.mjs';
+import { clipFade, clipFadeCurve, fadeGain, fittedFade, filmHtml, kindOf, pictureRect, readFilmFile } from './film-doc.mjs';
 import { ffmpegPrograms } from './ffmpeg-bin.mjs';
+import { composeStyle, effectChain, layerGeom } from './compose-graph.mjs';
 import { ffmpeg } from './shared.mjs';
 import { diskFull } from './disk-full.mjs';
 
@@ -32,6 +33,7 @@ export function picturePlan(html, size, duration, fps) {
       const kind = kindOf(clip);
       const localStyle = kind==='video' && (clip.box || clip.style);
       const fade = clipFade(clip);
+      const curve = clipFadeCurve(clip);
       const fadeOnly = fade && clip.overrides.length===1 &&
         Object.keys(clip.overrides[0]).every(key=>['fade','curve','manual'].includes(key));
       if (Object.keys(clip).some(key=>!soundFields.has(key) && key!=='speed' &&
@@ -208,28 +210,61 @@ export function expandedPicturePlan(html, stage, size, duration, fps) {
       const t1 = Array.isArray(clip.time) ? clip.time[1] : duration;
       if (![0.5, 1, 2, 3, 4].includes(speed) || typeof src !== 'string' || !src.toLowerCase().endsWith('.mp4')) return null;
       const fade = clipFade(clip);
+      const curve = clipFadeCurve(clip);
       const fadeOnly = fade && clip.overrides?.length === 1 &&
         Object.keys(clip.overrides[0]).every((key) => ['fade', 'curve', 'manual'].includes(key));
       if (clip.overrides?.length && !fadeOnly) return null;
-      if (Object.keys(clip).some((key) => !soundFields.has(key) && !['id', 'src', 'time', 'at', 'speed', 'box', 'style', 'overrides'].includes(key))) return null;
+      /* 画面层允许的额外字段：音量只影响声音（走 filmSound 混音）、attrs 里只认 data-* 标记（UI 用的链接/标签，
+         不参与绘制）。带 timeRemap、关键帧属性、真正改样式的 attrs 仍然退回页面 */
+      const stray = Object.keys(clip).some((key) => !soundFields.has(key) &&
+        !['id', 'src', 'time', 'at', 'speed', 'box', 'style', 'overrides', 'volume', 'attrs'].includes(key));
+      if (stray) return null;
+      if (clip.volume != null && !Number.isFinite(Number(clip.volume))) return null;
+      /* data-source/data-origin 说明这一格的画面来自一个页面（素材自带页面），必须留给 Chromium 画 */
+      if (clip.attrs && Object.keys(clip.attrs).some((key) => !key.startsWith('data-') || key === 'data-source' || key === 'data-origin')) return null;
       if (src.split('/').some((s) => !s || s === '.' || s === '..')) return null;
       const a = Math.round(at * fps), b = a + Math.round(((t1 - t0) / speed) * fps);
       if (!(a >= 0 && b > a) || !Number.isFinite(t0) || !(t1 > t0)) return null;
-      if (Math.abs(at * fps - a) >= 1e-4 || Math.abs(((t1 - t0) / speed) * fps - (b - a)) >= 1e-3) return null;
-      const inset = insetClipPercents(clip.style);
-      if (!inset) return null; // any other CSS style (filter, opacity, transform, radius…) stays on the browser
+      /* 落在两帧之间（5.933 s @30fps → 177.99 帧）不是错：按最近帧吸附，误差不会超过半帧；整段对不齐才退回页面 */
+      if (Math.abs(at * fps - a) > 0.5 || Math.abs(((t1 - t0) / speed) * fps - (b - a)) > 0.5) return null;
+      /* 样式里只认 inset / opacity / mix-blend-mode（其余 CSS 仍然留给页面）；没有 CSS 的整段视频也走这里，
+         inset 视作 0，几何交给 pictureRect / layerGeom 的 contain */
+      const look = composeStyle(clip.style);
+      if (!look) return null;
+      const inset = look.inset;
       const box = clip.box;
       if (box && (Object.keys(box).some((key) => !['x', 'y', 'w', 'h', 'r'].includes(key)) || Object.entries(box).some(([, v]) => !Number.isFinite(Number(v))))) return null;
       if (box && box.r != null && Number(box.r) !== 0) return null;
       const [rise, fall] = fittedFade(fade, (b - a) / fps) ?? [0, 0];
-    items.push({ src, a, b, speed, offset: Math.round(t0 * fps) - a * speed, box: box ?? null, inset, rise: Math.round(rise * fps), fall: Math.round(fall * fps) });
+      const len = (b - a) / fps;
+      const gain = fade ? (frame) => fadeGain(Math.max(0, (frame - a) / fps), len, fade, curve ?? [0, 0]) : null;
+    items.push({ src, a, b, speed, offset: Math.round(t0 * fps) - a * speed, box: box ?? null, inset,
+      opacity: look.opacity, blend: look.blend, effects: look.effects, gain,
+      rise: Math.round(rise * fps), fall: Math.round(fall * fps) });
     }
   }
   if (!items.length) return null;
   const cuts = new Set([0, Math.round(duration * fps)]);
-  for (const it of items) { cuts.add(Math.max(0, it.a)); cuts.add(Math.min(Math.round(duration * fps), it.b)); cuts.add(Math.max(0, it.a + it.rise)); cuts.add(Math.min(Math.round(duration * fps), it.b - it.fall)); }
+  for (const it of items) {
+    cuts.add(Math.max(0, it.a)); cuts.add(Math.min(Math.round(duration * fps), it.b));
+    cuts.add(Math.max(0, it.a + it.rise)); cuts.add(Math.min(Math.round(duration * fps), it.b - it.fall));
+    /* 淡化段按 4 等分加密切点：页面把曲线采样成 16 段折线来画，这里用 4 段线性近似，误差在 1% 以内 */
+    for (let k = 1; k < 4; k++) {
+      if (it.rise) cuts.add(Math.round(it.a + (it.rise * k) / 4));
+      if (it.fall) cuts.add(Math.round(it.b - it.fall + (it.fall * k) / 4));
+    }
+  }
   const sorted = [...cuts].filter((c) => c >= 0 && c <= Math.round(duration * fps)).sort((x, y) => x - y);
   const layers = [];
+  const describe = (it, at) => ({
+    src: it.src,
+    offset: it.offset + (at - it.a) * it.speed,
+    speed: it.speed,
+    box: it.box,
+    inset: it.inset,
+    opacity: it.opacity,
+    blend: it.blend,
+  });
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i], b = sorted[i + 1];
     if (a === b) continue;
@@ -238,24 +273,40 @@ export function expandedPicturePlan(html, stage, size, duration, fps) {
       const last = layers.at(-1);
       if (last?.browser) last.b = b; else layers.push({ browser: true, a, b });
     };
+
     /* Gaps (black air), overlaps and translucent fade edges only cost the compositor the stretch they occupy; a gap
        draws solid black with no video decode, and neighbouring browser intervals merge so page count stays small. */
-    if (active.length !== 1) { markBrowser(); continue; }
-    const it = active[0];
-    if (!(a >= it.a + it.rise && b <= it.b - it.fall)) { markBrowser(); continue; }
-    // Merge with the previous segment when identical geometry and contiguous source offset.
-    const prev = layers.at(-1);
-    const off = it.offset;
-    if (prev && !prev.browser && prev.src === it.src && prev.offset + (prev.b - prev.a) * (prev.speed ?? 1) === off && (prev.speed ?? 1) === it.speed &&
-      JSON.stringify(prev.geomBase) === JSON.stringify({ box: it.box, inset: it.inset })) {
-      prev.b = b;
-      continue;
+    if (!active.length) { markBrowser(); continue; }
+    /* 淡化段不再整段交回页面：两端增益由 fadeGain 算出，段内按帧线性插值（切点已按 4 等分加密） */
+    const gains = active.map((it) => (it.gain ? [it.gain(a), it.gain(b)] : [1, 1]));
+    const fading = gains.some(([g0, g1]) => g0 < 0.999 || g1 < 0.999);
+    const needsCompose = active.length > 1 || fading || active.some((it) => it.effects?.length);
+    /* 同组层的边界一致时合成一段；键里带几何/透明度/混合模式/两端增益，任何一项变了就新起一段 */
+    const sig = active.map((it, i) => [it.src, it.a, it.b, it.speed, JSON.stringify(it.box ?? null),
+      JSON.stringify(it.inset), it.opacity, it.blend, gains[i][0].toFixed(3), gains[i][1].toFixed(3),
+      JSON.stringify(it.effects ?? [])].join('|')).join(' || ');
+    const prevSeg = layers.at(-1);
+    if (prevSeg && !prevSeg.browser && prevSeg.b === a && prevSeg.sig === sig) { prevSeg.b = b; continue; }
+    if (!needsCompose && active.length === 1) {
+      const it = active[0];
+      const off = it.offset + (a - it.a) * it.speed;
+      // Merge with the previous segment when identical geometry and contiguous source offset.
+      if (prevSeg && !prevSeg.browser && prevSeg.src === it.src &&
+        prevSeg.offset + (prevSeg.b - prevSeg.a) * (prevSeg.speed ?? 1) === off && (prevSeg.speed ?? 1) === it.speed &&
+        JSON.stringify(prevSeg.geomBase) === JSON.stringify({ box: it.box, inset: it.inset })) { prevSeg.b = b; continue; }
+      layers.push({ src: it.src, a, b, offset: off, ...(it.speed !== 1 ? { speed: it.speed } : {}), geomBase: { box: it.box, inset: it.inset } });
+    } else {
+      layers.push({ multi: true, a, b, sig, size, layers: active.map((it, i) => ({
+        ...describe(it, a),
+        effects: it.effects?.length ? it.effects : null,
+        alpha: fading ? { from: gains[i][0], to: gains[i][1] } : null,
+      })) });
     }
-    layers.push({ src: it.src, a, b, offset: off, ...(it.speed !== 1 ? { speed: it.speed } : {}), geomBase: { box: it.box, inset: it.inset } });
   }
   // Attach computed geometry once all merged (box inset stays in stage px so resize is exact).
   for (const seg of layers) {
     if (seg.browser) { delete seg.geomBase; continue; }
+    if (seg.multi) { delete seg.sig; continue; }
     const box = seg.geomBase.box, inset = seg.geomBase.inset;
     // pictureRect needs source aspect only when box.h is omitted; caller fills geom after probing.
     seg._geomArgs = { box, inset };
@@ -276,22 +327,40 @@ export async function nativeSource(root, size, duration, fps, signal, from=0, to
     for (const clip of plan) {
       if (signal?.aborted) return null;
       if (clip.browser) continue;
-      if (!sources.has(clip.src)) sources.set(clip.src, expanded
-        ? await probeFlexibleSource(root, clip.src, fps, signal, clip.speed ?? 1)
-        : await probeSource(root,clip.src,size,fps,signal));
-      const source = sources.get(clip.src);
-      const needLast = Math.ceil((clip.b - clip.a) * (clip.speed ?? 1) + clip.offset);
-      if (!source || source.frames < needLast) return null;
-      clip.path = source.path;
-      if (expanded) {
-        const args = clip._geomArgs ?? { box: clip.box ?? null, inset: clip.inset ?? [0, 0, 0, 0] };
-        const at = pictureRect('video', { w: source.w, h: source.h }, opts.stage, args.box ?? undefined);
-        if (!(at.r === 0 && Number.isFinite(at.w) && at.w > 0 && Number.isFinite(at.h) && at.h > 0)) return null;
-        const vf = pictureGeomFilter({ at, inset: args.inset, fit: args.fit ?? 'contain' }, opts.stage, size);
-        if (!vf) return null;
-        clip.geom = { vf };
+      /* 单层段与多层段共用这一段：多层段逐层探测/归一，任一层拿不到就整段交回页面 */
+      for (const layer of (clip.multi ? clip.layers : [clip])) {
+        if (!sources.has(layer.src)) {
+          const strict = expanded
+            ? await probeFlexibleSource(root, layer.src, fps, signal, layer.speed ?? 1)
+            : await probeSource(root, layer.src, size, fps, signal);
+          /* 严格门槛把真实录屏挡在外面（自带音轨、帧率 29.9944、没有色彩标记）：归一一次再试，
+             归一产物是 h264/yuv420p/无音轨/bt709/帧率对齐，尺寸与帧数直接由归一结果给出 */
+          sources.set(layer.src, strict ?? (opts?.conform ? await opts.conform(layer.src) : null));
+        }
+        const source = sources.get(layer.src);
+        /* 只校验「这次要渲染的那一段」有没有素材：片子排到 193 s、素材只有 158 s 时，后面的帧本来就该由页面兜，
+           不能因为整段超长就把整条原生路径否掉 */
+        const needLast = Math.ceil((Math.min(clip.b, to) - clip.a) * (layer.speed ?? 1) + layer.offset);
+        if (!source || source.frames < needLast) return null;
+        layer.path = source.path;
+        // 素材比时间轴短时页面会定格最后一帧：把素材长度带给编码端，由 tpad 克隆补齐
+        layer.frames = source.frames;
+        if (expanded) {
+          const args = layer._geomArgs ?? { box: layer.box ?? null, inset: layer.inset ?? [0, 0, 0, 0] };
+          const at = pictureRect('video', { w: source.w, h: source.h }, opts.stage, args.box ?? undefined);
+          if (!(at.r === 0 && Number.isFinite(at.w) && at.w > 0 && Number.isFinite(at.h) && at.h > 0)) return null;
+          /* 多层走透明画布图层；单层沿用原来的「直接铺满画布」，两者像素语义一致。
+             滤镜在图层摊平之后施加：模糊半径按输出像素算（CSS px × 舞台→输出缩放） */
+          const vf = (clip.multi
+            ? layerGeom(at, args.inset, opts.stage, size, 'contain')
+            : pictureGeomFilter({ at, inset: args.inset, fit: args.fit ?? 'contain' }, opts.stage, size))
+            + (layer.effects?.length ? effectChain(layer.effects, size.w / opts.stage.w) : '');
+          if (!vf) return null;
+          layer.vf = vf;
+          if (!clip.multi) clip.geom = { vf };
+        }
+        delete layer._geomArgs;
       }
-      delete clip._geomArgs;
     }
     return plan;
   } catch { return null; }
@@ -407,6 +476,10 @@ export async function encodePicture(plan, chunk, file, fps, format, signal, allo
   const seg = pictureSegment(plan,chunk);
   const {path,offset,speed=1} = seg;
   const first=chunk.a*speed+offset;
+  /* 素材短于时间轴：页面在素材放完后是黑场（实测末帧 Y=16），这里用 tpad 补黑（起读点也不能越过素材末尾） */
+  const frames = Number.isFinite(seg.frames) && seg.frames > 0 ? seg.frames : null;
+  const start = frames ? Math.min(first, Math.max(0, frames - 1)) : first;
+  const pad = frames ? start + (chunk.b - chunk.a) * speed > frames : false;
   const sample = speed===1 ? '' : (speed===0.5
     ? 'fps='+(fps*2)+':round=up,trim=start_frame='+(Number.isInteger(first)?0:1)
     : 'select=not(mod(n\\,'+speed+'))') + ',settb=1/'+fps+',setpts=N,';
@@ -414,10 +487,13 @@ export async function encodePicture(plan, chunk, file, fps, format, signal, allo
   const pix = seg.geom?.vf
     ? `${seg.geom.vf},${(format.pix.match(/scale=out_color_matrix=[^,]+,.*$/)?.[0]) ?? 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p'}`
     : format.pix;
+  const hold = pad ? `,tpad=stop_mode=add:stop_duration=${((count / fps) + 1).toFixed(3)}:color=black` : '';
+  if (process.env.HHAI_COMPOSER_DEBUG) console.error(`composer encodePicture chunk ${chunk.a}-${chunk.b} first=${first} start=${start} frames=${frames} pad=${pad} path=${path}`);
   async function encode(cuda) {
     const input=cuda ? ['-hwaccel','cuda','-hwaccel_output_format','cuda'] : [];
-    const filters=cuda && !seg.geom ? [] : ['-vf',sample+pix];
-    const job = ffmpeg([...input,'-ss',String(Math.floor(first)/fps),'-i',path,'-map','0:v:0','-an','-sn','-dn',
+    const filters=cuda && !seg.geom ? [] : ['-vf',sample+pix+hold];
+    /* -ss 放在 -i 之后：按帧精确定位，避免整段起始偏差导致末尾错帧 */
+    const job = ffmpeg([...input,'-i',path,'-ss',String(Math.floor(start)/fps),'-map','0:v:0','-an','-sn','-dn',
       '-map_metadata','-1','-map_chapters','-1','-frames:v',String(count),'-r',String(fps),
       ...filters,...format.video,file],{signal});
     await job.done;
@@ -429,3 +505,5 @@ export async function encodePicture(plan, chunk, file, fps, format, signal, allo
   // NVENC may work even when the driver cannot decode this stream on the GPU.
   return encodeWithDecoder(encode,!seg.geom && allowCuda && canKeepOnGpu(format,speed),signal);
 }
+
+

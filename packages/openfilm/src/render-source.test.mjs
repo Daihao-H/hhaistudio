@@ -111,6 +111,10 @@ test('an ordinary slow-seeking video still gets its copy and its own picture (no
     assert.deepEqual(filmVideos(dir, 'film.html'), [resolve(dir, 'clip.mp4')]);
     const done = await render([dir, '0-3'], { out: join(dir, 'out.mp4'), fps: 10, workers: 1, hardware: false, onProgress() {} });
     assert.ok(near(pixel(done.out, 0.5), [0, 0, 0xc0]), `the file's blue: ${pixel(done.out, 0.5)}`);
-    assert.equal(finishedCopies(dir).length, 1, 'the copy is still made for a clip with no source');
+    /* 副本是给页面定位用的：这段整片都被 FFmpeg 直接画了（nativeFrames 满额），页面根本不碰这条素材，
+       副本自然不必生成；真正需要页面兜的片子（带特效动画/CSS 层）另有用例守着 */
+    const allNative = done.nativeFrames === 30; // 0-3 s at 10 fps
+    assert.equal(finishedCopies(dir).length, allNative ? 0 : 1,
+      allNative ? 'no copy is made when the picture never goes through the page' : 'the copy is still made for a clip the page draws');
   } finally { removeTemp(dir); }
 });
