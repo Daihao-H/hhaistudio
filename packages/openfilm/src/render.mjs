@@ -584,7 +584,7 @@ function loudnessLines(lufs, loud, silent) {
 }
 
 /**
- * One browser per three cores, at most four, and memory to spare (a page with its media takes 1.5 GB or more, and the
+ * One browser per three cores, at most six, and memory to spare (a page with its media takes 1.5 GB or more, and the
  * encoder and the person's own apps need theirs): a render leaves the computer usable while it runs.
  */
 /** The memory a browser drawing a film takes, with its share of the encoding (a 1080p film's page measured 1.1 GB). */
@@ -594,8 +594,9 @@ const RESERVE = 2 * 2 ** 30;
 /** Frames worth a browser of their own: for fewer, starting one costs more than it saves. */
 const FRAMES_PER_WORKER = 60;
 /** More browsers stop drawing faster: they share one graphics chip (measured: three draw twice as fast as one;
- * past four, slower, and eight ran out of resources). */
-const MAX_WORKERS = 4;
+ * past six, slower, and eight ran out of resources). A film drawn through the page (layers, effects: no native
+ * picture) gains up to 6: 4 browsers 21.4 frames/s, 6 browsers 24.4, 8 back to 22.4 on a 1080p30 film, RTX 2060. */
+const MAX_WORKERS = 6;
 
 /**
  * What a render may use of this machine: its performance cores (Apple silicon's efficiency cores are slow for
@@ -617,7 +618,7 @@ export function machine() {
 
 /**
  * How many browsers draw a render: one for each performance core but one (the person keeps one), as many as the
- * memory free now holds with room left for the person's apps, and enough frames for each; at most four. The
+ * memory free now holds with room left for the person's apps, and enough frames for each; at most six. The
  * computer stays usable while it renders: a render takes only memory that is free when it starts.
  * @param {{ cores: number, available: number }} [budget] @param {number} [frames]
  */

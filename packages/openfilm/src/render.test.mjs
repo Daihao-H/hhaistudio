@@ -215,14 +215,15 @@ test('an encoder out of memory is said plainly, with fewer browsers to try', () 
   assert.equal(outOfMemory(other, 5), other, 'any other error is told as it is');
 });
 
-test('browsers: one per performance core but one, as many as the free memory holds with room to spare, enough frames each, at most four', () => {
+test('browsers: one per performance core but one, as many as the free memory holds with room to spare, enough frames each, at most six', () => {
   const GB = 2 ** 30;
   assert.equal(defaultWorkers({ cores: 4, available: 6.5 * GB }), 3, 'an M5 with 16 GB, 41% free');
   assert.equal(defaultWorkers({ cores: 4, available: 3 * GB }), 1, 'little memory free: one, never swapping');
-  assert.equal(defaultWorkers({ cores: 12, available: 48 * GB }), 4, 'a big machine: four, as one graphics chip takes no more');
+  assert.equal(defaultWorkers({ cores: 12, available: 48 * GB }), 6, 'a big machine: six, where past that eight ran out of resources');
   assert.equal(defaultWorkers({ cores: 2, available: 16 * GB }), 1, 'two cores: one left for the person');
   assert.equal(defaultWorkers({ cores: 8, available: 32 * GB }, 100), 1, 'a short render: one browser, its start not worth more');
-  assert.equal(defaultWorkers({ cores: 8, available: 32 * GB }, 240), 4);
+  assert.equal(defaultWorkers({ cores: 8, available: 32 * GB }, 240), 4, 'a minute: four browsers have frames enough each');
+  assert.equal(defaultWorkers({ cores: 8, available: 32 * GB }, 420), 6, 'two minutes or more: six');
   const { cores, available } = machine();
   assert.ok(cores >= 1 && available > 0 && available <= totalmem(), `this machine: ${cores} cores, ${available} bytes free`);
 });
