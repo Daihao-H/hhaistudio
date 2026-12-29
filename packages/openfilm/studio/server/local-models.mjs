@@ -51,12 +51,12 @@ import { inside } from './files.mjs';
 import { saveFile } from './saved.mjs';
 import { LocalError, explain } from '../../src/local-errors.mjs';
 import { cutoutProgress } from '../../src/cutout-progress.mjs';
-import { activeTasks, taskProgress } from '../../src/task-progress.mjs';
+import { activeTasks, taskProgress, beginTask, reportTask, endTask } from '../../src/task-progress.mjs';
 import { mossActive, refreshComfyDraft } from './moss.mjs';
 import { logRun } from '../../src/local-log.mjs';
 import { voiceModels } from '../../src/local-engines.mjs';
 import { selfCheck } from './selfcheck.mjs';
-import { BREEZE_ID, LICENSE as BREEZE_LICENSE, breezeEngine, breezeFound, breezeSpeech, ensureBreeze } from './breeze.mjs';
+import { BREEZE_ID, LICENSE as BREEZE_LICENSE, breezeEngine, breezeFound, breezeSpeech, breezeStatus, ensureBreeze } from './breeze.mjs';
 import { INDEXXTS_ID, indexttsEngine, ensureIndextts } from './indextts.mjs';
 import { ACE_MUSIC_ID, aceMusicEngine, aceMusicFound, songRecordPath } from './ace-music.mjs';
 import { EXTEND_MAX, EXTEND_SECONDS, isLoaded, limitFor, limitForModel, loadedKey } from '../../src/local-limits.mjs';
@@ -780,10 +780,10 @@ async function voiceRoute(req, res, body, root, verb) {
       }
       const made = await withLoadSlot(cold, async () => {
         if (verb === 'tts') {
-          if (model === BREEZE_ID) return breezeRun(body, root, tmp, controller.signal, params, limit * 1000);
+          if (model === BREEZE_ID) return breezeRun(body, root, tmp, controller.signal, params, limit * 1000, task);
           /* IndexTTS 2 是本机服务：第一次朗读前自动启动并加载模型，选到它就能用 */
           if (model === INDEXXTS_ID) await ensureIndextts({ signal: controller.signal, timeoutMs: limit * 1000 });
-          return speakRun(body, root, model, tmp, controller.signal, params, scanPath);
+          return speakRun(body, root, model, tmp, controller.signal, params, scanPath, task);
         }
         /* 复刻只要服务在答（音色就是那段样本本身），不必等模型加载 */
         if (model === INDEXXTS_ID) await ensureIndextts({ signal: controller.signal, timeoutMs: limit * 1000, load: false });
@@ -823,17 +823,45 @@ async function voiceRoute(req, res, body, root, verb) {
     } finally {
       clock.stop();
       running.delete(task);
+      /* 进度条收尾：保留 60 s 给界面读到 100%，然后自己消失 */
+      endTask(task);
       if (tmp) await rm(tmp, { recursive: true, force: true }).catch(() => {});
     }
   })();
 }
 
 /**
+ * 配音的进度：Breeze 侧车自己报比例（`/api/progress`）与文案，我们照着写；本机 audio.cpp 引擎没有分步，
+ * 只写阶段（准备 → 合成 → 写入）。没有比例时 `pct` 留在 0，界面画流动条，绝不按秒编数字。
+ * @param {string} task
+ * @returns {() => void} 停表
+ */
+function followVoiceProgress(task) {
+  if (!task) return () => {};
+  let stopped = false;
+  const tick = () => {
+    void breezeStatus().then((one) => {
+      if (stopped) return;
+      const said = typeof one.message === 'string' && one.message.trim() ? one.message.trim() : '';
+      const ratio = typeof one.progress === 'number' && Number.isFinite(one.progress) ? one.progress : null;
+      if (one.loading) reportTask(task, 'load', ratio === null ? 0 : ratio * 100, said || '正在加载语音模型（首次较慢）');
+      else if (ratio !== null) reportTask(task, 'run', ratio * 100, said || '正在合成语音');
+      else if (said) reportTask(task, 'run', 0, said);
+    }).catch(() => { /* 下一轮再问 */ });
+  };
+  tick();
+  const timer = setInterval(tick, 1500);
+  timer.unref?.();
+  return () => { stopped = true; clearInterval(timer); };
+}
+
+/**
  * Speech made here: the words, read aloud in the voice that was asked for.
  * @param {Record<string, unknown>} body @param {string} root @param {string} model @param {string} tmp @param {AbortSignal} signal @param {Record<string, unknown>} params @param {string | null} [scanPath] 选中的文件夹权重绝对路径
+ * @param {string} [task] 这次运行的任务号（进度条按它读）
  * @returns {Promise<Made>}
  */
-async function speakRun(body, root, model, tmp, signal, params, scanPath) {
+async function speakRun(body, root, model, tmp, signal, params, scanPath, task = '') {
   const text = typeof body.text === 'string' ? body.text.trim() : (typeof body.prompt === 'string' ? body.prompt.trim() : '');
   if (!text) throw new LocalError('bad-request', '这次没有要读的文字。', '写下要读的那句话，再试一次。');
   const sample = sampleOf(body, root);
@@ -854,8 +882,10 @@ async function speakRun(body, root, model, tmp, signal, params, scanPath) {
     ...(Number.isFinite(speed) && speed > 0 ? { speed } : {}),
     ...(Number.isFinite(seed) ? { seed } : {}),
   };
+  /* 进度条（配音面板/画布节点共用 transcribe-progress）：audio.cpp 没有分步，只写阶段 */
+  if (task) { beginTask(task, 'prepare'); reportTask(task, 'prepare', 0, `正在准备语音引擎（${model}）`); }
   const made = /** @type {{ path: string, bytes: number, engine: string, model: string, seconds: number | null, backend?: string }} */ (await runLocal(['tts', model, text, out, JSON.stringify(options)], signal));
-  const bytes = await readFile(out);
+  if (task) reportTask(task, 'write', 100, '正在写入文件');  const bytes = await readFile(out);
   const wanted = landing('audio/vo', typeof body.out === 'string' && body.out.trim() ? body.out.trim() : `vo-${stamp()}`, 'wav');
   await mkdir(dirname(join(root, wanted)), { recursive: true });
   /* the name is taken exclusively: a file that is already there is never written over (V3.6 勘误) */
@@ -869,9 +899,10 @@ async function speakRun(body, root, model, tmp, signal, params, scanPath) {
  * 或一段克隆样本把文字读出来。侧车加载可能几分钟，进度由 `/api/breeze/status` 轮询得到（不阻塞这里之外的人）。
  * @param {Record<string, unknown>} body @param {string} root @param {string} tmp @param {AbortSignal} signal @param {Record<string, unknown>} params
  * @param {number} [budgetMs] 外层总时限（毫秒）：侧车启动与这次朗读都不超过它
+ * @param {string} [task] 这次运行的任务号（进度条按它读）
  * @returns {Promise<Made>}
  */
-async function breezeRun(body, root, tmp, signal, params, budgetMs) {
+async function breezeRun(body, root, tmp, signal, params, budgetMs, task = '') {
   const text = typeof body.text === 'string' ? body.text.trim() : (typeof body.prompt === 'string' ? body.prompt.trim() : '');
   if (!text) throw new LocalError('bad-request', '这次没有要读的文字。', '写下要读的那句话，再试一次。');
   const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : (typeof body.direction === 'string' ? body.direction.trim() : '');
@@ -911,12 +942,20 @@ async function breezeRun(body, root, tmp, signal, params, budgetMs) {
     cfgScale,
   });
   const { port } = await ensureBreeze({ signal, timeoutMs: budgetMs ?? 600_000 });
+  /* Breeze 是侧车：加载模型与合成都由它自己报比例，这里照着写进进度条，界面就不必按秒猜 */
+  const stopBeat = followVoiceProgress(task);
   const raw = join(tmp, 'breeze.wav');
-  const said = await breezeSpeech({
-    port, text, instruction, presetId, refAudio, refText, cfgScale,
-    seed: Number.isFinite(seed) ? seed : undefined, signal, out: raw,
-    ...(budgetMs ? { timeoutMs: budgetMs } : {}),
-  });
+  let saidResult;
+  try {
+    saidResult = await breezeSpeech({
+      port, text, instruction, presetId, refAudio, refText, cfgScale,
+      seed: Number.isFinite(seed) ? seed : undefined, signal, out: raw,
+      ...(budgetMs ? { timeoutMs: budgetMs } : {}),
+    });
+  } finally {
+    stopBeat();
+  }
+  if (task) reportTask(task, 'write', 100, '正在写入文件');
   /* 与其它本机 TTS 的产物统一：单声道 24 kHz（VoiceLab 自己就是 24 kHz，这里仍过一遍 ffmpeg 以防权重换了采样率） */
   const speech = join(tmp, 'speech.wav');
   await ffmpeg(['-i', raw, '-vn', '-ac', '1', '-ar', '24000', speech], { what: 'writing the speech', timeoutMs: 120_000 }).done;
@@ -926,7 +965,7 @@ async function breezeRun(body, root, tmp, signal, params, budgetMs) {
   /* the name is taken exclusively: a file that is already there is never written over (V3.6 勘误) */
   const written = await writeExclusive(join(root, wanted), bytes);
   const path = projectPath(root, written);
-  return { path, bytes: bytes.length, engine: 'breeze', model: BREEZE_ID, text, seconds: said.duration ?? wavSeconds(bytes) };
+  return { path, bytes: bytes.length, engine: 'breeze', model: BREEZE_ID, text, seconds: saidResult.duration ?? wavSeconds(bytes) };
 }
 
 /**
@@ -985,11 +1024,15 @@ async function cancelRoute(req, res) {
  * @param {import('./http.mjs').Req} req @param {import('./http.mjs').Res} res @param {string} taskId
  */
 async function runStatusRoute(req, res, taskId) {
+  /* 进度条要的那一条：引擎真报了比例才有 pct（0 表示「在跑但不知道分几步」，界面画流动条），
+     note 是阶段文案（「正在加载模型」）。engine 侧没有报过时是 null，界面照旧只显示剩余时间。 */
+  const seen = taskProgress(taskId);
+  const progress = seen ? { pct: seen.pct, phase: seen.phase, note: seen.note ?? '', at: seen.at } : null;
   const clock = running.get(taskId);
   if (clock) {
     return json(res, 200, {
       taskId, state: 'running', limitSec: clock.limitSec, deadlineAt: clock.deadlineAt,
-      extended: clock.extended, extendMax: EXTEND_MAX, extendSeconds: EXTEND_SECONDS,
+      extended: clock.extended, extendMax: EXTEND_MAX, extendSeconds: EXTEND_SECONDS, progress,
     });
   }
   /* 跑完了：结果或失败留在这里等界面回来取；超期就和从没跑过一样 */
