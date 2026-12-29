@@ -424,7 +424,9 @@ export async function launch({ headed = false, channel = headed ? 'chromium' : n
   /* CanvasDrawElement: HTML-in-Canvas (drawElementImage, texElementImage2D), so a page can draw its own DOM into 2D or WebGL.
      No Skia Graphite: with it, a 2D canvas drawing hundreds of strokes each through `ctx.filter = 'blur(…)'` had the
      GPU process take 7 to 9 GB for one frame (two such browsers froze a 16 GB Mac); without it, 400 MB, as fast */
-  const args = ['--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--disable-skia-graphite', '--autoplay-policy=no-user-gesture-required', '--hide-scrollbars', '--enable-blink-features=CanvasDrawElement', ...extra];
+  /* HHAI_BROWSER_ARGS: 逐条逗号分隔，给调试/单侧排查留的口子（例如让视频合成走软件路径） */
+  const tuned = (process.env.HHAI_BROWSER_ARGS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const args = ['--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--disable-skia-graphite', '--autoplay-policy=no-user-gesture-required', '--hide-scrollbars', '--enable-blink-features=CanvasDrawElement', ...tuned, ...extra];
   const open = async (/** @type {string[]} */ angle) => {
     /* a switch of no meaning to Chromium, so its process (and every one it starts) is found to be watched */
     const marker = `--openfilm-browser=${randomUUID()}`;
@@ -887,7 +889,16 @@ export class FilmPage {
     // footage: 240 ms instead of a second).
     const { data } = await inTime(this.cdp.send('Page.captureScreenshot', { format, quality, clip, fromSurface: true, optimizeForSpeed: true }),
       CAPTURE_MS, `the picture did not come within ${CAPTURE_MS / 1000} s`);
-    return Buffer.from(data, 'base64');
+    const bytes = Buffer.from(data, 'base64');
+    /* 调试：HHAI_CAPTURE_DUMP=<目录> 时把每帧原始 PNG 落盘（单侧排查 alpha 用） */
+    if (process.env.HHAI_CAPTURE_DUMP) {
+      const { mkdirSync, writeFileSync } = globalThis.__hhaiDumpFs ?? (await import('node:fs'));
+      globalThis.__hhaiDumpFs = { mkdirSync, writeFileSync };
+      mkdirSync(process.env.HHAI_CAPTURE_DUMP, { recursive: true });
+      const n = (globalThis.__hhaiDumpN = (globalThis.__hhaiDumpN ?? 0) + 1);
+      writeFileSync(join(process.env.HHAI_CAPTURE_DUMP, `${String(n).padStart(4, '0')}.${format}`), bytes);
+    }
+    return bytes;
   }
 
   /** What the page leaves unpainted from now on: clear (a capture keeps it transparent), else black. */
