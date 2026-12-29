@@ -107,7 +107,14 @@ test('a track the edit emptied comes back with its flags: muted stays muted, hid
   f.tracks[1].hidden = true;
   roundTrip(f, [{ op: 'remove', clip: 's' }]);
   roundTrip(f, props(['s', 'track', 0]));
-  roundTrip(f, props(['s', 'track', { insert: 0 }]));
+  /* a sound asked onto a new track above the picture stays in the sound band (settleTracks): the order is the one the
+     film had, so only the flags of the new track are the edit's to give back */
+  const up = apply(f, props(['s', 'track', { insert: 0 }]));
+  assert.deepEqual(up.tracks.map((t) => t.clips.map((c) => c.id)), [['a'], ['s']], 'the sound never rises above the picture');
+  /* a sound asked onto a new top track comes back inside the sound band, above the other sound (settleTracks) */
+  const twoSounds = film([{ src: 'a.html', id: 'a' }], [{ src: 's.wav', id: 's1' }], [{ src: 't.wav', id: 's2' }]);
+  const band = roundTrip(twoSounds, props(['s2', 'track', { insert: 0 }]));
+  assert.deepEqual(band.tracks.map((t) => t.clips.map((c) => c.id)), [['a'], ['s2'], ['s1']]);
   const locked = film([{ src: 'v.mp4', id: 'v', time: [0, 2] }], [{ src: 'a.html', id: 'a' }]);
   locked.tracks[0].locked = true;
   roundTrip(locked, [{ op: 'remove', clip: 'v' }]);

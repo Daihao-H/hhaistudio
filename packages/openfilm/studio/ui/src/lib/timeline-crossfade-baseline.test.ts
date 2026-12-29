@@ -267,10 +267,11 @@ test('CF-04 布局与真实轨道一致：交叉淡化对子同一显示行，�
 /* ══ §10.4 联合端到端（数据层）：链接组整体左移 4s，V1+A1 同轨交叉淡化，film.html 不新增轨道 ══ */
 
 test('联合端到端 §10.4：视频 B 与链接音频 B 同移到 4s，V1/A1 不变且都出现交叉淡化，一次撤销批次', () => {
-  /* 已默认分离的状态（阶段 D 之后的数据）：视频静音，各自 data-link */
+  /* 已默认分离的状态（阶段 D 之后的数据）：视频静音，各自 data-link。
+     Studio 的轨道顺序（settleTracks，V 在上 A 在下）：画面轨在前、声音轨在后 —— 2026-12-29 轨道归一化后改了夹具顺序。 */
   const m: EditModel = model(
-    { role: 'audio', clips: [['aS', 0, 5, { link: 'link-a' }], ['bS', 5, 10, { link: 'link-b' }]] },
     [['a', 0, 5, { link: 'link-a' }], ['b', 5, 10, { link: 'link-b' }]],
+    { role: 'audio', clips: [['aS', 0, 5, { link: 'link-a' }], ['bS', 5, 10, { link: 'link-b' }]] },
   );
   const ids = linkedIds(m, ['b']);
   const plan = planMove(m, { ids, deltaMs: -1000, pointerMs: 4500, mode: 'place', magnet: true, linkage: false });
@@ -279,21 +280,21 @@ test('联合端到端 §10.4：视频 B 与链接音频 B 同移到 4s，V1/A1 �
   const tracks = after(m, plan);
   const issues: string[] = [];
   const shape = tracks.map((t, i) => `轨${i}：${JSON.stringify(t)}`).join(' / ');
-  const b = tracks[1]?.find(([id]) => id === 'b');
-  const bS = tracks[0]?.find(([id]) => id === 'bS');
-  const a = tracks[1]?.find(([id]) => id === 'a');
-  const aS = tracks[0]?.find(([id]) => id === 'aS');
+  const b = tracks[0]?.find(([id]) => id === 'b');
+  const bS = tracks[1]?.find(([id]) => id === 'bS');
+  const a = tracks[0]?.find(([id]) => id === 'a');
+  const aS = tracks[1]?.find(([id]) => id === 'aS');
   ok(issues, !!b && b[1] === 4, `1. 视频 B 移动到 4 秒（实测 ${JSON.stringify(b)}）`);
   ok(issues, !!bS && bS[1] === 4, `1. 音频 B 应用相同增量移到 4 秒（实测 ${JSON.stringify(bS)}）`);
   ok(issues, !!a && a[2] === 5 && !!aS && aS[2] === 5, `2. A 与音频 A 不动（实测 ${JSON.stringify(a)} / ${JSON.stringify(aS)}）`);
   ok(issues, !!b && b[2] === 9, `2. 视频 B 仍在 V1 且时长/源入点不变（期望 [4,9]，实测 ${JSON.stringify(b)}）`);
   ok(issues, tracks.length === 2, `3. film.html 只有原视频轨和原音频轨，无新增 <section>（期望 2 轨，实测 ${tracks.length} 轨：${shape}）`);
   ok(issues, !opensTrack(plan), `3./4. 不插入、不换轨、不开新轨（实测：${opensTrack(plan) || '无'}）`);
-  ok(issues, tracks[1]?.some(([id]) => id === 'b') === true && tracks[0]?.some(([id]) => id === 'bS') === true,
+  ok(issues, tracks[0]?.some(([id]) => id === 'b') === true && tracks[1]?.some(([id]) => id === 'bS') === true,
     `4. 音频 B 仍在 A1，没有被分到 A2（实测轨归属：${shape}）`);
   if (b && b[1] === 4 && bS && bS[1] === 4) {
-    const vFades = autoFades(tracks[1]!);
-    const sFades = autoFades(tracks[0]!);
+    const vFades = autoFades(tracks[0]!);
+    const sFades = autoFades(tracks[1]!);
     ok(issues, JSON.stringify(vFades) === '[[0,1],[1,0]]', `5. V1 在 4–5 秒出现交叉淡化（实测 ${JSON.stringify(vFades)}）`);
     ok(issues, JSON.stringify(sFades) === '[[0,1],[1,0]]', `5. A1 在 4–5 秒出现相同时间的交叉淡化（实测 ${JSON.stringify(sFades)}）`);
   }
@@ -388,14 +389,15 @@ test('CF-06 Shift 硬叠：写 fade [0,0]，运行时看到显式 fade 就不再
 /* ══ AV-01：默认分离生成静音视频 + 链接音频（§10.3）══ */
 
 test('AV-01 默认分离：视频静音并与音频同源同刻链接，落 A1，一个操作批次', () => {
-  const m = model({ role: 'audio', clips: [] }, [['a', 0, 5]]);
+  /* 轨道顺序（settleTracks）：画面轨 V1 在前（0），空的主音轨 A1 在后（1） */
+  const m = model([['a', 0, 5]], { role: 'audio', clips: [] });
   const videos: Clip[] = [{ id: 'a', src: 'a.mp4', at: 0, time: [0, 5], speed: 1 }];
   const ops = planDetachAudio(m, videos);
   const issues: string[] = [];
   ok(issues, ops.length >= 1, '生成操作');
   const film = applyOps(filmOf(m) as never, ops as never) as unknown as FilmValue;
-  const video = film.tracks[1]?.clips.find((c) => c.id === 'a');
-  const sounds = film.tracks[0]?.clips.filter((c) => c.sound) ?? [];
+  const video = film.tracks[0]?.clips.find((c) => c.id === 'a');
+  const sounds = film.tracks[1]?.clips.filter((c) => c.sound) ?? [];
   ok(issues, video?.volume === 0, `视频原声静音（实测 volume=${video?.volume}）`);
   ok(issues, !!video?.attrs?.['data-link'], '视频带 data-link');
   ok(issues, sounds.length === 1, `生成恰好一个音频片段（实测 ${sounds.length}）`);
@@ -406,15 +408,15 @@ test('AV-01 默认分离：视频静音并与音频同源同刻链接，落 A1�
     `两边 at/time 一致（实测 音频 at=${atOf(sound)} time=${JSON.stringify(sound?.time)}，视频 at=${atOf(video)} time=${JSON.stringify(video?.time)}）`);
   ok(issues, !!sound && sound.attrs?.['data-link'] === video?.attrs?.['data-link'], '二者 data-link 相同');
   const insert = ops.find((op) => op.op === 'insert') as { track: number | { insert: number } } | undefined;
-  ok(issues, !!insert && insert.track === 0, `音频落在主音频轨 A1（track 期望 0，实测 ${JSON.stringify(insert?.track)}）`);
+  ok(issues, !!insert && insert.track === 1, `音频落在主音频轨 A1（track 期望 A1 的 1，实测 ${JSON.stringify(insert?.track)}）`);
   verdict(issues);
 });
 
 /* ══ AV-06：分离音频同轨重叠（§7.6、§10.3）══ */
 
 test('AV-06 分离音频同轨重叠：两个链接音频都落 A1 并形成交叉淡化，不自动创建 A2', () => {
-  /* V1 上两段视频已经交叉淡化（B 在 4–9s），随后对两段视频执行默认分离 */
-  const m = model({ role: 'audio', clips: [] }, [['a', 0, 5], ['b', 4, 9]]);
+  /* V1 上两段视频已经交叉淡化（B 在 4–9s），随后对两段视频执行默认分离（画面轨 0 在前，空的主音轨 A1 = 1 在后） */
+  const m = model([['a', 0, 5], ['b', 4, 9]], { role: 'audio', clips: [] });
   const videos: Clip[] = [
     { id: 'a', src: 'a.mp4', at: 0, time: [0, 5], speed: 1 },
     { id: 'b', src: 'b.mp4', at: 4, time: [0, 5], speed: 1 },
@@ -423,11 +425,11 @@ test('AV-06 分离音频同轨重叠：两个链接音频都落 A1 并形成交�
   const issues: string[] = [];
   const film = applyOps(filmOf(m) as never, ops as never) as unknown as FilmValue;
   ok(issues, film.tracks.length === 2, `不自动创建 A2：film.html 仍是两轨（实测 ${film.tracks.length} 轨）`);
-  const sounds = film.tracks[0]?.clips.filter((c) => c.sound) ?? [];
+  const sounds = film.tracks[1]?.clips.filter((c) => c.sound) ?? [];
   ok(issues, sounds.length === 2, `两个分离音频都在 A1（实测 A1 上 ${sounds.length} 个 sound 片段，各轨：${film.tracks.map((t) => t.clips.filter((c) => c.sound).length).join('/')}）`);
   const inserts = ops.filter((op) => op.op === 'insert') as { track: number | { insert: number } }[];
-  ok(issues, inserts.every((op) => op.track === 0),
-    `两条 insert 都指向 A1（track 0）（实测 ${JSON.stringify(inserts.map((op) => op.track))}）`);
+  ok(issues, inserts.every((op) => op.track === 1),
+    `两条 insert 都指向 A1（track 1）（实测 ${JSON.stringify(inserts.map((op) => op.track))}）`);
   if (sounds.length === 2) {
     const [first, second] = [...sounds].sort((x, y) => (x.at ?? 0) - (y.at ?? 0));
     ok(issues, second!.at === 4, `音频 B 与视频 B 同刻落在 4s（实测 at=${second?.at}）`);
