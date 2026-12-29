@@ -44,6 +44,8 @@ import { mirrorPromptAssets, setPromptHome } from '../../src/prompt-optimizer.mj
 import { familyOf, forgetScans } from './sfx-weights.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
 import { localModelsChanged } from './providers/index.mjs';
+import { releaseAllIdle } from './gpu-lease.mjs';
+import { globalResourceBroker } from '../../src/resource-broker.mjs';
 import { landing } from './providers/common.mjs';
 import { inside } from './files.mjs';
 import { saveFile } from './saved.mjs';
@@ -1382,6 +1384,12 @@ export async function localModelsRoute(req, res, parts) {
   /* 此刻机器上有没有活：预览据此让出像素（出图/出歌/转写时少画一些，拖时间轴才不卡） */
   if (parts.length === 1 && parts[0] === 'busy' && req.method === 'GET') {
     return json(res, 200, { active: [...activeTasks(), ...mossActive()] });
+  }
+  /* 一键卸载全部空闲引擎、把显存还回去（在跑任务的引擎返回 busy，不强杀） */
+  if (parts.length === 1 && parts[0] === 'release-all' && req.method === 'POST') {
+    const lease = await releaseAllIdle();
+    const snapshot = globalResourceBroker()?.snapshot() ?? null;
+    return json(res, 200, { ...lease, snapshot });
   }
   /* before a model is looked for by its id: `generate` is not one */
   if (parts.length === 1 && parts[0] === 'generate' && req.method === 'POST') return generateRoute(req, res);

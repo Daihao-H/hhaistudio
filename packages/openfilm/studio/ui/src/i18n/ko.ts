@@ -3484,6 +3484,11 @@ export const ko: Words = {
       name: '로컬 서비스',
       tagline: '이 컴퓨터에서 실행 · 무료 · 내용이 밖으로 나가지 않음',
       intro: '이 모델들은 이 컴퓨터에 내려받아 실행합니다. 비용이 들지 않고, 오프라인에서도 쓸 수 있으며, 맡긴 내용은 이 컴퓨터를 떠나지 않습니다. 설치하고 켜 두면 HHAIStudio과 에이전트가 쓸 수 있는 곳에서 자동으로 사용합니다.',
+      releaseAll: '모든 VRAM 해제',
+      releaseAllHint: '유휴 엔진의 모델을 내리고 VRAM을 반환합니다. 실행 중인 작업은 중단하지 않습니다.',
+      releaseAllDone: '{n}개 엔진을 내렸습니다. 현재 약 {gb} GB 여유',
+      releaseAllBusy: '사용 중: {names}',
+      releaseAllFail: '완전히 해제되지 않음: {reason}',
       kinds: { asr: '음성 전사', cutout: '배경 제거', image: '이미지 생성', music: '음악', sfx: '효과음', tts: '음성 합성', clon: '보이스 복제' },
       moss: {
         name: 'MOSS-Image(ComfyUI)',

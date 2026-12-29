@@ -786,6 +786,12 @@ export const api = {
   /** ACE Music V1 Flash（本机服务，server/ace-music.mjs）：它在哪、是否运行/就绪、端口 */
   /** 此刻机器上正在出图/出歌/转写（预览据此让出像素；空数组就是闲） */
   localModelsBusy: () => call<{ active: { taskId: string; phase: string; pct: number }[] }>('local-models/busy'),
+  /** 一键卸载全部空闲引擎、把显存还回去（在跑任务的引擎返回 busy，不强杀）；回执含各引擎与账本空闲显存 */
+  releaseAllVram: () => call<{
+    holder: string;
+    engines: { engine: string; released: boolean; reason: string | null }[];
+    snapshot: { totalVramMb: number; usedVramMb: number; warmVramMb: number; freeVramMb: number } | null;
+  }>('local-models/release-all', { method: 'POST', json: {} }),
   aceMusicStatus: () => call<AceMusicStatus>('ace-music/status'),
   /* 提前热：冷着且卡空着就后台起（action='start'，不等它）；已在跑/刚热过则 action='none' 并给出 reason */
   aceMusicPrepare: () => call<{ accepted: boolean; action?: 'wake' | 'start' | 'none'; reason?: string }>('ace-music/prepare', { method: 'POST', json: {} }),

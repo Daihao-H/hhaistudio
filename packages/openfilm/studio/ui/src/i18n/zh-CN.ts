@@ -3833,6 +3833,11 @@ export const zhCN: Words = {
       name: '本地服务',
       tagline: '在这台电脑上运行 · 免费 · 内容不离开电脑',
       intro: '这些模型下载到这台电脑上运行：不花钱，不联网也能用，交给它的内容不会离开电脑。装好并启用后，HHAIStudio 和 Agent 会在用得上的地方自动用它。',
+      releaseAll: '一键卸载显存',
+      releaseAllHint: '卸载所有空闲引擎的模型、把显存还回去；正在跑任务的引擎不会被打断。',
+      releaseAllDone: '已卸载 {n} 个引擎，当前空闲约 {gb} GB 显存',
+      releaseAllBusy: '仍被占用：{names}',
+      releaseAllFail: '卸载未完全：{reason}',
       kinds: { asr: '语音转写', cutout: '抠图', image: '图片生成', music: '音乐', sfx: '音效', tts: '文字转语音', clon: '音色复刻' },
       moss: {
         name: 'MOSS-Image（ComfyUI）',

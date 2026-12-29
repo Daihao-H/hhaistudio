@@ -3488,6 +3488,11 @@ export const ja: Words = {
       name: 'ローカルサービス',
       tagline: 'このコンピューターで動作 · 無料 · 内容は外に出ません',
       intro: 'これらのモデルはこのコンピューターにダウンロードして動かします。費用はかからず、オフラインでも使え、渡した内容はここから出ません。インストールして有効にすると、HHAIStudio とエージェントが使える場面で自動的に使います。',
+      releaseAll: 'すべての VRAM を解放',
+      releaseAllHint: 'アイドル状態のエンジンをアンロードして VRAM を解放します。実行中のタスクは中断しません。',
+      releaseAllDone: '{n} 個のエンジンを解放しました。現在の空きは約 {gb} GB',
+      releaseAllBusy: '使用中: {names}',
+      releaseAllFail: '完全には解放できません: {reason}',
       kinds: { asr: '文字起こし', cutout: '背景除去', image: '画像生成', music: '音楽', sfx: '効果音', tts: '音声合成', clon: 'ボイスクローン' },
       moss: {
         name: 'MOSS-Image（ComfyUI）',

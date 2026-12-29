@@ -3831,6 +3831,11 @@ export const en = {
       name: 'Local services',
       tagline: 'Runs on this computer · free · nothing leaves it',
       intro: 'These models are downloaded and run on this computer: they cost nothing, work offline, and what you give them stays here. Once installed and on, HHAIStudio and your agent use them wherever they fit.',
+      releaseAll: 'Unload all VRAM',
+      releaseAllHint: 'Unload idle engines and free their VRAM; engines with a running task are not interrupted.',
+      releaseAllDone: 'Unloaded {n} engines; about {gb} GB free now',
+      releaseAllBusy: 'Still in use: {names}',
+      releaseAllFail: 'Not fully released: {reason}',
       kinds: { asr: 'Transcription', cutout: 'Remove background', image: 'Pictures', music: 'Music', sfx: 'Sound effects', tts: 'Speech', clon: 'Voice clone' },
       moss: {
         name: 'MOSS-Image (ComfyUI)',

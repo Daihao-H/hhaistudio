@@ -1120,6 +1120,8 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
   /* one refusal message per kind, plus one for the whole re-scan */
   const [notices, setNotices] = React.useState<Partial<Record<LocalKind, string | null>>>({});
   const [refreshNotice, setRefreshNotice] = React.useState<string | null>(null);
+  /* 一键卸载显存：请求中禁用，回执列出已卸/仍占用与当前空闲显存 */
+  const [releaseState, setReleaseState] = React.useState<{ busy: boolean; text: string | null }>({ busy: false, text: null });
   const page = models.find((m) => m.id === opened);
   if (page) return <Card label={page.name} onClose={onClose}><ModelPage model={page} hook={hook} onBack={() => setOpened(null)} /></Card>;
 
@@ -1163,6 +1165,26 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
     setRefreshNotice(ok ? t('settings.local.rootDir.refreshed') : t('settings.local.rootDir.refreshFailed'));
   };
 
+  const releaseAll = async () => {
+    setReleaseState({ busy: true, text: null });
+    try {
+      const r = await api.releaseAllVram();
+      const busyOnes = r.engines.filter((e) => !e.released);
+      const freeGb = r.snapshot ? Math.round(r.snapshot.freeVramMb / 1024) : 0;
+      const done = t('settings.local.releaseAllDone')
+        .replace('{n}', String(r.engines.length - busyOnes.length))
+        .replace('{gb}', String(freeGb));
+      setReleaseState({
+        busy: false,
+        text: busyOnes.length
+          ? `${done} · ${t('settings.local.releaseAllBusy').replace('{names}', busyOnes.map((b) => b.engine).join(', '))}`
+          : done,
+      });
+    } catch (e) {
+      setReleaseState({ busy: false, text: t('settings.local.releaseAllFail').replace('{reason}', e instanceof Error && e.message ? e.message : String(e)) });
+    }
+  };
+
   const installed = models.filter((m) => m.installed).length;
   return (
     <Card label={t('settings.local.name')} onClose={onClose}>
@@ -1176,6 +1198,14 @@ export function LocalModelsDialog({ hook, onClose }: { hook: LocalModelsHook; on
         </div>
       </div>
       <p className="mt-5 text-[15px] leading-relaxed text-[var(--text-muted)]">{t('settings.local.intro')}</p>
+
+      <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[8px] border border-[var(--border)] px-4 py-3">
+        <SettingsButton variant="quiet" onClick={() => void releaseAll()} disabled={releaseState.busy}>
+          {releaseState.busy ? '…' : t('settings.local.releaseAll')}
+        </SettingsButton>
+        <span className="text-[13px] text-[var(--text-faint)]">{t('settings.local.releaseAllHint')}</span>
+        {releaseState.text ? <span className="min-w-0 text-[13px] text-[var(--text-muted)]">{releaseState.text}</span> : null}
+      </div>
 
       <LibraryImport onRefresh={async () => { await Promise.all([folders.refreshAll(), hook.refresh(), providers.reload()]); }} />
       {FOLDER_KINDS.map((kind) => {

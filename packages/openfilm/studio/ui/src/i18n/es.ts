@@ -3488,6 +3488,11 @@ export const es: Words = {
       name: 'Servicios locales',
       tagline: 'Se ejecutan en este ordenador · gratis · nada sale de él',
       intro: 'Estos modelos se descargan y se ejecutan en este ordenador: no cuestan nada, funcionan sin conexión y lo que les das se queda aquí. Una vez instalados y activados, HHAIStudio y tu agente los usan donde encajan.',
+      releaseAll: 'Liberar toda la VRAM',
+      releaseAllHint: 'Descarga los motores inactivos y libera su VRAM; no interrumpe una tarea en curso.',
+      releaseAllDone: 'Se descargaron {n} motores; unos {gb} GB libres ahora',
+      releaseAllBusy: 'En uso: {names}',
+      releaseAllFail: 'No se liberó del todo: {reason}',
       kinds: { asr: 'Transcripción', cutout: 'Quitar fondo', image: 'Imágenes', music: 'Música', sfx: 'Efectos de sonido', tts: 'Voz', clon: 'Clonar voz' },
       moss: {
         name: 'MOSS-Image (ComfyUI)',
