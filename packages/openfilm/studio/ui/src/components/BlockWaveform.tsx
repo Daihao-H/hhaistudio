@@ -13,7 +13,7 @@
  * worked out, at once, without asking the server again.
  */
 import * as React from 'react';
-import { waveBarPx, waveformColumns } from '@/lib/waveform-columns';
+import { waveBarPx, waveformColumns, waveformColumnsSegments, type WaveSegment } from '@/lib/waveform-columns';
 import { mediaFetch } from '@/lib/media-queue';
 import { useThemeChanges } from '@/lib/theme-changes';
 
@@ -114,7 +114,7 @@ async function loadWave(url: string): Promise<Wave | null> {
 }
 
 export function BlockWaveform({
-  url, width, height, color, clipColor = color, volume = 1, inMs = 0, durMs, visiblePx, sourceAt, sourceKey = '', live = false, fadeInMs = 0, fadeOutMs = 0,
+  url, width, height, color, clipColor = color, volume = 1, inMs = 0, durMs, visiblePx, sourceAt, sourceKey = '', segments, live = false, fadeInMs = 0, fadeOutMs = 0,
 }: {
   url: string;
   width: number;
@@ -144,6 +144,11 @@ export function BlockWaveform({
   sourceAt?: (filmMs: number) => number | null;
   /** Invalidates cached columns when the curve changes without changing clip times. */
   sourceKey?: string;
+  /**
+   * An AI music edit's chosen cut: the source parts placed on the clip, in clip-relative ms. When present the
+   * envelope is drawn per segment instead of as one continuous source range; switching the version swaps this list.
+   */
+  segments?: readonly WaveSegment[];
   /**
    * Being dragged (a trim): drawn on the next frame rather than after the burst stops, so the waveform follows the
    * pointer instead of lagging a hand's width behind it.
@@ -176,7 +181,9 @@ export function BlockWaveform({
   const drawnAt = React.useRef(-Infinity);
   /* the columns last worked out, and for what stretch of which sound at what size: a volume in hand changes none of
      it, and only paints them again */
-  const shape = `${inMs}:${durMs}:${width}:${from}:${sliceW}:${sourceKey}`;
+  /* the segments this version places: a changed cut (a new version, a replan) must not reuse the old envelope */
+  const segKey = segments?.length ? segments.map((s) => `${s.atMs}:${s.fromMs}:${s.toMs}`).join('|') : '';
+  const shape = `${inMs}:${durMs}:${width}:${from}:${sliceW}:${sourceKey}:${segKey}`;
   const columnsOf = React.useRef<{ wave: Wave; shape: string; columns: number[] } | null>(null);
   const drawnSize = React.useRef('');
   React.useEffect(() => {
@@ -207,7 +214,9 @@ export function BlockWaveform({
       if (!columns) {
         const sliceIn = inMs + (width > 0 ? (from / width) * durMs : 0);
         const sliceDur = width > 0 ? (sliceW / width) * durMs : durMs;
-        columns = waveformColumns(wave, sliceIn, sliceDur, drawW, sourceAt);
+        columns = segments?.length
+          ? waveformColumnsSegments(wave, segments, sliceIn, sliceDur, drawW)
+          : waveformColumns(wave, sliceIn, sliceDur, drawW, sourceAt);
         columnsOf.current = { wave, shape, columns };
       }
       /* two paths, two fills (the sound, and what of it clips): thousands of fillRect calls would be thousands of
@@ -248,7 +257,7 @@ export function BlockWaveform({
     /* live (a trim in hand): drawn at once, so the waveform keeps up with the pointer; else a burst waits for its end */
     const timer = window.setTimeout(() => drawSoon(el, draw), live || repaint ? 0 : (performance.now() - drawnAt.current < BURST_MS ? BURST_MS : 0));
     return () => { window.clearTimeout(timer); waiting.delete(el); };
-  }, [wave, width, height, color, clipColor, volume, inMs, durMs, from, sliceW, shape, theme, sourceAt, sourceKey, live, fadeInMs, fadeOutMs]);
+  }, [wave, width, height, color, clipColor, volume, inMs, durMs, from, sliceW, shape, theme, sourceAt, sourceKey, segKey, live, fadeInMs, fadeOutMs]);
 
   if (!wave?.peaks.length || sliceW <= 0) return null;
   return (

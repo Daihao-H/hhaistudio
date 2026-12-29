@@ -4816,7 +4816,13 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             const shownRemap = block.timeRemap;
             const remapCurve = shownRemap?.enable && !block.speedCurve?.length ? { ...block, timeRemap: shownRemap } : null;
             const waveRemap = remapCurve?.timeRemap?.audioFollow ? remapCurve : null;
-            const curveKey = block.speedCurve?.length ? JSON.stringify(block.speedCurve) : shownRemap ? JSON.stringify(shownRemap) : '';
+            /* the chosen music-edit cut: its segments drive the clip's envelope; a new version or replan re-draws it */
+            const musicVersion = block.musicEdit?.versions?.[block.musicEdit.selected];
+            const musicSegments = musicVersion?.segments?.map((s) => ({ atMs: s.atMs, fromMs: s.fromMs, toMs: s.toMs }));
+            const musicSegKey = block.musicEdit
+              ? `${block.musicEdit.selected}#${(musicVersion?.segments ?? []).map((s) => `${s.atMs}-${s.fromMs}-${s.toMs}`).join('|')}`
+              : '';
+            const curveKey = (block.speedCurve?.length ? JSON.stringify(block.speedCurve) : shownRemap ? JSON.stringify(shownRemap) : '') + (musicSegKey ? `:${musicSegKey}` : '');
             /* the one keyframe curve this clip shows inside itself, as the clip menu last chose it (per clip, per
                machine): one property at a time, so curves of different scales never share a rectangle. A property with
                no keyframes draws a flat idle line. The clip that owns the shown curve can be edited in either tool: the
@@ -5321,6 +5327,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         durMs={waveDurMs}
                         sourceAt={waveSourceAt}
                         sourceKey={curveKey}
+                        segments={musicSegments}
                         live={Boolean(live)}
                         fadeInMs={waveFadeInMs}
                         fadeOutMs={waveFadeOutMs}
@@ -5357,6 +5364,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                     durMs={waveDurMs}
                     sourceAt={waveSourceAt}
                     sourceKey={curveKey}
+                    segments={musicSegments}
                     live={Boolean(live)}
                     fadeInMs={waveFadeInMs}
                     fadeOutMs={waveFadeOutMs}

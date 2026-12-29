@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { waveBarPx, waveformColumns } from './waveform-columns.ts';
+import { waveBarPx, waveformColumns, waveformColumnsSegments, type WaveSegment } from './waveform-columns.ts';
 import { curveSourceMs } from './curve-timing.ts';
 
 test('curved waveform columns sample source peaks through the shared film-to-source mapping', () => {
@@ -49,4 +49,23 @@ test('a silent clip, or a silent part, is a line along the bottom', () => {
   /* nothing below it: a negative volume or peak is silence */
   assert.deepEqual(waveBarPx(0.8, -1, 40), { barPx: 1, clipPx: 0 });
   assert.deepEqual(waveBarPx(-0.5, 1, 40), { barPx: 1, clipPx: 0 });
+});
+
+test('a music edit draws each version source part where its segment lands; a gap stays silent', () => {
+  /* peaks: a burst at 1 s (index 1) and one at 5 s (index 5), over 8 s */
+  const wave = { peaks: [1, 0, 0, 0, 0, 1, 0, 0], durationMs: 8000 };
+  const versionA: WaveSegment[] = [
+    { atMs: 0, fromMs: 0, toMs: 4000 },
+    { atMs: 4000, fromMs: 4000, toMs: 8000 },
+  ];
+  /* the two source halves swapped onto the film */
+  const versionB: WaveSegment[] = [
+    { atMs: 0, fromMs: 4000, toMs: 8000 },
+    { atMs: 4000, fromMs: 0, toMs: 4000 },
+  ];
+  /* one column per second, 8 columns */
+  assert.deepEqual(waveformColumnsSegments(wave, versionA, 0, 8000, 8), [1, 0, 0, 0, 0, 1, 0, 0]);
+  assert.deepEqual(waveformColumnsSegments(wave, versionB, 0, 8000, 8), [0, 1, 0, 0, 1, 0, 0, 0]);
+  /* only the first half is placed: the second half is silence, not a stretched source */
+  assert.deepEqual(waveformColumnsSegments(wave, versionA.slice(0, 1), 0, 8000, 8), [1, 0, 0, 0, 0, 0, 0, 0]);
 });

@@ -17,6 +17,13 @@ export function normalizeWavePeaks(peaks: readonly number[]): number[] {
   return peaks.map((v) => Math.min(1, v * gain));
 }
 
+/** One placed segment of a music edit: the source part `[fromMs, toMs)` played at `atMs` on the film. */
+export interface WaveSegment {
+  atMs: number;
+  fromMs: number;
+  toMs: number;
+}
+
 /** Project real source peaks into pixels without stretching a shortened source over a longer clip. */
 export function waveformColumns(
   wave: { peaks: readonly number[]; durationMs: number },
@@ -61,6 +68,44 @@ export function waveformColumns(
     const i = Math.floor(at);
     const next = Math.min(peaks.length - 1, i + 1);
     return peaks[i]! * (1 - (at - i)) + peaks[next]! * (at - i);
+  });
+}
+
+/**
+ * Project a music edit's segments into pixels: each segment's source part is drawn where it lands on the clip.
+ * The source plays 1:1 with the film, as the player does; a film ms with no segment (a gap) is silence.
+ * `windowInMs` / `windowDurMs` are the visible slice of the clip, the same as the continuous-column path.
+ */
+export function waveformColumnsSegments(
+  wave: { peaks: readonly number[]; durationMs: number },
+  segments: readonly WaveSegment[],
+  windowInMs: number,
+  windowDurMs: number,
+  width: number,
+): number[] {
+  const { peaks } = wave;
+  const count = Math.max(1, Math.round(width));
+  if (!peaks.length || wave.durationMs <= 0 || windowDurMs <= 0) return Array.from({ length: count }, () => 0);
+  const placed = segments.map((s) => ({
+    ...s,
+    endMs: s.atMs + Math.max(0, s.toMs - s.fromMs),
+  }));
+  const peaksPerMs = peaks.length / wave.durationMs;
+  return Array.from({ length: count }, (_, x) => {
+    const fFilm = windowInMs + (x * windowDurMs) / count;
+    const tFilm = windowInMs + ((x + 1) * windowDurMs) / count;
+    const seg = placed.find((s) => fFilm < s.endMs && tFilm > s.atMs);
+    if (!seg) return 0;
+    const fSrc = seg.fromMs + Math.max(0, fFilm - seg.atMs);
+    const tSrc = seg.fromMs + Math.max(0, tFilm - seg.atMs);
+    const first = Math.max(seg.fromMs, fSrc) * peaksPerMs;
+    const last = Math.min(seg.toMs, tSrc) * peaksPerMs;
+    if (last <= first) return 0;
+    let peak = 0;
+    for (let i = Math.max(0, Math.floor(first)); i < Math.min(peaks.length, Math.ceil(last)); i += 1) {
+      peak = Math.max(peak, peaks[i]!);
+    }
+    return peak;
   });
 }
 
