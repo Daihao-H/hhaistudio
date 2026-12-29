@@ -28,7 +28,7 @@ test('the canvas knows Seed Audio as a kind that makes a sound, and not as a kin
 });
 
 test('the add menu offers Seed Audio, and a node of it has an icon', () => {
-  assert.match(menus, /\['note', 'image', 'music', 'video', 'seed-audio', 'upscale', 'model3d', 'cut'\]/);
+  assert.match(menus, /\['note', 'image', 'music', 'video', 'seed-audio', 'upscale', 'model3d', 'blood', 'cut'\]/);
   assert.match(nodes, /'seed-audio': Waves/);
 });
 

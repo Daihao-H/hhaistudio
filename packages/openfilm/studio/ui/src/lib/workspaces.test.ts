@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CURRENT_WORKSPACE_KEY, DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, DEFAULT_AUDIO_WORKSPACE, DEFAULT_DELIVER_WORKSPACE, defaultWorkspace, parseWorkspaces, readWorkspaceLayout, readWorkspaceProfiles, readWorkspacePage, writeWorkspacePage, workspacePageKey, sameWorkspace, serializeWorkspaces, keepWorkspace, MAX_WORKSPACES, workspaceGeometry, workspacePresets } from './workspaces.ts';
+import { CURRENT_WORKSPACE_KEY, DEFAULT_WORKSPACE, DEFAULT_CANVAS_WORKSPACE, DEFAULT_AUDIO_WORKSPACE, DEFAULT_DELIVER_WORKSPACE, defaultWorkspace, parseWorkspaces, readWorkspaceLayout, readWorkspaceProfiles, readWorkspacePage, writeWorkspacePage, workspacePageKey, sameWorkspace, serializeWorkspaces, keepWorkspace, MAX_WORKSPACES, workspaceGeometry, workspacePresets, OPEN_PAGE_KEY, writeOpenPagePolicy } from './workspaces.ts';
 import { LAYOUT_STRUCTURES, PAGE_PROFILES, isWorkspacePage } from './workspace-pages.ts';
 import { defaultDockTree } from './workspace-dock.ts';
 
@@ -235,4 +235,22 @@ test('a project remembers its last page, reading the old canvas flag and ignorin
   assert.equal(readWorkspacePage('p4', store), 'deliver', 'Deliver is restored too');
   store.data[workspacePageKey('p5')] = 'gallery';
   assert.equal(readWorkspacePage('p5', store), 'edit', 'a page this build does not know is not restored onto');
+});
+
+test('the opening-page setting pins where a project lands, and 跟随上次 hands each project back to its own page', () => {
+  const data: Record<string, string> = {};
+  const store = { getItem: (key: string) => data[key] ?? null, setItem: (key: string, value: string) => { data[key] = value; } };
+  writeWorkspacePage('p1', 'canvas', store);
+  writeWorkspacePage('p2', 'edit', store);
+  assert.equal(readWorkspacePage('p1', store), 'canvas', '缺省：跟随每个工程自己上次那页');
+  writeOpenPagePolicy('edit', store);
+  assert.equal(readWorkspacePage('p1', store), 'edit', '钉成永远主界面：画布工程也落主界面');
+  assert.equal(data[workspacePageKey('p1')], 'canvas', '钉住不写进工程自己的记录，取消钉住就能回去');
+  writeOpenPagePolicy('canvas', store);
+  assert.equal(readWorkspacePage('p2', store), 'canvas', '钉成永远画布：主界面工程也落画布');
+  writeOpenPagePolicy('last', store);
+  assert.equal(readWorkspacePage('p1', store), 'canvas');
+  assert.equal(readWorkspacePage('p2', store), 'edit');
+  data[OPEN_PAGE_KEY] = 'deliver';
+  assert.equal(readWorkspacePage('p2', store), 'edit', '认不出来的值当跟随上次');
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAKE_MEDIA, canvasId, canvasKey, copyOf, emptyHistory, inputsChanged, inputsKey, inputsOf, isStale, makeName, makeRequest, modesFor, nextOrder, readCanvasDoc, redo, remember, reorder, undo, withVersion,
+  BLOOD_SIZE, bloodFilmOf, bloodParamsOf, bloodQualityOf, MAKE_MEDIA, canvasId, canvasKey, copyOf, emptyHistory, inputsChanged, inputsKey, inputsOf, isStale, makeName, makeRequest, modesFor, nextOrder, readCanvasDoc, redo, remember, reorder, undo, withVersion,
 } from './canvas.ts';
 
 test('a board as sent is read node by node: notes and files, and edges between nodes it has', () => {
@@ -258,4 +258,29 @@ test('a job node (upscale, 3D model) reads back as it was, its own settings and 
   assert.deepEqual(readCanvasDoc({ nodes: [{ id: 'x', x: 0, y: 0, tool: 'upscale', toolOpts: { engine: 'other', scale: 3 } }] }).nodes[0], { id: 'x', x: 0, y: 0, tool: 'upscale' });
   /* a job that is not one of the two is not a node */
   assert.deepEqual(readCanvasDoc({ nodes: [{ id: 'y', x: 0, y: 0, tool: 'paint' }], edges: [] }).nodes, []);
+});
+
+test('a film node keeps its template, quality and parameters, and drops what no film would take', () => {
+  const raw = {
+    nodes: [{
+      id: 'f', x: 0, y: 0, tool: 'blood',
+      toolOpts: { film: 'celadon', quality: 'final', params: { key_x: -2.5, glaze: 0.7, 'bad name': 1, nope: 'x', deep: null } },
+      versions: ['assets/blood/celadon-1.mp4'], path: 'assets/blood/celadon-1.mp4', made: 'film',
+    }],
+    edges: [],
+  };
+  const read = readCanvasDoc(raw);
+  assert.deepEqual(read.nodes[0], {
+    id: 'f', x: 0, y: 0, tool: 'blood',
+    toolOpts: { film: 'celadon', quality: 'final', params: { key_x: -2.5, glaze: 0.7 } },
+    versions: ['assets/blood/celadon-1.mp4'], path: 'assets/blood/celadon-1.mp4', made: 'film',
+  });
+  /* 模板与画质有取值域：不在里面的回到默认，不认识的参数名不往后传 */
+  assert.deepEqual(readCanvasDoc({ nodes: [{ id: 'g', x: 0, y: 0, tool: 'blood', toolOpts: { film: '../evil', quality: 'insane', params: { a: 1 } } }] }).nodes[0],
+    { id: 'g', x: 0, y: 0, tool: 'blood', toolOpts: { params: { a: 1 } } });
+  assert.equal(bloodFilmOf(undefined), 'celadon');
+  assert.equal(bloodQualityOf({ quality: 'draft' }), 'draft');
+  assert.equal(bloodQualityOf({}), 'preview');
+  assert.deepEqual(BLOOD_SIZE.draft, { size: '1280x720', fps: 24 });
+  assert.deepEqual(bloodParamsOf({ params: { bad: NaN, ok: 2 } }), { ok: 2 });
 });

@@ -8,7 +8,9 @@ const audio = readFileSync(new URL('./library/audio/AudioWorkbench.tsx', import.
 
 test('top bar omits duplicate canvas tab pill and keeps only the arrow back buttons', () => {
   assert.match(view, /const TOP_BAR_PAGES: readonly WorkspacePage\[\] = \['canvas'\];/);
-  assert.match(view, /useState<WorkspacePage>\(\(\) => 'canvas'\)/);
+  /* 打开工程落在它自己上次那一页；不许再写死画布（那会把时间轴整块 hidden+inert） */
+  assert.match(view, /useState<WorkspacePage>\(\(\) => readWorkspacePage\(projectId\)\)/, 'a project opens on the page it was left on');
+  assert.doesNotMatch(view, /const page: WorkspacePage = 'canvas';/, 'opening another project must not force it onto the canvas');
   assert.doesNotMatch(view, /next = 'canvas';\s*\n\s*if \(next === 'canvas' && CANVAS_HIDDEN\)/, 'goPage must not swallow the explicit return to edit');
   assert.doesNotMatch(view, /<WorkspacePageTabs\b/, 'duplicate canvas pill tab removed from top bar');
   assert.match(view, /data-back-home/);

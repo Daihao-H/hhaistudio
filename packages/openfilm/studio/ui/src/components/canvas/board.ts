@@ -8,6 +8,7 @@ import type { Edge, Node } from '@xyflow/react';
 import { api, receiptOf } from '@/api';
 import { AUDIO_W, CARD_H, CUT_W, FILE_W, MAKE_MEDIA, NOTE_H, NOTE_W, TOOL_W, cardWidth, makeSize, readCanvasDoc, routeToolPatch, withVersion, type CanvasDoc, type CanvasNode, type GroupColor, type MakeKind, type MediaOf, type ModelSpec, type ToolKind, type ToolNodePatch, type ToolOptions, makeRequest } from '@/lib/canvas';
 import type { ProvidersState } from '@/lib/providers';
+import { fetchLocalProgress } from '@/lib/local-models';
 import type { MediaSources, WorkspaceResource } from '@/lib/workspace-resources';
 
 export type UploadStatus = { name: string; kind: WorkspaceResource['kind']; progress: number };
@@ -317,19 +318,31 @@ export async function startRun(project: string, folder: string, node: string, re
   runs.set(id, { started: Date.now(), abort });
   runErrors.delete(id);
   runsChanged();
-  /* 轮询后端 runs 进度（MOSS / Tela 都写进了 /api/local-image/runs/<taskId>），让节点卡片实时显示阶段与百分比 */
-  const progressTaskId = typeof request.args?.taskId === 'string' ? request.args.taskId : '';
-  const pollTimer = progressTaskId ? setInterval(() => {
-    void api.mossRun(progressTaskId).then((r) => {
+  /* 每个生成节点都带一个 task id 去后端：图片/视频写进 `/api/local-image/runs/<taskId>`（ComfyUI 与 Tela 都是），
+     音乐/音效/配音写进 `/api/local-models/transcribe-progress/<taskId>`。没这个 id 时节点卡片只能转圈干等，
+     这就是以前「卡片只显示已用时间」的根因。 */
+  const progressTaskId = `canvas-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  request.args.taskId = progressTaskId;
+  const readsImageRun = request.verb === 'image' || request.verb === 'video';
+  const pollTimer = setInterval(() => {
+    const seen = readsImageRun ? api.mossRun(progressTaskId) : fetchLocalProgress(progressTaskId);
+    void seen.then((r) => {
       const cur = runs.get(id);
       if (!cur || !r) return;
-      const note = (typeof r.message === 'string' && r.message) ? r.message : (typeof r.stage === 'string' ? r.stage : '');
-      if (note) cur.stage = note;
-      const pct = r.percent ?? r.pct;
-      if (typeof pct === 'number' && Number.isFinite(pct)) cur.percent = pct;
+      if (readsImageRun) {
+        const one = r as { message?: unknown; stage?: unknown; percent?: number | null; pct?: number | null };
+        const note = (typeof one.message === 'string' && one.message) ? one.message : (typeof one.stage === 'string' ? one.stage : '');
+        if (note) cur.stage = note;
+        const pct = one.percent ?? one.pct;
+        if (typeof pct === 'number' && Number.isFinite(pct)) cur.percent = pct;
+      } else {
+        const one = r as { pct?: number; note?: string };
+        if (one.note) cur.stage = one.note;
+        if (typeof one.pct === 'number' && Number.isFinite(one.pct) && one.pct > 0) cur.percent = one.pct;
+      }
       runsChanged();
     }).catch(() => { /* 任务尚未登记时 404，下一轮再取 */ });
-  }, 2000) : null;
+  }, 1500);
   try {
     /* the person pressed Make on it: what it costs is not asked again, as an agent's would be */
     const receipt = receiptOf(await api.make(folder, request.verb, request.args, { ...pick, yes: true }, abort.signal)) as { src?: string; images?: Array<{ src?: string }> };
@@ -349,7 +362,7 @@ export async function startRun(project: string, folder: string, node: string, re
     if (!abort.signal.aborted) runErrors.set(id, (e as { reason?: string })?.reason === 'balance' ? say.balance : e instanceof Error ? e.message : String(e));
     return false;
   } finally {
-    if (pollTimer !== null) clearInterval(pollTimer);
+    clearInterval(pollTimer);
     runs.delete(id);
     runsChanged();
   }

@@ -51,7 +51,7 @@ import { CANVAS_EDGE_OPTIONS, CANVAS_EDGE_TYPES, DraggedWire, MenuWire } from '.
 import { CHARACTER_PARTS, CharacterLibrary, HistoryModal, MaterialLibrary } from './libraries';
 import { RedrawEditor, type RedrawWay } from './redraw';
 import { presetOf } from '@/lib/canvas-presets';
-import { runAutoRig, runImage2Mesh, runLocalMesh, runUpscale } from '@/lib/canvas-tool';
+import { runAutoRig, runBloodshot, runImage2Mesh, runLocalMesh, runUpscale } from '@/lib/canvas-tool';
 import { fetchCutoutProgress } from '@/lib/local-models';
 import { FRAME_COLOR, NODE_TYPES } from './nodes';
 import { SelectionToolbar } from './panels';
@@ -77,7 +77,7 @@ const LIT = 'var(--cv-edge-lit)';
 const MOD = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
 const SHIFT = MOD === '⌘' ? '⇧⌘' : 'Ctrl+Shift+';
 /** what each kind of node starts as, wide */
-const WIDE: Record<SpawnKind | 'file', number> = { note: NOTE_W, image: MAKE_W, video: MAKE_W, sfx: makeSize('sfx').w, music: makeSize('music').w, tts: makeSize('tts').w, 'seed-audio': makeSize('seed-audio').w, cut: CUT_W, upscale: TOOL_W, model3d: TOOL_W, file: FILE_W };
+const WIDE: Record<SpawnKind | 'file', number> = { note: NOTE_W, image: MAKE_W, video: MAKE_W, sfx: makeSize('sfx').w, music: makeSize('music').w, tts: makeSize('tts').w, 'seed-audio': makeSize('seed-audio').w, cut: CUT_W, upscale: TOOL_W, model3d: TOOL_W, blood: TOOL_W, file: FILE_W };
 /** what the computer's file picker offers, by what it is for */
 const ACCEPT = { image: 'image/*', video: 'video/*', audio: 'audio/*', media: 'image/*,video/*,audio/*' } as const;
 
@@ -119,7 +119,7 @@ const cutoutFeather = () => {
   return Number.isFinite(value) ? Math.min(0.1, Math.max(0, value)) : 0.02;
 };
 
-function BoardView({ shown = true, projectId, folder, files, sources, onAddToFilm, onSendToFilm, onImportFiles, onOpenSettings, onReveal, chat, onError, onNotice, focus, insert, addFiles, onRefer }: CanvasViewProps) {
+function BoardView({ shown = true, projectId, folder, files, sources, onAddToFilm, onSendToFilm, onImportFiles, onOpenSettings, onReveal, chat, onError, onNotice, focus, insert, addFiles, spawn, onRefer }: CanvasViewProps) {
   const t = useT();
   const flow = useReactFlow<BoardNode, Edge>();
   const flowStore = useStoreApi();
@@ -475,8 +475,8 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
       place({ id, type: 'note', position: topLeft(placement, w, CARD_H), width: w, height: CARD_H, data: { text: '' } }, placement.from, placement.wire);
     } else if (kind === 'cut') {
       place({ id, type: 'cut', position: topLeft(placement, w, CARD_H), width: w, height: CARD_H, data: {} }, placement.from, placement.wire);
-    } else if (kind === 'upscale' || kind === 'model3d') {
-      /* a job node: what is wired into it is what it works on */
+    } else if (kind === 'upscale' || kind === 'model3d' || kind === 'blood') {
+      /* a job node: what is wired into it is what it works on (a film has its own scene, nothing to wire) */
       place({ id, type: 'tool', position: topLeft(placement, w, CARD_H), width: w, height: CARD_H, data: { tool: kind } }, placement.from, placement.wire);
     } else {
       const size = makeSize(kind);
@@ -507,6 +507,13 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     const at = middle();
     for (const [i,path] of addFiles.paths.entries()) addFile(path, { at: { x: at.x + i * (FILE_W + 24), y: at.y } });
   }, [shown, ready, addFiles?.n]);
+  /* 主界面「添加 › 程序化影片」：菜单栏与画布是两处入口，落到同一块板上就是同一个节点 */
+  const spawnedRequest = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (!shown || !ready || !spawn || spawnedRequest.current === spawn.n) return;
+    spawnedRequest.current = spawn.n;
+    addKind(spawn.kind, { at: middle() });
+  }, [shown, ready, spawn?.n]);
 
   /** The picker hands off local files immediately so each caller can show what is being imported. */
   const pickLocalFiles = (accept: string) => new Promise<File[]>((done) => {
@@ -688,15 +695,29 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
     const takes = TOOL_TAKES[node.tool] as readonly string[];
     const inputs = inputsOf(doc, id, mediaOf);
     const source = inputs.find((i) => 'media' in i && i.media && takes.includes(i.media));
-    if (!source || !('path' in source) || !source.path) { runErrors.set(key, t('canvas.tool.noInput')); runsChanged(); return false; }
-    const madeKey = `${source.path}|${JSON.stringify(node.toolOpts ?? {})}`;
+    const sourcePath = source && 'path' in source ? source.path : '';
+    const sourceMedia = source && 'media' in source ? source.media : undefined;
+    /* 程序化影片自带场景：不接东西也能渲，接进来的东西也不参与（TOOL_TAKES 是空的） */
+    if (node.tool !== 'blood' && !sourcePath) {
+      runErrors.set(key, t('canvas.tool.noInput'));
+      runsChanged();
+      return false;
+    }
+    const madeKey = sourcePath
+      ? `${sourcePath}|${JSON.stringify(node.toolOpts ?? {})}`
+      : `film|${JSON.stringify(node.toolOpts ?? {})}`;
     return withToolRun(id, startBoardId, async (signal, hooks) => {
       if (node.tool === 'upscale') {
-        const path = await runUpscale(projectId, source.path, source.media as 'image' | 'video', node.toolOpts ?? {}, signal);
+        const path = await runUpscale(projectId, sourcePath, sourceMedia as 'image' | 'video', node.toolOpts ?? {}, signal);
         const versions = [...(node.versions ?? []).filter((v) => v !== path), path];
         return { path, versions, made: madeKey };
       }
-      const mesh = await runImage2Mesh(projectId, source.path, node.toolOpts ?? {}, signal, { onProgress: hooks.onProgress, fileUrl: hooks.fileUrl });
+      if (node.tool === 'blood') {
+        const path = await runBloodshot(projectId, node.toolOpts ?? {}, signal, hooks);
+        const versions = [...(node.versions ?? []).filter((v) => v !== path), path];
+        return { path, versions, made: madeKey };
+      }
+      const mesh = await runImage2Mesh(projectId, sourcePath, node.toolOpts ?? {}, signal, { onProgress: hooks.onProgress, fileUrl: hooks.fileUrl });
       return { asset: { taskId: mesh.taskId, file: mesh.file, kind: mesh.kind }, made: madeKey };
     });
   };
@@ -1348,7 +1369,10 @@ function BoardView({ shown = true, projectId, folder, files, sources, onAddToFil
   const nodeMenu = (event: React.MouseEvent, node: BoardNode) => {
     event.preventDefault();
     if (!node.selected) setNodes((list) => list.map((n) => ({ ...n, selected: n.id === node.id })));
-    const path = node.type === 'file' || node.type === 'make' ? (node.data as { path?: string }).path : undefined;
+    /* 程序化影片也是「出了一段片子」：成片后能像文件卡一样加进时间轴，不用绕去素材面板找 */
+    const path = node.type === 'file' || node.type === 'make'
+      ? (node.data as { path?: string }).path
+      : node.type === 'tool' && (node.data as { tool?: string }).tool === 'blood' ? (node.data as { path?: string }).path : undefined;
     const file = path ? board.fileOf(path) : null;
     const running = node.type === 'make' && board.run(node.id);
     setContext({ x: event.clientX, y: event.clientY, items: [
@@ -1737,6 +1761,8 @@ export interface CanvasViewProps {
   insert?: { doc: CanvasDoc; n: number } | null;
   /** Files chosen in the independent project library, placed at the current board center. */
   addFiles?: { paths: string[]; n: number } | null;
+  /** a node the menu bar's 添加 asked for (a procedural film), placed at the board center; `n` is new each time */
+  spawn?: { kind: SpawnKind; n: number } | null;
   onError: (message: string) => void;
 }
 

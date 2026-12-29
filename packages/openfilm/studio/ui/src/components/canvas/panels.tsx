@@ -10,7 +10,7 @@ import {
   AlignLeft, ArrowUp, AudioLines, Brush, Palette, UserRound, Eraser, Film, Grid2x2, LayoutDashboard, Orbit, Check, ChevronDown, Clapperboard, CopyPlus, Download, FolderSearch, Group, Images, LayoutGrid, Loader2, Maximize2, Mic, Minimize2, Music, Plus, Search, Sparkles, Square, Trash2, Ungroup, Video, Wand2, X,
 } from 'lucide-react';
 import { useLanguage, useT } from '@/i18n';
-import { GIF_FRAMES, GIF_FRAME_MS, IMAGE_RATIOS, MAKE_COUNTS, MAKE_MEDIA, MESH_FACES, MESH_TEXTURES, SEED_KINDS, TOOL_TAKES, VIDEO_MODES, VIDEO_RATIOS, frameRatio, lengthOf, lengthRange, meshFacesOf, meshTextureOf, modeOf, modesFor, ratioOf, type ToolOptions, type VideoMode } from '@/lib/canvas';
+import { BLOOD_QUALITIES, BLOOD_SIZE, GIF_FRAMES, GIF_FRAME_MS, IMAGE_RATIOS, MAKE_COUNTS, MAKE_MEDIA, MESH_FACES, MESH_TEXTURES, SEED_KINDS, TOOL_TAKES, VIDEO_MODES, VIDEO_RATIOS, bloodFilmOf, bloodParamsOf, bloodQualityOf, frameRatio, lengthOf, lengthRange, meshFacesOf, meshTextureOf, modeOf, modesFor, ratioOf, type ToolOptions, type VideoMode } from '@/lib/canvas';
 import { PRESETS, PRESET_GROUPS, presetOf, type CanvasPreset } from '@/lib/canvas-presets';
 import type { WorkspaceResource } from '@/lib/workspace-resources';
 import { studioHost } from '@/lib/host';
@@ -20,7 +20,8 @@ import { modelTime, timeLabel, useBoard, type Choice, type MakeData, type ToolDa
 import { splitGrid } from './pixels';
 import { ProviderMark } from '../settings/ProviderMark';
 import { CompareSlider } from '../ai/CompareSlider';
-import { api } from '@/api';
+import { api, type BloodFilm, type BloodFilmParam } from '@/api';
+import { filmName, filmParamHint } from '@/lib/blood-names';
 import { useDraft } from './words';
 import { useLibraryVoices, voiceLook } from '@/lib/library-voices';
 import { VoiceId, VoicePicker, defaultVoice, serviceOf, voicesOf } from './voices';
@@ -397,6 +398,120 @@ function Chip({ label, on, onClick, disabled }: { label: string; on: boolean; on
 }
 
 /**
+ * A film node's panel: which precompiled film (its exe's name, as the runtime ships it), how hard it is traced, and the
+ * parameters that film declares (`--params`, sent as `--set NAME=VALUE`) — nothing is wired in, since a film carries its
+ * own scene. Run traces and encodes it into the project's assets, where the card and the timeline pick it up.
+ */
+/** 上游随包只有两片，上游没给展示名：下拉里用别名，认不出的片仍显示 slug；参数说明同理（共享 lib/blood-names）。 */
+function BloodPanel({ id, data }: { id: string; data: ToolData }) {
+  const t = useT();
+  const board = useBoard();
+  const shown = board.single === id && !board.readOnly;
+  const run = board.run(id);
+  const error = board.error(id);
+  const [films, setFilms] = React.useState<BloodFilm[] | null>(null);
+  const [params, setParams] = React.useState<BloodFilmParam[] | null>(null);
+  const film = bloodFilmOf(data.toolOpts);
+  const quality = bloodQualityOf(data.toolOpts);
+  const shape = BLOOD_SIZE[quality];
+  const setOpts = (patch: Partial<ToolOptions>) => { board.willChange(); board.setData(id, { toolOpts: { ...data.toolOpts, ...patch } }); };
+  React.useEffect(() => {
+    let alive = true;
+    void api.bloodshotFilms().then((found) => { if (alive) setFilms(found.films); }, () => { if (alive) setFilms([]); });
+    return () => { alive = false; };
+  }, []);
+  React.useEffect(() => {
+    let alive = true;
+    setParams(null);
+    void api.bloodshotParams(film).then((found) => { if (alive) setParams(found.params); }, () => { if (alive) setParams([]); });
+    return () => { alive = false; };
+  }, [film]);
+  /* what the film says unless this node was told otherwise */
+  const valueOf = (p: BloodFilmParam) => bloodParamsOf(data.toolOpts)[p.name] ?? (Number.isFinite(p.default) ? p.default : p.value);
+  const shownOf = (p: BloodFilmParam) => (p.unit === 'ms' ? `${Math.round(valueOf(p))} ms` : String(Number(valueOf(p).toFixed(3))));
+  const list = films?.length ? films : [{ id: film, name: film, bytes: 0 }];
+  /* 没找到运行时（新机器只装了包、库根没扫过）：让用户直接指一个目录，写进 prefs，再问一次引擎有哪些片 */
+  const [picking, setPicking] = React.useState(false);
+  const pickRuntime = async () => {
+    const path = await api.pickFolder(t('canvas.tool.bloodPickTitle')).catch(() => null);
+    if (!path) return;
+    setPicking(true);
+    try {
+      await api.setPrefs({ bloodshotDir: path });
+      const found = await api.bloodshotFilms();
+      setFilms(found.films);
+    } catch {
+      setFilms([]);
+    } finally {
+      setPicking(false);
+    }
+  };
+  return (
+    <Composer id={id} shown={shown} expandable={false}>
+      {/* 右上展开按钮已隐藏：本面板没有可展开的内容 */}
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <label className="nodrag flex h-7 shrink-0 items-center gap-1 rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12px] text-[var(--cv-ink-2)]">
+          {t('canvas.tool.bloodFilm')}
+          <select
+            value={film}
+            disabled={films?.length === 0}
+            onChange={(event) => setOpts({ film: event.target.value, params: undefined })}
+            className="nodrag h-5 max-w-[160px] bg-transparent text-[12px] text-[var(--cv-ink)] outline-none [&>option]:bg-[var(--cv-float)]">
+            {list.map((one) => <option key={one.id} value={one.id}>{filmName(t, one.id)}</option>)}
+          </select>
+        </label>
+        <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--cv-line)]" />
+        {BLOOD_QUALITIES.map((q) => (
+          <Chip key={q} label={t(`canvas.tool.bloodQuality.${q}`)} on={quality === q} onClick={() => setOpts({ quality: q })} />
+        ))}
+        <span className="flex-1" />
+        {run ? (
+          <Tooltip label={t('canvas.make.stop')}>
+            <button type="button" aria-label={t('canvas.make.stop')} onClick={() => board.stop(id)}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[16px] bg-[var(--cv-invert)] text-[var(--cv-on-invert)]"><Square size={11} fill="currentColor" /></button>
+          </Tooltip>
+        ) : (
+          <Tooltip label={t('canvas.tool.run')}>
+            <button type="button" aria-label={t('canvas.tool.run')} onClick={() => board.make(id)}
+              className={SEND}><ArrowUp size={17} /></button>
+          </Tooltip>
+        )}
+      </div>
+      <p className="mt-1.5 text-[11px] leading-snug text-[var(--cv-ink-3)]">
+        {`${shape.size.replace('x', '×')} · ${shape.fps}fps · ${t('canvas.tool.bloodCost')}`}
+      </p>
+      {films?.length === 0 ? (
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <p className="text-[12px] leading-snug text-[var(--cv-ink-2)]">{t('canvas.tool.bloodNoRuntime')}</p>
+          <button type="button" disabled={picking} onClick={() => { void pickRuntime(); }}
+            className="nodrag flex h-7 shrink-0 items-center rounded-[8px] bg-[var(--cv-chip)] px-2 text-[12px] text-[var(--cv-ink)] disabled:opacity-60">
+            {t('canvas.tool.bloodPick')}
+          </button>
+        </div>
+      ) : null}
+      {error ? <div className="mt-2 select-text text-[12px] leading-snug text-red-500">{error}</div> : null}
+      {params?.length ? (
+        <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2">
+          {params.map((p) => (
+            <Slider
+              key={p.name}
+              label={p.name}
+              value={valueOf(p)}
+              min={Number.isFinite(p.min) ? p.min : 0}
+              max={Number.isFinite(p.max) ? Math.max(p.max, valueOf(p)) : 100}
+              step={p.unit === 'ms' ? 1 : Math.max((p.max - p.min) / 200, 0.001)}
+              shown={shownOf(p)}
+              hint={filmParamHint(t, p.name, p.help) || undefined}
+              onChange={(n) => setOpts({ params: { ...bloodParamsOf(data.toolOpts), [p.name]: n } })}
+            />
+          ))}
+        </div>
+      ) : null}
+    </Composer>
+  );
+}
+
+/**
  * A job node's panel (what the AI page's upscaler and modeller did): what it takes from its wires, how it is set, and
  * Run — no words and no model picker, since each asks its own endpoint. Stopped, it keeps what it made.
  */
@@ -417,6 +532,8 @@ export function ToolPanel({ id, data }: { id: string; data: ToolData }) {
   const textureSize = meshTextureOf(data.toolOpts);
   const rig = data.toolOpts?.rig === 'human' ? 'human' : 'none';
   const faceLabels: Record<number, string> = { 100000: t('canvas.tool.faces100k'), 300000: t('canvas.tool.faces300k'), 700000: t('canvas.tool.faces700k') };
+  /* 程序化影片有它自己的面板：模板、画质、影片自己声明的参数 */
+  if (data.tool === 'blood') return <BloodPanel id={id} data={data} />;
   return (
     <Composer id={id} shown={shown} expandable={false}>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">

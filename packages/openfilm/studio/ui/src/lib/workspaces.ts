@@ -173,10 +173,31 @@ export function readWorkspaceProfiles(storage: Pick<Storage, 'getItem'>): Worksp
 const localStore = (): Pick<Storage, 'getItem' | 'setItem'> | null => {
   try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
 };
+/**
+ * Which page opening a project lands on: 'last' keeps each project on the page it was left on (the default), 'edit'
+ * always the main editor, 'canvas' always the canvas. Set in Settings › General; read by readWorkspacePage, so every
+ * way in (a tab, the launcher, a project reopened after a restart) answers the same.
+ */
+export type OpenPagePolicy = 'last' | 'edit' | 'canvas';
+export const OPEN_PAGE_KEY = 'openfilm.openPagePolicy';
+export function readOpenPagePolicy(storage: Pick<Storage, 'getItem'> | null = localStore()): OpenPagePolicy {
+  try {
+    const value = storage?.getItem(OPEN_PAGE_KEY);
+    return value === 'edit' || value === 'canvas' ? value : 'last';
+  } catch { return 'last'; }
+}
+export function writeOpenPagePolicy(policy: OpenPagePolicy, storage: Pick<Storage, 'setItem'> | null = localStore()) {
+  try { storage?.setItem(OPEN_PAGE_KEY, policy); } catch { /* for this launch only */ }
+}
+
 /** The page a project was last on: a project keeps its own, and the old canvas flag is read as its first answer. */
 export const workspacePageKey = (projectId: string) => `openfilm.workspacePage:${projectId}`;
 export function readWorkspacePage(projectId: string, storage: Pick<Storage, 'getItem'> | null = localStore()): WorkspacePage {
   try {
+    /* a setting that pins the page wins over what each project remembers (but it is not written into it: once the
+       setting goes back to 'last', every project opens where it was last left) */
+    const policy = readOpenPagePolicy(storage);
+    if (policy !== 'last' && PAGE_PROFILES[policy].enabled) return policy;
     const page = storage?.getItem(workspacePageKey(projectId));
     /* a page this build cannot show yet (Audio or Deliver before P1/P2) is not restored onto: the last enabled page is */
     if (isWorkspacePage(page) && PAGE_PROFILES[page].enabled) return page;

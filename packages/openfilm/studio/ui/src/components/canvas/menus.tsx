@@ -7,7 +7,7 @@
  * ⊕, what to bring into it. The toolbar's templates button opens it on the templates.
  */
 import React from 'react';
-import { Box, ChevronRight, Images, LayoutTemplate, Maximize2, Scissors, Search, Type as TypeIcon, Upload, X } from 'lucide-react';
+import { Aperture, Box, ChevronRight, Images, LayoutTemplate, Maximize2, Scissors, Search, Type as TypeIcon, Upload, X } from 'lucide-react';
 import { useT } from '@/i18n';
 import type { CanvasTemplate } from '@/lib/canvas-templates';
 import type { WorkspaceResource } from '@/lib/workspace-resources';
@@ -67,9 +67,11 @@ export function AddMenu({ menu, files, templates, onKind, onUpload, onFile, onTe
   const needle = query.trim().toLowerCase();
   const match = (label: string) => !needle || label.toLowerCase().includes(needle);
   const kind = (k: SpawnKind): Row => {
-    const Icon = k === 'note' ? TypeIcon : k === 'cut' ? Scissors : k === 'music' ? MAKE_ICON.sfx : k === 'upscale' ? Maximize2 : k === 'model3d' ? Box : MAKE_ICON[k];
+    const Icon = k === 'note' ? TypeIcon : k === 'cut' ? Scissors : k === 'music' ? MAKE_ICON.sfx
+      : k === 'upscale' ? Maximize2 : k === 'model3d' ? Box : k === 'blood' ? Aperture : MAKE_ICON[k];
     /* a sound is one node (music or a sound effect, by its model): "Audio"; a job node says what it does */
-    const label = k === 'note' ? t('canvas.kinds.note') : k === 'cut' ? t('canvas.kinds.cut') : k === 'music' ? t('canvas.make.audio') : k === 'upscale' || k === 'model3d' ? t(`canvas.tool.${k}`) : t(`canvas.make.${k}`);
+    const label = k === 'note' ? t('canvas.kinds.note') : k === 'cut' ? t('canvas.kinds.cut') : k === 'music' ? t('canvas.make.audio')
+      : k === 'upscale' || k === 'model3d' || k === 'blood' ? t(`canvas.tool.${k}`) : t(`canvas.make.${k}`);
     return { key: `kind:${k}`, label, icon: <Icon size={15} />, run: () => onKind(k) };
   };
   const upload: Row = { key: 'upload', label: t('canvas.menu.upload'), icon: <Upload size={15} />, run: onUpload };
@@ -84,10 +86,10 @@ export function AddMenu({ menu, files, templates, onKind, onUpload, onFile, onTe
   }));
   const sections: Array<{ title: string; rows: Row[] }> = view === 'files' ? [{ title: t('canvas.menu.fromAssets'), rows: fileRows }]
     : view === 'templates' ? [{ title: t('canvas.menu.templates'), rows: templateRows }]
-      : menu.from?.side === 'source' ? [{ title: t('canvas.menu.fromNode'), rows: (['note', 'image', 'music', 'video', 'upscale', 'model3d', 'cut'] as const).map(kind).filter((r) => match(r.label)) }]
+      : menu.from?.side === 'source' ? [{ title: t('canvas.menu.fromNode'), rows: (['note', 'image', 'music', 'video', 'upscale', 'model3d', 'blood', 'cut'] as const).map(kind).filter((r) => match(r.label)) }]
         : menu.from?.side === 'target' ? [{ title: t('canvas.menu.intoNode'), rows: [upload, fromAssets, kind('note'), kind('image'), kind('upscale')].filter((r) => match(r.label)) }]
           : [
-            { title: t('canvas.menu.nodes'), rows: (['note', 'image', 'music', 'video', 'seed-audio', 'upscale', 'model3d', 'cut'] as const).map(kind).filter((r) => match(r.label)) },
+            { title: t('canvas.menu.nodes'), rows: (['note', 'image', 'music', 'video', 'seed-audio', 'upscale', 'model3d', 'blood', 'cut'] as const).map(kind).filter((r) => match(r.label)) },
             { title: t('canvas.menu.resources'), rows: [upload, fromAssets].filter((r) => match(r.label)) },
             /* searching: the project's files and the templates too */
             ...(needle ? [{ title: t('canvas.menu.fromAssets'), rows: fileRows.slice(0, 8) }, { title: t('canvas.menu.templates'), rows: templateRows }] : []),

@@ -11,12 +11,12 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Handle, NodeResizeControl, NodeResizer, NodeToolbar, Position, useStore, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import {
-  AlignLeft, AudioLines, BookmarkPlus, Bot, Box, Clapperboard, Columns2, FileQuestion, Film, Image as ImageIcon, Layers, LayoutGrid, Loader2, Maximize2, Mic, Music, PenLine, Play, Plus, Scissors,
+  Aperture, AlignLeft, AudioLines, BookmarkPlus, Bot, Box, Clapperboard, Columns2, FileQuestion, Film, Image as ImageIcon, Layers, LayoutGrid, Loader2, Maximize2, Mic, Music, PenLine, Play, Plus, Scissors,
   Square, Type as TypeIcon, Ungroup, Upload, UserRound, Video, Waves, X,
 } from 'lucide-react';
 import { api } from '@/api';
 import { useT } from '@/i18n';
-import { CARD_H, MAKE_MEDIA, NOTE_H, NOTE_W, meshFacesOf, type CanvasNode, type GroupColor } from '@/lib/canvas';
+import { BLOOD_SIZE, CARD_H, MAKE_MEDIA, NOTE_H, NOTE_W, bloodFilmOf, bloodQualityOf, meshFacesOf, type CanvasNode, type GroupColor } from '@/lib/canvas';
 import type { WorkspaceResource } from '@/lib/workspace-resources';
 import { Tooltip } from '../Tooltip';
 import { fileCardWidth, useBoard, type CutNode, type FileNode, type FrameNode, type MakeNode, type NoteNode, type ToolNode, type UploadStatus } from './board';
@@ -35,7 +35,7 @@ export const farSelector = (s: { transform: [number, number, number] }) => s.tra
 export const KIND_ICON = { video: Video, image: ImageIcon, audio: Music, mg: Clapperboard, other: FileQuestion } as const;
 export const MAKE_ICON = { image: ImageIcon, video: Video, sfx: AudioLines, music: Music, tts: Mic, 'seed-audio': Waves } as const;
 /** a job node's icon: what it does, at a glance */
-export const TOOL_ICON = { upscale: Maximize2, model3d: Box } as const;
+export const TOOL_ICON = { upscale: Maximize2, model3d: Box, blood: Aperture } as const;
 const RESIZE_HANDLE = '!h-2 !w-2 !rounded-[6px] !border-0 !bg-[var(--cv-ring)]';
 const CARD_TITLE = 'absolute bottom-full left-0 right-0 z-10 flex h-6 items-center gap-1 text-[13px] leading-5 text-[var(--cv-label)]';
 
@@ -320,6 +320,8 @@ function mediaUrl(board: ReturnType<typeof useBoard>, path: string | undefined, 
  *
  * 卡片左上角就是这枚开关，一开所有节点都按对比画，选择记在本机（compare.ts 的 useCompareShown）——所以超分一次、
  * 修图一次选过之后，后面每张新结果都是对比着看，不用再点。只有一边的节点没有什么可比，照旧只画它自己。
+ * 片子不做对比：视频对比套层要叠两个原生 <video> 做帧同步，容易把本来能播的结果卡成黑屏；视频结果直接走
+ * 普通卡片播放器（CanvasVideo），只保留图片前后对比滑块。
  */
 function Against({ before, after, kind = 'image', children }: { before?: string; after?: string; kind?: 'image' | 'video'; children: React.ReactNode }) {
   const t = useT();
@@ -668,9 +670,16 @@ export function MakeNodeView({ id, data, selected }: NodeProps<MakeNode>) {
             </div>
           ) : null}
           {uploading ? <UploadPanel upload={uploading} /> : run ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[13px] text-white/90 backdrop-blur-[2px]">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 px-4 text-[13px] text-white/90 backdrop-blur-[2px]">
               <Loader2 size={20} className="animate-spin" />
               <span className="max-w-[92%] text-center text-[12px] leading-snug">{run.stage ? `${run.stage} · ` : ''}{t('canvas.make.making')} <Elapsed since={run.started} />{typeof run.percent === 'number' && run.percent > 0 ? ` · ${Math.round(run.percent)}%` : ''}</span>
+              {/* 真进度：引擎报了百分比就走实心条，没报就是流动条（不按秒编数字） */}
+              <div className="w-[76%] overflow-hidden rounded-full bg-white/20" role="progressbar"
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={typeof run.percent === 'number' && run.percent > 0 ? Math.round(run.percent) : undefined}>
+                {typeof run.percent === 'number' && run.percent > 0
+                  ? <div className="h-1 bg-white/85 transition-[width] duration-300" style={{ width: `${Math.min(100, run.percent)}%` }} />
+                  : <div className="h-1 w-1/3 animate-pulse rounded-full bg-white/70" />}
+              </div>
               <button type="button" onClick={(event) => { event.stopPropagation(); board.stop(id); }}
                 className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-white/25 px-3 text-[12px] transition hover:bg-white/10">
                 <Square size={9} />{t('canvas.make.stop')}
@@ -738,7 +747,9 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
   const file = data.path ? board.fileOf(data.path) : null;
   const mesh = data.tool === 'model3d' ? data.asset : undefined;
   const scale = data.toolOpts?.scale ?? 2;
-  const meta = data.tool === 'upscale' ? `×${scale}` : `${Math.round(meshFacesOf(data.toolOpts) / 1000)}k`;
+  const meta = data.tool === 'upscale' ? `×${scale}`
+    : data.tool === 'model3d' ? `${Math.round(meshFacesOf(data.toolOpts) / 1000)}k`
+      : `${bloodFilmOf(data.toolOpts)} · ${BLOOD_SIZE[bloodQualityOf(data.toolOpts)].size.replace('x', '×')}`;
   const glb = useGlbUpload(id);
   /* 超分过的这一份对着超分前的那一份：接进来的第一张图（或第一段片子）是「前」，做出来的是「后」 */
   const sourceInput = data.tool === 'upscale' ? board.inputs(id).find((i) => i.path && (i.media === 'image' || i.media === 'video')) : undefined;
@@ -763,6 +774,9 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
                 <TryLine icon={ImageIcon} label={t('canvas.tool.tryPicture')} onClick={() => board.pick(id)} />
                 <TryLine icon={Upload} label={t('canvas.tool.tryUpload')} onClick={() => board.upload(id, 'input')} />
               </>
+            ) : data.tool === 'blood' ? (
+              /* 程序化影片自带场景：不用接素材，选模板、按 ▶ 就出片 */
+              <span className="max-w-[260px] text-center text-[12px] leading-relaxed text-[var(--cv-ink-3)]">{t('canvas.tool.bloodEmpty')}</span>
             ) : (
               <>
                 <TryLine icon={ImageIcon} label={t('canvas.tool.tryPicture')} onClick={() => board.pick(id)} />
@@ -794,9 +808,15 @@ export function ToolNodeView({ id, data, selected }: NodeProps<ToolNode>) {
             </div>
           ) : null}
           {run ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 text-[13px] text-white/90 backdrop-blur-[2px]">
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 px-4 text-[13px] text-white/90 backdrop-blur-[2px]">
               <Loader2 size={20} className="animate-spin" />
               <span className="max-w-[92%] text-center text-[12px] leading-snug">{run.stage ? `${run.stage} · ` : ''}{t(`canvas.tool.running.${data.tool}`)} <Elapsed since={run.started} />{typeof run.percent === 'number' && run.percent > 0 ? ` · ${Math.round(run.percent)}%` : ''}</span>
+              <div className="w-[76%] overflow-hidden rounded-full bg-white/20" role="progressbar"
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={typeof run.percent === 'number' && run.percent > 0 ? Math.round(run.percent) : undefined}>
+                {typeof run.percent === 'number' && run.percent > 0
+                  ? <div className="h-1 bg-white/85 transition-[width] duration-300" style={{ width: `${Math.min(100, run.percent)}%` }} />
+                  : <div className="h-1 w-1/3 animate-pulse rounded-full bg-white/70" />}
+              </div>
               <button type="button" onClick={(event) => { event.stopPropagation(); board.stop(id); }}
                 className="nodrag flex h-7 items-center gap-1.5 rounded-full border border-white/25 px-3 text-[12px] transition hover:bg-white/10">
                 <Square size={9} />{t('canvas.make.stop')}
