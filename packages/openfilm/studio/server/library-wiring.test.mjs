@@ -16,8 +16,12 @@ function library() {
   const dirs = [
     'HHMX/TTS/BreezeTTS2_V3', 'IndexTTS2.0_v4', 'runtime/comfyui/ComfyUI', 'runtime/comfyui/python_embeded',
     'llm/bin', 'llm/models', '_weight-cache', 'HHMX/image',
+    /* Bloodshot 的渲染运行时：影厅 + 影片要的 DLL 目录（Z:\MX 里的真实布局） */
+    'runtime/bloodshot/films', 'runtime/bloodshot/win/bin',
   ];
   for (const rel of dirs) mkdirSync(join(root, ...rel.split('/')), { recursive: true });
+  writeFileSync(join(root, 'runtime/bloodshot/films/celadon.exe'), '');
+  writeFileSync(join(root, 'runtime/bloodshot/win/bin/wgpu_native.dll'), '');
   writeFileSync(join(root, 'runtime/comfyui/ComfyUI/main.py'), '');
   writeFileSync(join(root, 'runtime/comfyui/python_embeded/python.exe'), '');
   writeFileSync(join(root, 'llm/bin/llama-server.exe'), '');
@@ -41,6 +45,7 @@ test('扫一次 MX：服务、权重根、缓存、总库根、提示词助手�
   assert.equal(patch.breezeFolder, join(root, 'HHMX/TTS/BreezeTTS2_V3'));
   assert.equal(patch.indexttsFolder, join(root, 'IndexTTS2.0_v4'));
   assert.equal(patch.mossFolder, join(root, 'runtime/comfyui'));
+  assert.equal(patch.bloodshotDir, join(root, 'runtime/bloodshot'), '影厅 + DLL 目录齐了就是 Bloodshot 运行时');
   assert.equal(patch.promptFolder, join(root, 'llm'));
   assert.equal(patch.weightCacheDir, join(root, '_weight-cache'));
   assert.equal(patch.modelRoot, root);
@@ -51,7 +56,7 @@ test('扫一次 MX：服务、权重根、缓存、总库根、提示词助手�
   assert.ok(wired.length >= 6, 'wired 里该列出这一轮接上的东西');
   /* 标记里只有相对子路径，没有盘符：换机器换盘符后照它重新接上 */
   assert.deepEqual(mark.services, {
-    breeze: 'HHMX/TTS/BreezeTTS2_V3', indextts2: 'IndexTTS2.0_v4', comfy: 'runtime/comfyui',
+    breeze: 'HHMX/TTS/BreezeTTS2_V3', indextts2: 'IndexTTS2.0_v4', comfy: 'runtime/comfyui', blood: 'runtime/bloodshot',
   });
   assert.deepEqual(mark.folders, { weights: 'HHMX/image', cache: '_weight-cache', prompt: 'llm' });
   const written = JSON.parse(readFileSync(join(root, LIBRARY_FILE), 'utf8'));

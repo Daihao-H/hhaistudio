@@ -34,6 +34,27 @@ test('a canvas keeps notes and project files as nodes, and edges between nodes i
   assert.deepEqual(parseCanvas([]), { nodes: [], edges: [] });
 });
 
+test('a film node (程序化影片) keeps its template, quality and parameters, and its made video', () => {
+  assert.deepEqual(parseCanvas({
+    nodes: [{
+      id: 'f', x: 0, y: 0, w: 350, h: 350, tool: 'blood',
+      toolOpts: { film: 'celadon', quality: 'draft', params: { key_x: -2.5, glaze: 0.7, 'bad name': 1, nope: 'x' } },
+      versions: ['assets/blood/画布-celadon-1.mp4'], path: 'assets/blood/画布-celadon-1.mp4', made: 'film',
+    }],
+    edges: [],
+  }), {
+    nodes: [{
+      id: 'f', x: 0, y: 0, w: 350, h: 350, tool: 'blood',
+      toolOpts: { film: 'celadon', quality: 'draft', params: { key_x: -2.5, glaze: 0.7 } },
+      versions: ['assets/blood/画布-celadon-1.mp4'], path: 'assets/blood/画布-celadon-1.mp4', made: 'film',
+    }],
+    edges: [],
+  });
+  /* 模板名与画质有取值域：不在里面的不留，参数名不合规的也不往后带 */
+  assert.deepEqual(parseCanvas({ nodes: [{ id: 'g', x: 0, y: 0, tool: 'blood', toolOpts: { film: '../evil', quality: 'insane' } }] }).nodes[0],
+    { id: 'g', x: 0, y: 0, tool: 'blood' });
+});
+
 test('a group has a name and a color of the board\'s; a node is in a group only when that group is there', () => {
   assert.deepEqual(parseCanvas({
     nodes: [
