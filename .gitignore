@@ -149,3 +149,12 @@ apps/desktop/build/_icon-backup-r0/
 apps/desktop/runtime/*
 !apps/desktop/runtime/wgc-capture/
 
+# 本地打包出的前端产物（哈希 JS/CSS/字体，工具输出，不入库）
+.e2e-dist/
+
+# 性能跑分的单次运行结果：只入库三个基准对照快照，其余按 label 每次跑都变
+apps/desktop/bench/results/*
+!apps/desktop/bench/results/baseline.json
+!apps/desktop/bench/results/one-page.json
+!apps/desktop/bench/results/smoke.json
+
