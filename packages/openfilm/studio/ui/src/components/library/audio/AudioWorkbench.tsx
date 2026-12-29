@@ -33,6 +33,7 @@ import {
 } from '@/lib/local-models';
 import { useProviders, modelChoiceHint } from '@/lib/providers';
 import { AiGeneratePanel } from '../sfx/AiGeneratePanel';
+import { GenProgress, useGenerationProgress } from '@/components/GenProgress';
 import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
 import { recallAudioOrigin, rememberAudioOrigin, workbenchAudioOrigin } from '@/lib/audio-node/audio-origin';
 import { workbenchPrefillTarget } from '@/lib/audio-node/audio-jump';
@@ -322,6 +323,9 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
   /* 续写的切点：默认 30 秒，范围 5–600（与 get.mjs 的 --keep-seconds 一致） */
   const keepSeconds = within(Math.round(Number(keepSecondsText) || 30), 5, 600);
   const busy = runs.some((one) => one.state === 'running');
+  /** 正在跑的那次任务号（真进度从这里取）；和 taskRef 同步，只是它是 state、能驱动进度条 */
+  const [liveTask, setLiveTask] = React.useState<string | null>(null);
+  const live = useGenerationProgress(liveTask, busy);
   /** 正在跑的这件还剩多久、还能再等几次（§3.2-D）：到点前两分钟才问人，而不是到点后静默切断 */
   const [wait, setWait] = React.useState<{ deadlineAt: number; extended: number; extendMax: number } | null>(null);
   const taskRef = React.useRef<string | null>(null);
@@ -721,11 +725,12 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
     const runId = held.runId ?? `run-${held.at ?? Date.now()}`;
     const heldName = held.name ?? t(`audioWork.mode.${mode.word}`);
     taskRef.current = heldTask;
+    setLiveTask(heldTask);
     setRuns((list) => (list.some((one) => one.id === runId) ? list
       : [{ id: runId, name: heldName, state: 'running' as const, summary: '' }, ...list]));
     void (async () => {
       const made = await waitForTask(heldTask);
-      if (taskRef.current === heldTask) { taskRef.current = null; setWait(null); }
+      if (taskRef.current === heldTask) { taskRef.current = null; setLiveTask(null); setWait(null); }
       try { sessionStorage.removeItem(workbenchRunKey(domain, root)); } catch { /* 无所谓 */ }
       if (stopped) return;
       if (made.cancelled) { settle(runId, { state: 'failed', error: t('audioWork.result.cancelled') }); return; }
@@ -789,6 +794,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
     } finally {
       abort.current = null;
       taskRef.current = null;
+      setLiveTask(null);
       setWait(null);
       if (!cloud) { try { sessionStorage.removeItem(workbenchRunKey(domain, root)); } catch { /* 无所谓 */ } }
     }
@@ -809,6 +815,7 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
       /* 本地生成的这一件：先给它一个 id，运行中才能问剩余时间、继续等待（§3.2-D） */
       const task = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
       taskRef.current = task;
+      setLiveTask(task);
       body = { ...body, taskId: task };
       setWait(null);
     }
@@ -1276,6 +1283,10 @@ export function AudioWorkbench({ domain, audioPlayer, folder, projectId, onOpenS
                 </div>
               )}
               {problem ? <p className="mt-2 text-[12px] leading-relaxed text-[var(--err)]">{problem}</p> : null}
+              {busy ? (
+                <GenProgress pct={live && live.pct > 0 ? live.pct : null}
+                  fallback={t('aiAudio.stageRun')} note={live?.note ?? ''} />
+              ) : null}
               {busy && wait && wait.deadlineAt - Date.now() <= 120_000 ? (
                 <div className="mt-2 rounded-[8px] border border-[var(--border)] px-2.5 py-2 text-[12px] leading-relaxed">
                   <div className="text-[var(--text-muted)]">{t('aiAudio.slowLoad')}</div>

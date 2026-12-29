@@ -56,7 +56,16 @@ export const LOCAL_MODELS_PATHS = {
   run: (taskId: string) => `/api/local-models/runs/${encodeURIComponent(taskId)}`,
   extend: (taskId: string) => `/api/local-models/runs/${encodeURIComponent(taskId)}/extend`,
   cutoutProgress: (taskId: string) => `/api/local-models/cutout-progress/${encodeURIComponent(taskId)}`,
+  progress: (taskId: string) => `/api/local-models/transcribe-progress/${encodeURIComponent(taskId)}`,
 } as const;
+
+/** 一条进度：`pct` 只有引擎真给了比例才不是 0（0 表示「在跑但不知道分几步」，画流动条）；`note` 是阶段文案。 */
+export interface GenerationProgress {
+  pct: number;
+  phase?: string;
+  note?: string;
+  at?: number;
+}
 
 /** 服务端 `GET /api/local-models/runs/<taskId>` 的回答（studio/server/local-models.mjs 的 runStatusRoute）。 */
 export interface LocalRunSnapshot {
@@ -67,6 +76,8 @@ export interface LocalRunSnapshot {
   extendMax?: number;
   result?: { path?: unknown; saved?: unknown; warnings?: unknown };
   error?: { message?: unknown; code?: unknown };
+  /** 引擎真报出来的进度（图片/视频/音乐/音效/配音都有） */
+  progress?: GenerationProgress | null;
 }
 
 export interface LocalRunWait {
@@ -88,6 +99,20 @@ export async function fetchLocalModelRun(taskId: string, signal?: AbortSignal): 
   const data = await res.json().catch(() => ({})) as LocalRunSnapshot;
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return data;
+}
+
+/**
+ * 查一次进度（`/api/local-models/transcribe-progress/<taskId>`：转写、出图、出视频、出歌、音效、配音共用一条）。
+ * 问不到就返回 null —— 进度条退回「只看已用时间」，不因一次网络抖动把画面弄崩。
+ */
+export async function fetchLocalProgress(taskId: string, signal?: AbortSignal): Promise<GenerationProgress | null> {
+  const res = await fetch(LOCAL_MODELS_PATHS.progress(taskId), { cache: 'no-store', signal }).catch(() => null);
+  if (!res?.ok) return null;
+  const data = await res.json().catch(() => null) as (GenerationProgress & { phase?: string }) | null;
+  if (!data || typeof data !== 'object') return null;
+  if (data.phase === 'idle') return null;
+  const pct = Number(data.pct);
+  return { pct: Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0, phase: data.phase, note: typeof data.note === 'string' ? data.note : '' };
 }
 
 /** 继续等待：服务端每次 +600s，最多到 extendMax 次。 */

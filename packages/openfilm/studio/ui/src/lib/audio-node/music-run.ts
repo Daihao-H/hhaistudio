@@ -57,6 +57,8 @@ interface TaskAnswer {
   state?: string;
   result?: { path?: unknown; seconds?: unknown };
   error?: { message?: unknown; code?: unknown };
+  /** 引擎真报的进度（服务端 `runs/<taskId>` 快照里的 progress；0 表示「在跑但没分步」） */
+  progress?: { pct?: number; note?: string } | null;
 }
 
 export interface MusicRunDeps {
@@ -151,6 +153,10 @@ function makeFollower(deps: MusicRunDeps) {
         const data = (await res.json().catch(() => ({}))) as TaskAnswer;
         if (data.state === 'running') {
           misses = 0;
+          /* 真进度：ACE 自己报「已生成 3.5 / 10 s」，服务端把它放在快照的 progress.pct 里。
+             以前这里只看到「在跑」就一直是 5%，歌曲卡片上的百分比是摆设。 */
+          const seen = typeof data.progress?.pct === 'number' ? data.progress.pct : NaN;
+          if (Number.isFinite(seen) && seen > 0) onProgress(Math.min(0.99, seen / 100));
         } else if (data.state === 'gone') {
           misses += 1;
         } else if (data.state === 'done') {

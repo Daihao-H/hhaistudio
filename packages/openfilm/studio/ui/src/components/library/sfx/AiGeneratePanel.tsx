@@ -34,6 +34,7 @@ import { SparkleMenu } from '../../ai/SparkleMenu';
 import { PromptOptimizeButton } from '../../PromptOptimizeButton';
 import { preferredAudioModel } from './lib/audioModelDefault';
 import { cancelLocalModelRun, extendLocalModelRun, fetchLocalModelRun, startLocalModelRun } from '@/lib/local-models';
+import { GenProgress } from '@/components/GenProgress';
 import type { AudioOrigin } from '@/lib/audio-node/audio-node-meta';
 import { recallAudioOrigin, rememberAudioOrigin, workbenchAudioOrigin } from '@/lib/audio-node/audio-origin';
 
@@ -178,6 +179,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
     return () => window.clearInterval(timer);
   }, [startedAt]);
   const elapsed = startedAt === null ? 0 : Math.max(0, (clock - startedAt) / 1000);
+  /** 引擎真报的进度（服务端 runs 快照里的 progress）；null = 没分步，画流动条 */
+  const [live, setLive] = React.useState<{ pct: number; note: string } | null>(null);
 
   /* 回来时接着看同一次运行：面板重挂载（切界面、关抽屉、换项目回来）也还在 */
   React.useEffect(() => {
@@ -322,9 +325,12 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
     const settle = (data: {
       state?: string; deadlineAt?: number; extended?: number; extendMax?: number;
       result?: { path?: unknown; saved?: unknown }; error?: { message?: unknown; code?: unknown };
+      progress?: { pct?: number; note?: string } | null;
     }) => {
       if (data.state === 'running') {
         misses = 0;
+        const seen = typeof data.progress?.pct === 'number' ? data.progress.pct : null;
+        setLive(seen === null || seen <= 0 ? null : { pct: seen, note: typeof data.progress?.note === 'string' ? data.progress.note : '' });
         if (typeof data.deadlineAt === 'number') setWait({ deadlineAt: data.deadlineAt, extended: data.extended ?? 0, extendMax: data.extendMax ?? 2 });
         return;
       }
@@ -565,6 +571,7 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
     const task = `r${at.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     setWait(null);
     setClock(at);
+    setLive(null);
     setRun({ phase: 'running' });
 
     const seedNumber = Number(seed.trim());
@@ -879,7 +886,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
                   </span>
                 </div>
                 {one.state === 'running' ? (
-                  <div className="mt-1 text-[var(--text-muted)]">{t('aiAudio.stageRun')}</div>
+                  <GenProgress pct={one.progress > 0.05 && one.progress < 0.99 ? one.progress * 100 : null}
+                    note={t('aiAudio.stageRun')} seconds={null} />
                 ) : null}
                 {one.error ? <div className="mt-0.5 whitespace-pre-wrap text-[var(--err)]">{one.error}</div> : null}
                 {done && path ? (
@@ -916,7 +924,8 @@ export function AiGeneratePanel({ verb, folder, projectId, onAdd, onGenerated, i
         <div className="mt-2.5 rounded-[8px] bg-[var(--bg-field)] px-2.5 py-2 text-[12px] leading-relaxed">
           {busy ? (
             <>
-              <div className="text-[var(--text)]">{t(STAGE_TEXT[stage])}</div>
+              <div className="text-[var(--text)]">{live?.note?.trim() ? live.note : t(STAGE_TEXT[stage])}</div>
+              <GenProgress pct={live && live.pct > 0 ? live.pct : null} note="" seconds={elapsed} />
               {stage === 'load' ? <div className="mt-1 text-[var(--text-muted)]">{t('aiAudio.firstRun')}</div> : null}
               {stage === 'run' && verb === 'music' && elapsed > estimate ? <div className="mt-1 text-[var(--text-muted)]">{t('aiAudio.stillRunning')}</div> : null}
               {wait && wait.deadlineAt - clock <= 120_000 ? (
