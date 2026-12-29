@@ -248,6 +248,7 @@ export const FilmInspector = React.memo(function FilmInspector({
   layerProps,
   playheadMs,
   paramKeyframes,
+  generatorSection,
 }: {
   element: StageElement | null;
   /** The clips selected on the timeline. A layer picked on the picture wins: one selection at a time. */
@@ -366,6 +367,12 @@ export const FilmInspector = React.memo(function FilmInspector({
    * playhead and one undoable write. Absent: the rows show their numbers alone (no diamond).
    */
   paramKeyframes?: ParamKeyframeHost;
+  /**
+   * 检查器「生成」分类（程序化影片 / Bloodshot，GeneratorSection）：模板、画质、参数，渲完直接进时间轴。
+   * 由 ProjectView 造好传进来 —— 它才有工程 id、播放头与 addMedia；没有选中片段时（FilmPanel）与选中片段时
+   * （ClipPanel）都挂，所以这一分类一直在。null：不装配（如关闭此能力的构建）。
+   */
+  generatorSection?: React.ReactNode;
 }) {
   const t = useT();
   useCommitBeforeLeaving();
@@ -435,6 +442,7 @@ export const FilmInspector = React.memo(function FilmInspector({
             {...(curves ? { curves } : {})}
             {...(propsHostOf ? { propsHostOf } : {})}
             {...(transitions ? { transitions } : {})}
+            {...(generatorSection ? { generatorSection } : {})}
           />
         ) : many ? (
           <MultiClipPanel
@@ -453,7 +461,7 @@ export const FilmInspector = React.memo(function FilmInspector({
         ) : geometry?.kind === 'group' && geometry.group ? (
           <GroupPanel geometry={geometry} group={geometry.group} layers={layers} onEditLayers={onEditLayers} {...(onPlaceLayers ? { onPlace: onPlaceLayers } : {})} t={t} />
         ) : (
-          <FilmPanel t={t} stage={stageSize} draft={canvasDraft} film={film ?? null} onCanvas={onCanvas} onCanvasPreview={onCanvasPreview} original={canvasOriginal ?? null} rate={rate ?? null} exportMotionBlur={exportMotionBlur} />
+          <FilmPanel t={t} stage={stageSize} draft={canvasDraft} film={film ?? null} onCanvas={onCanvas} onCanvasPreview={onCanvasPreview} original={canvasOriginal ?? null} rate={rate ?? null} exportMotionBlur={exportMotionBlur} {...(generatorSection ? { generatorSection } : {})} />
         )}
       </div>
     </InspectorReadOnly.Provider>
@@ -504,7 +512,7 @@ function RedesignHint({ t, stage }: { t: T; stage: { w: number; h: number } }) {
  * out again for it is the agent's (RedesignHint). "Original" takes the shape of the first picture.
  */
 function FilmPanel({
-  t, stage: kept, draft, film, onCanvas, onCanvasPreview, original, rate, exportMotionBlur,
+  t, stage: kept, draft, film, onCanvas, onCanvasPreview, original, rate, exportMotionBlur, generatorSection,
 }: {
   t: T;
   stage: { w: number; h: number };
@@ -516,6 +524,8 @@ function FilmPanel({
   original: { w: number; h: number } | null;
   rate: { fps: number; fromFootage: boolean; onChange: (fps: number) => void } | null;
   exportMotionBlur?: MotionBlurControls | null;
+  /** 检查器「生成」分类（程序化影片）：没有选中片段时也能新建一条，渲完直接进时间轴 */
+  generatorSection?: React.ReactNode;
 }) {
   const canvas = Boolean(onCanvas);
   /* what the picture shows: the size being dragged, else the film's */
@@ -612,6 +622,8 @@ function FilmPanel({
           </div>
         </Section>
       ) : null}
+      {/* 生成（程序化影片）：没有选中片段时也能新建，渲完进时间轴 */}
+      {generatorSection}
       <InspectorCategory tab="properties"><div className="flex flex-col items-center px-6 pt-8 text-center">
         <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-field)] text-[var(--text-muted)]">
           <MousePointerClick size={15} strokeWidth={1.75} />
@@ -1849,8 +1861,10 @@ function clipsLook(
  */
 function ClipPanel({
   block, onMain, speedFloor, geometry, stage, onEdit, onPreviewClip, onPreviewRemap, pageChangesOf, replaceEntries, templateSection, motionSection, musicEditSection, clipLookOf, onPreviewLook, fxClipOf, fxActions, onStartCrop, onEditMask, maskAsk,
-  onMaskAsked, fades, manuals, curves, propsHostOf, playheadMs, transitions, paramKeyframes,
+  onMaskAsked, fades, manuals, curves, propsHostOf, playheadMs, transitions, paramKeyframes, generatorSection,
 }: {
+  /** 检查器「生成」分类（程序化影片）：选中渲出来的片段时把它的参数调回来重渲（GeneratorSection） */
+  generatorSection?: React.ReactNode;
   fades?: ReadonlyMap<string, FadeMs>;
   manuals?: ReadonlyMap<string, readonly [boolean, boolean]>;
   curves?: ReadonlyMap<string, readonly [number, number]>;
@@ -1937,6 +1951,8 @@ function ClipPanel({
       {refusal ? (
         <RefusalBanner message={refusal} onDismiss={() => setRefusal(null)} t={t} />
       ) : null}
+      {/* 生成（程序化影片）：这条片段是生成器渲出来的，就把它的模板与参数调回来（GeneratorSection 认片段 src） */}
+      {generatorSection}
       {!editable ? (
         <p className="mx-3 rounded-[6px] bg-[var(--bg-field)] px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
           {t('inspector.noEdit')}

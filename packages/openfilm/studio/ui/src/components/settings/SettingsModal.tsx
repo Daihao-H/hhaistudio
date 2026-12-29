@@ -11,6 +11,7 @@ import { LANGUAGES, phrasesUnder, useLanguage, useLanguageChoice, useT, type Lan
 import { studioHost, type HostDeveloper, type HostUpdateState } from '@/lib/host';
 import { showWhatsNew } from '@/lib/whats-new';
 import { usePreviewPrefs, writePreviewPref } from '@/lib/preview-prefs';
+import { readOpenPagePolicy, writeOpenPagePolicy, type OpenPagePolicy } from '@/lib/workspaces';
 import { useTimelinePrefs, writeTimelinePref, writeAgentCursorCount } from '@/lib/timeline-prefs';
 import { useAgentCollabText } from '@/lib/agent-collab-text';
 import { hasNotes } from '../WhatsNew';
@@ -29,6 +30,7 @@ import { ShortcutsSection } from './ShortcutsSection';
 import { SettingsButton, SettingsGroup, SettingsItem, SettingsPage, SettingsSegmented, SettingsSwitch } from './ui';
 import { useThemeMode, type ThemeMode } from './theme';
 import { StorageGroup } from './StorageGroup';
+import { BloodshotGroup } from './BloodshotGroup';
 import { CurveColorsGroup } from './CurveColorsGroup';
 import { LARGE_DIALOG_SIZE } from '../dialog-chrome';
 import { LibraryCategoriesGroup } from './LibraryCategoriesGroup';
@@ -216,6 +218,8 @@ function GeneralSection({ onSection }: { onSection: (section: SettingsSection) =
   const t = useT();
   const [mode, setMode] = useThemeMode();
   const [language, setLanguage] = useLanguageChoice();
+  /* opening a project: where it lands (跟随上次 / 永远主界面 / 永远画布) */
+  const [openPage, setOpenPage] = React.useState<OpenPagePolicy>(() => readOpenPagePolicy());
 
   return (
     <SettingsPage>
@@ -257,8 +261,29 @@ function GeneralSection({ onSection }: { onSection: (section: SettingsSection) =
           />
         ) : null}
       </SettingsGroup>
+      {/* 打开工程时落在哪一页：跟随每个工程自己上次那页（缺省）、永远主界面、永远画布。见 lib/workspaces */}
+      <SettingsGroup title={t('settings.openPage.group')}>
+        <SettingsItem
+          title={t('settings.openPage.title')}
+          description={t('settings.openPage.hint')}
+          control={(
+            <SettingsSegmented<OpenPagePolicy>
+              label={t('settings.openPage.title')}
+              value={openPage}
+              onChange={(page) => { setOpenPage(page); writeOpenPagePolicy(page); }}
+              options={[
+                { value: 'last', label: t('settings.openPage.last') },
+                { value: 'edit', label: t('settings.openPage.edit') },
+                { value: 'canvas', label: t('settings.openPage.canvas') },
+              ]}
+            />
+          )}
+        />
+      </SettingsGroup>
       <CurveColorsGroup />
       <StorageGroup />
+      {/* 程序化影片的渲染运行时（Bloodshot）：扫过库的机器自动接上，新机器可以在这里手选 */}
+      <BloodshotGroup />
       {studioHost?.update?.onState ? <AppAboutGroup onSection={onSection} /> : <AboutGroup onSection={onSection} />}
     </SettingsPage>
   );
