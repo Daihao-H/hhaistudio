@@ -222,20 +222,33 @@ function layout() {
   for (const v of views.values()) v.setBounds({ x: 0, y: 0, width, height });
 }
 
-/** 首屏的合成面有时不显示（页里已画好、窗口全黑，动一下尺寸才出来）：推一帧，必要时把视图按 1 px 差重排一次。 */
-let surfaceNudged = false;
+/**
+ * 首屏的合成面有时不显示（页里已画好、窗口全黑，动一下尺寸才出来）：推一帧，必要时把视图按 1 px 差重排一次。
+ *
+ * 只在 120 ms 推一次是不够的：页面真画出首帧常常晚于它（React 挂载 + 一屏请求），那时推的是空面，
+ * 之后就一直黑着，直到用户点一下窗口才重合成。所以按「早、中、晚」各推一次，且**每个视图各自计数**——
+ * 原先是全局一个布尔，A 视图推过之后 B 视图的首屏就再没机会推了。
+ */
+const surfaceNudges = new WeakMap();
+const NUDGE_AT = [60, 400, 1200];
 function nudgeSurface(view) {
   if (!view || view.webContents.isDestroyed()) return;
+  const done = surfaceNudges.get(view) ?? 0;
+  if (done >= NUDGE_AT.length) { view.webContents.invalidate(); return; }
+  surfaceNudges.set(view, done + 1);
+  view.webContents.invalidate();
   setTimeout(() => {
     if (!win || quitting || view.webContents.isDestroyed()) return;
-    if (!surfaceNudged) {
-      surfaceNudged = true;
-      const box = view.getBounds();
-      view.setBounds({ ...box, width: Math.max(1, box.width - 1) });
-    }
+    const box = view.getBounds();
+    view.setBounds({ ...box, width: Math.max(1, box.width - 1) });
     view.webContents.invalidate();
-    layout();
-  }, 120).unref?.();
+    /* 还原放到下一拍：同一拍内改回原宽，合成器会把两次合并掉，等于没动过尺寸 */
+    setTimeout(() => {
+      if (!win || quitting || view.webContents.isDestroyed()) return;
+      layout();
+      view.webContents.invalidate();
+    }, 24).unref?.();
+  }, NUDGE_AT[done]).unref?.();
 }
 
 let frameResize = null;
