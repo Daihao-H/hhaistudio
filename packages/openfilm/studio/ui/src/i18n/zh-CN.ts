@@ -2919,6 +2919,7 @@ export const zhCN: Words = {
     emptyStudio: '把素材拖到这里开始制作影片，或让智能体帮你做一部。',
     zoomIn: '放大',
     zoomOut: '缩小',
+    zoomFit: '整片入画',
     zoom: '缩放',
     snap: '吸附',
     snapOn: '开：拖动时吸附到片段边缘、播放头和标记',

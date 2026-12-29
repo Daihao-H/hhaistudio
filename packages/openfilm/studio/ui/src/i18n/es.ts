@@ -2648,6 +2648,7 @@ export const es: Words = {
     emptyStudio: 'Arrastra recursos aquí para empezar tu película, o pide a tu agente que haga una.',
     zoomIn: 'Acercar',
     zoomOut: 'Alejar',
+    zoomFit: 'Ver toda la película',
     zoom: 'Zoom',
     snap: 'Ajuste',
     snapOn: 'Activado: se ajusta a los bordes de los clips, al cabezal y a los marcadores',

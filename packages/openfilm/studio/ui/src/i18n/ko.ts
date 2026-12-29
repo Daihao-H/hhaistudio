@@ -2645,6 +2645,7 @@ export const ko: Words = {
     emptyStudio: '에셋을 여기로 끌어와 영상을 시작하거나, 에이전트에게 만들어 달라고 요청하세요.',
     zoomIn: '확대',
     zoomOut: '축소',
+    zoomFit: '영상 전체 보기',
     zoom: '확대/축소',
     snap: '스냅',
     snapOn: '켬: 클립 가장자리, 재생 헤드, 마커에 스냅합니다',

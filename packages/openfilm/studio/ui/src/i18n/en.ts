@@ -2918,6 +2918,7 @@ export const en = {
     emptyStudio: 'Drag assets here to start your film, or ask your agent to make one.',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
+    zoomFit: 'Fit the whole film',
     zoom: 'Zoom',
     snap: 'Snap',
     snapOn: 'On: drags snap to clip edges, the playhead and markers',

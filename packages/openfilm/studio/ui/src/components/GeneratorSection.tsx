@@ -22,7 +22,7 @@ import { api, type BloodFilm, type BloodFilmParam, type BloodGeneratorRecord } f
 import { BLOOD_QUALITIES, BLOOD_SIZE, DEFAULT_BLOOD_FILM, DEFAULT_BLOOD_QUALITY, type BloodQuality } from '@/lib/canvas';
 import { runBloodshot } from '@/lib/canvas-tool';
 import { filmName, filmParamHint } from '@/lib/blood-names';
-import { FIELD, Section, Segmented, SelectField, SliderField } from './inspector-fields';
+import { FIELD, FIELD_FIXED, Section, Segmented, SelectField, SliderField } from './inspector-fields';
 import { Tooltip } from './Tooltip';
 
 export function GeneratorSection({ projectId, picked, onMade }: {
@@ -65,12 +65,17 @@ export function GeneratorSection({ projectId, picked, onMade }: {
     setValues({ ...(record.params ?? {}) });
   }, [minePath, records]);
 
+  /* 只问装着的片：工程里记着的旧生成器（换机器/没装运行时）会指向一个不存在的 id，问下去只会是一条 404 */
   React.useEffect(() => {
     let live = true;
     setParams(null);
+    if (!(films ?? []).some((one) => one.id === film)) {
+      setParams([]);
+      return () => { live = false; };
+    }
     void api.bloodshotParams(film).then((found) => { if (live) setParams(found.params); }, () => { if (live) setParams([]); });
     return () => { live = false; };
-  }, [film]);
+  }, [film, films]);
 
   const valueOf = (p: BloodFilmParam) => values[p.name] ?? (Number.isFinite(p.default) ? p.default : p.value);
   const shape = BLOOD_SIZE[quality];
@@ -159,7 +164,7 @@ export function GeneratorSection({ projectId, picked, onMade }: {
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-[11px] leading-snug text-[var(--text-muted)]">{t('canvas.tool.bloodNoRuntime')}</p>
           <button type="button" disabled={picking} onClick={() => { void pickRuntime(); }}
-            className={`${FIELD} w-auto justify-center px-2 text-[11px] disabled:opacity-60`}>
+            className={`${FIELD} justify-center px-2 text-[11px] disabled:opacity-60`}>
             {t('canvas.tool.bloodPick')}
           </button>
         </div>
@@ -178,13 +183,13 @@ export function GeneratorSection({ projectId, picked, onMade }: {
         </button>
         {busy ? (
           <button type="button" onClick={stop} aria-label={t('inspector.generator.stop')} title={t('inspector.generator.stop')}
-            className={`${FIELD} w-8 shrink-0 justify-center`}>
+            className={`${FIELD_FIXED} w-8 shrink-0 justify-center`}>
             <Square size={11} fill="currentColor" />
           </button>
         ) : (
           <Tooltip label={t('inspector.generator.reset')} side="bottom">
             <button type="button" onClick={() => setValues({})} aria-label={t('inspector.generator.reset')}
-              className={`${FIELD} w-8 shrink-0 justify-center`}>
+              className={`${FIELD_FIXED} w-8 shrink-0 justify-center`}>
               <RotateCcw size={12} />
             </button>
           </Tooltip>

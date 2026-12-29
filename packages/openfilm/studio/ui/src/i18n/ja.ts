@@ -2648,6 +2648,7 @@ export const ja: Words = {
     emptyStudio: '素材をここにドラッグして映像を作り始めるか、エージェントに作成を頼んでください。',
     zoomIn: 'ズームイン',
     zoomOut: 'ズームアウト',
+    zoomFit: '作品全体を表示',
     zoom: 'ズーム',
     snap: 'スナップ',
     snapOn: 'オン：クリップの端、再生ヘッド、マーカーにスナップします',

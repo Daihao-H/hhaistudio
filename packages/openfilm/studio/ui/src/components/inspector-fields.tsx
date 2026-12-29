@@ -27,8 +27,16 @@ import { InspectorEditable, InspectorWorkspaceContext, requestInspectorSection }
 
 /* ───────────────────────────── skin ───────────────────────────── */
 
-/** A field: light fill, no border; a thin edge on hover, the accent ring on focus. */
-export const FIELD = 'group/field @container relative flex h-[26px] min-w-0 w-full items-center overflow-hidden rounded-[6px] bg-[var(--bg-field)] ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] hover:ring-[var(--border)] focus-within:bg-[var(--bg-panel)] focus-within:ring-[1.5px] focus-within:ring-[var(--accent)]';
+/**
+ * A field: light fill, no border; a thin edge on hover, the accent ring on focus.
+ * `w-full` lives on `FIELD` only — in a `grid-cols-[1fr_auto]` row a 100%-wide
+ * child contributes nothing to intrinsic sizing, so an icon button that asked
+ * for `w-8` still collapsed to 0 and became invisible-but-focusable. Fixed-size
+ * fields must use `FIELD_FIXED` instead.
+ */
+export const FIELD_BASE = 'group/field @container relative flex h-[26px] min-w-0 items-center overflow-hidden rounded-[6px] bg-[var(--bg-field)] ring-1 ring-inset ring-transparent transition-[box-shadow,background-color] hover:ring-[var(--border)] focus-within:bg-[var(--bg-panel)] focus-within:ring-[1.5px] focus-within:ring-[var(--accent)]';
+export const FIELD = `${FIELD_BASE} w-full`;
+export const FIELD_FIXED = FIELD_BASE;
 export const INPUT = 'h-[26px] min-w-0 flex-1 border-0 bg-transparent pr-2 text-[11px] text-[var(--text)] outline-none tabular-nums placeholder:text-[var(--text-faint)]';
 const PREFIX = 'flex h-[26px] w-[22px] shrink-0 select-none items-center justify-center text-[11px] text-[var(--text-faint)]';
 /** A one-icon button in a header or beside a section title. */
