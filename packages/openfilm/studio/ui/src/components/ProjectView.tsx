@@ -10,6 +10,8 @@ import * as React from 'react';
 import { afterPaintIdle } from '@/lib/after-paint-idle';
 import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
+/* 动效页：BAE（betterAfterEffects，Apache-2.0）挂在我们主窗口的一块里，页面只留那块空洞与它周围的按钮 */
+import { MotionView, MOTION_PREWARM_KEY } from './motion/MotionView';
 import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, Music2, ScanLine, Scissors, Search, Settings2, Sparkles, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
@@ -24,7 +26,8 @@ import { usePreviewRenders } from '@/editor/use-preview-renders';
 import { filmShape, type MediaFacts } from '@/lib/film-shape';
 import { changesPicture } from '@/lib/picture-files';
 import { SPEED_MAX } from '@/lib/playback-speed';
-import { replaceClip, type ReplaceFamily } from '@/lib/clip-replace';
+import { familyOfClip, replaceClip, type ReplaceFamily } from '@/lib/clip-replace';
+import { clearOfClips } from '@/lib/blood-drop';
 import { fillFor, filmLength, filmTemplate, isSlotSrc, markedClips, placeFrame, retimedTemplate, templateFolderOf, templateMark, templateMarks, templateOf, templateOfFolder, withPlaceFrame } from '@/lib/template-instance';
 import { keepTemplateFilm, TemplateFilmSection, TemplateSection, type TemplateHost } from '@/components/TemplateSection';
 import { cutMovesOn, headStyle, joinedStyle, presetsOn, restStyle, takesMotion, withCutMove, type Preset, type PresetSlot } from '@/lib/clip-presets';
@@ -138,6 +141,7 @@ import { askSettingsCard, useSettings } from './settings/use-settings';
 import { DesktopDialog } from './DesktopDialog';
 import type { ContextMenuEntry } from './ContextMenu';
 import { readCanvasDoc, type CanvasDoc } from '../lib/canvas';
+import { isPartFilm } from '../lib/part-film';
 import { HOST_PANEL_WIDTH, studioHost, useHostPanel, type HostPanel, type HostStageDockState, type HostStageRect, type StageBox, type StudioCommand, type StudioRef } from '../lib/host';
 import { clipRef, fileRef, layerRef, markRange, momentRef, rangeRef, regionRef, stillUrl, subtitleRef, trackRef, type ClipFrameSource, type FilmRange } from '@/lib/studio-refs';
 import { boxNow, chatPointOf, draftBoxesAt, draftMarksOf, sameClip, NO_DRAFT, type DraftMarks, type PictureMarks } from '@/lib/chat-marks';
@@ -180,6 +184,8 @@ import { createAuditionSource, type PreviewTarget } from '@/lib/audition-source'
 import { SourcePreview } from './SourcePreview';
 import { ResourceInspector } from './ResourceInspector';
 import { FilmInspector } from './FilmInspector';
+import { GeneratorSection } from './GeneratorSection';
+import { requestInspectorSection } from './InspectorWorkspace';
 import { Timeline, timelineFitHeight, type TimelineCommands, type TimelineHistory } from './Timeline';
 import { SmartCutPanel, type SmartCutClip } from './ai/SmartCutPanel';
 import { useEditorTools, type MusicWorkbenchAsk, type VideoCutoutAsk } from './use-editor-tools';
@@ -624,8 +630,81 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   React.useEffect(() => () => setCaptionSelection(null), [projectId]);
   /* the page over the panes, or the edit: by project, as left (the old canvas flag is its first answer) */
   const layoutEditingRef = React.useRef(false);
-  const [workspacePage, setWorkspacePageState] = React.useState<WorkspacePage>(() => 'canvas');
+  /* 打开工程落回这个工程上次待的那一页（画布只是其中一页；新工程默认主编辑页）。
+     写死 'canvas' 会让每个工程一打开就压在画布上、时间轴整块 hidden+inert —— 既不是用户要的入口，
+     也让所有要点时间轴的界面测试点不到东西（1.1.48 后 organize 用例一直 timeout 的根因）。 */
+  const [workspacePage, setWorkspacePageState] = React.useState<WorkspacePage>(() => readWorkspacePage(projectId));
   const canvasOpen = workspacePage === 'canvas';
+  /**
+   * 动效（BAE）：和画布一样是压在剪辑页上面的一页 —— 只是里面那块是 BAE 的原生窗口（进程外真内嵌，
+   * src/bae.mjs），不是 React 画的。它不占 workspacePage：BAE 是一份自己的工程，和剪辑页无关，
+   * 记进布局/页面会把它和 .hgc 的页面混在一起。
+   *
+   * 但「怎么切」和画布是同一套：开过就留着（motionKept，组件不卸载，BAE 只挂一次），
+   * 离开只切显隐（BAE 那边是 deactivate/activate），所以来回是瞬时的。
+   */
+  const [motionOpen, setMotionOpen] = React.useState(false);
+  const [motionKept, setMotionKept] = React.useState(false);
+  React.useEffect(() => { if (motionOpen) setMotionKept(true); }, [motionOpen]);
+  /* 这一页现在对着工程里的哪一条动效（.film/motion/<id>）：时间轴上双击一条动效片段就落在这里，
+     空着是原来那种「随便开一份 BAE 工程」；换工程就清掉，免得对着别的工程的动效 */
+  const [motionId, setMotionId] = React.useState<string | null>(null);
+  React.useEffect(() => { setMotionId(null); }, [projectId]);
+  const openMotion = React.useCallback((open: boolean) => {
+    if (layoutEditingRef.current) return;
+    if (!open) { setMotionOpen(false); return; }
+    /* 动效和画布占同一块地方：从画布过来时先回到主编辑页（画布收起来），和「返回主界面」走同一条记录 */
+    if (workspacePage === 'canvas') {
+      const back = lastEditorPage.current !== 'canvas' ? lastEditorPage.current : 'edit';
+      lastEditorPage.current = back;
+      setWorkspacePageState(back);
+      writeWorkspacePage(projectId, back);
+      try { localStorage.setItem(`${CANVAS_KEY}:${projectId}`, '0'); } catch { /* for this launch only */ }
+    }
+    pauseRef.current();
+    setMotionOpen(true);
+  }, [workspacePage, projectId]);
+  /* 哪条动效是一眼看得出来的：渲染结果固定叫 assets/motion/<id>.mp4（动效页写的就是这个名字），
+     所以时间轴上一条普通视频片段就代表一条动效，不需要新造片段类型；双击它就进动效页编辑那一条。 */
+  const motionOfSrc = (src?: string) => {
+    const match = /(?:^|\/)assets\/motion\/([a-z0-9]{1,32})\.(?:mp4|mov|webm|m4v)$/i.exec(src ?? '');
+    return match ? match[1]!.toLowerCase() : null;
+  };
+  const enterMotion = React.useCallback((id: string) => {
+    setMotionId(id);
+    openMotion(true);
+  }, [openMotion]);
+
+  /* 动效引擎后台预热：工程打开、界面画完、闲下来十几秒后把 BAE 拉起来 —— 只起进程不挂窗口。
+     这样第一次点「动效」也省掉它自己的启动那几秒（实测冷启 9~14 s）；显存紧的机器在动效页的 AI 面板里可以关掉。 */
+  const motionWarmRef = React.useRef(false);
+  React.useEffect(() => {
+    if (motionWarmRef.current || !projectId) return undefined;
+    let want = true;
+    try { want = localStorage.getItem(MOTION_PREWARM_KEY) !== '0'; } catch { /* 默认开 */ }
+    if (!want) return undefined;
+    const bridge = (window as unknown as { openfilmNative?: { bae?: { prewarm?: () => Promise<unknown> } } }).openfilmNative?.bae;
+    if (!bridge?.prewarm) return undefined;
+    let live = true;
+    let armed = false;
+    let cancel = () => {};
+    /* 窗口被别的窗口盖住/最小化时 Chromium 会报 hidden：那一刻不热，但要等它露出来再热 ——
+       只判一次的话（1.1.45 实测）预热就永远不触发 */
+    const warm = () => {
+      if (!armed || !live) return;
+      cancel();
+      if (document.hidden) return;
+      cancel = afterPaintIdle(() => {
+        if (!live) return;
+        motionWarmRef.current = true;
+        void bridge.prewarm?.().catch(() => {});
+      });
+    };
+    /* 不抢开工程那几秒的力气：等界面稳定再热 */
+    const timer = window.setTimeout(() => { armed = true; warm(); }, 12000);
+    document.addEventListener('visibilitychange', warm);
+    return () => { live = false; window.clearTimeout(timer); cancel(); document.removeEventListener('visibilitychange', warm); };
+  }, [projectId]);
   /** the last edit-family page (Edit, Media, Composite, Color, Audio, Deliver): the Canvas returns to it */
   const lastEditorPage = React.useRef<WorkspacePage>('edit');
   /**
@@ -646,6 +725,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
       pauseRef.current();
       if (workspacePage !== 'canvas') lastEditorPage.current = workspacePage;
     } else lastEditorPage.current = next;
+    /* 任何页的切换（快捷键、菜单、别的入口）都把动效页让出来：两页不叠加（1.1.44 切页错乱的根因之一） */
+    setMotionOpen(false);
     setWorkspacePageState(next);
     writeWorkspacePage(projectId, next);
     try { localStorage.setItem(`${CANVAS_KEY}:${projectId}`, next === 'canvas' ? '1' : '0'); } catch { /* for this launch only */ }
@@ -688,8 +769,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   /* the page the project was left on, when another project opens */
   React.useEffect(() => {
     if (CANVAS_HIDDEN) return;
-    const page: WorkspacePage = 'canvas';
-    lastEditorPage.current = 'edit';
+    /* 每个工程回到它自己上次那一页（没记过就是主编辑页）；不再一律压到画布上 */
+    const page: WorkspacePage = readWorkspacePage(projectId);
+    lastEditorPage.current = page === 'canvas' ? 'edit' : page;
     setWorkspacePageState(page);
   }, [projectId]);
   /* the canvas node a chat's reference asked to be shown (`n`: each time again) */
@@ -697,6 +779,12 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   /** a board to lay down on the canvas (an example's, copied in) */
   const [canvasAddFiles, setCanvasAddFiles] = React.useState<{ paths: string[]; n: number } | null>(null);
   const [canvasInsert, setCanvasInsert] = React.useState<{ doc: CanvasDoc; n: number } | null>(null);
+  /* 添加 › 程序化影片：不另开一套入口，落到画布板上的同一个节点（决策 3：画布「+」为主，菜单为辅） */
+  const [canvasSpawn, setCanvasSpawn] = React.useState<{ kind: 'blood'; n: number } | null>(null);
+  const addBloodFilmNow = React.useCallback(() => {
+    showPage('canvas');
+    setCanvasSpawn({ kind: 'blood', n: Date.now() });
+  }, [showPage]);
   /* what an agent lays out on the canvas (`openfilm canvas apply`) is shown: the canvas opens on it */
   React.useEffect(() => projectEvents(projectId, (event) => { if (!CANVAS_HIDDEN && event.type === 'canvas') setCanvasOpen(true); }), [projectId, setCanvasOpen]);
   /* warmed in place, then kept hidden under the edit: opening it never reloads or refits the same board */
@@ -2164,12 +2252,21 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
       return e instanceof Error ? e.message : String(e);
     }
   }, [edit, projectId]);
-  /* a compound clip double-clicked: its film opened as a project of its own, which leads back here */
+  /* a compound clip double-clicked: its film opened as a project of its own, which leads back here. A compound inside
+     one (its film named `../../parts/<name>/film.html` from this part) is the project's around it: opened there */
   const enterCompound = React.useCallback((block: TimelineBlock) => {
     const folder = compoundFolder(block.src);
-    if (!folder) return;
-    void api.openPartFilm(projectId, folder).then(({ project }) => onProject(project.id), (e) => toast.showError(e instanceof Error ? e.message : String(e)));
-  }, [projectId, onProject, toast]);
+    if (folder) {
+      void api.openPartFilm(projectId, folder).then(({ project }) => onProject(project.id), (e) => toast.showError(e instanceof Error ? e.message : String(e)));
+      return;
+    }
+    const outer = loaded?.outer;
+    const part = loaded?.project?.name;
+    if (!outer || !part || !block.src) return;
+    const inner = compoundFolder(srcOutOf(block.src.split('#')[0]!, `${PARTS}/${part}`));
+    if (!inner) return;
+    void api.openPartFilm(outer.id, inner).then(({ project }) => onProject(project.id), (e) => toast.showError(e instanceof Error ? e.message : String(e)));
+  }, [projectId, onProject, toast, loaded]);
   const [clipboard, setClipboard] = React.useState<readonly TimelineClipboardItem[]>([]);
   /* layers copied (lib/layer-clipboard): kept in the browser, so another window or project pastes them too; the
      timeline's clipboard and this one are emptied by a copy to the other, so a paste pastes what was copied last */
@@ -2822,6 +2919,82 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const addFromCanvas = React.useCallback(async (file: WorkspaceResource) => {
     if (await addMedia(file)) toast.show(t('canvas.added'));
   }, [addMedia, t, toast]);
+  /*
+   * 检查器「生成」渲好的一条程序化影片（Bloodshot）：按播放头落到时间轴，和素材面板拖进来同一条通道。
+   * 服务端已把它写进工程 `assets/blood/`，这里只补上素材对象要的几个字段（时长由落轨时按文件探测）。
+   */
+  /* 渲好的一条落轨后要把它选中：src 先记在这里，等轨道刷新真的带出这条片段再选（片段 id 是 film 加载后
+     才有的，落轨那一拍读不到）。检查器同一处就变成「这条片段」，参数调回来、按钮变「按这些参数重渲」。 */
+  const bloodSelectSrc = React.useRef<string | null>(null);
+  const selectBloodMade = React.useCallback(() => {
+    const want = bloodSelectSrc.current;
+    if (!want) return;
+    const block = blocksRef.current.find((one) => one.src === want);
+    if (!block) return;
+    bloodSelectSrc.current = null;
+    setSelectedKeys([block.clipId ?? block.id]);
+    /* 并且把检查器切到「生成」那一类：刚渲完的人下一步就是调参重渲（达芬奇/PR 选中生成器片段也是直接给参数页） */
+    window.setTimeout(() => requestInspectorSection('generator'), 80);
+  }, []);
+  /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  React.useEffect(selectBloodMade, [timelineTracks]);
+  /*
+   * 检查器「生成」渲好的一条程序化影片（Bloodshot），两条落法（2026-12-29 定）：
+   *
+   *   A · 检查器正对着一条生成器片段（`replace`）：**把这一条的成片换掉** —— clip-replace 的替换只动 `src`
+   *       和 `time`，id、位置、淡化、效果、关键帧全留着，片段还是那一条，时间轴上不多东西、也不会同轨重叠
+   *       触发自动交叉淡化（实测就是那次「两个素材叠在一起出现交叉」）。旧 mp4 交给服务端 discard 清掉。
+   *       一个片子带声音时，Studio 会为它分出一条 `data-link` 到同一条的音频片段：**同一个文件的片段要一起换**，
+   *       不然画换了声音还是上一版（实测：只换视频那条，A1 仍指旧 mp4，旧文件也因此删不掉）。
+   *   B · 没有可替换的（第一次渲、或手上选中的是别的素材）：作为新素材落到播放头 —— 但先挪到那一刻已经
+   *       占着的视频片段之外（lib/blood-drop），同样是免得重叠。
+   */
+  const addBloodMade = React.useCallback(async (path: string, replace?: string | null) => {
+    if (replace) {
+      /* 按文件比，不按整串 src 比：裁剪过的片段 src 尾上带 `#t=…`，整串比会漏 */
+      const target = replace.split('#')[0];
+      const group = blocksRef.current.filter((one) => one.clipId && one.src && one.src.split('#')[0] === target);
+      const edits: PropEdit[] = [];
+      for (const one of group) {
+        const clip = filmClipOf(one.clipId as string);
+        if (!clip) continue;
+        const durMs = Math.round(one.endMs - one.startMs);
+        const plan = replaceClip(clip, durMs, { path, kind: 'video' });
+        if ('error' in plan) continue;
+        /* 音频片段本来取的就是这个文件的音轨：只换 src 与区间，别给它补 `sound`（那是给静音视频用的） */
+        const sound = familyOfClip(clip) === 'sound';
+        for (const edit of plan.edits) {
+          if (sound && edit.prop === 'sound') continue;
+          edits.push({ clip: clip.id, prop: edit.prop, value: edit.value });
+        }
+      }
+      if (edits.length) {
+        const failed = await edit([{ op: 'props', edits }], 'history.stepBloodReplace');
+        if (!failed) {
+          /* 旧的那份：参数记录删掉，工程里没有别的片段还引用它时连文件一起删（服务端看 film.html 决定） */
+          void api.bloodshotDiscard(projectId, replace.split('#')[0]).catch(() => undefined);
+          toast.show(t('inspector.generator.replaced'));
+          bloodSelectSrc.current = path;
+          selectBloodMade();
+          window.setTimeout(selectBloodMade, 400);
+          return;
+        }
+      }
+    }
+    const file = { path, name: path.split('/').pop() ?? path, dir: 'assets/blood', size: 0, kind: 'video' as const, mtimeMs: 0 };
+    const wanted = snapToFrame(timeRef.current);
+    const spans = blocksRef.current
+      .filter((one) => (one.kind === 'video' || one.kind === 'mg') && !one.noLength)
+      .map((one) => ({ startMs: Math.round(one.startMs), endMs: Math.round(one.endMs) }));
+    const at = clearOfClips(spans, wanted);
+    if (!(await addMedia(file, at === wanted ? { atPlayhead: true } : { atMs: at }))) return;
+    toast.show(t('inspector.generator.done'));
+    bloodSelectSrc.current = path;
+    selectBloodMade();
+    window.setTimeout(selectBloodMade, 400);
+  }, [addMedia, edit, filmClipOf, projectId, selectBloodMade, t, toast]);
+  /* 检查器「生成」：选中一条片段时，把它的 src 交给面板，好把渲它时的模板与参数调回来 */
+  const bloodPicked = React.useMemo(() => selectedClips.find((one) => one.kind === 'video' && one.src)?.src ?? null, [selectedClips]);
   /*
    * A thing of Saved put on the timeline without a drag (its "+", Enter, the source viewer's `,` and `.`): brought into
    * the project first, then as a file of the project goes (`how`), or a clip as it was saved, at the playhead on the
@@ -5445,7 +5618,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const timelineMenuExtra = React.useCallback((blocks: readonly TimelineBlock[], clicked?: TimelineBlock, extra: readonly ContextMenuEntry[] = []) => {
     if (!blocks.length) return [];
     const lead = referEntry(() => blocks.map(refOfBlock));
-    if (clicked && compoundFolder(clicked.src)) {
+    if (clicked && isPartFilm(clicked.src)) {
       lead.push({ id: 'enter-compound', label: t('timeline.menuEnterCompound'), icon: <FolderOpen size={14} />, onSelect: () => enterCompound(clicked) });
     }
     const sound = clicked && SOUND_KINDS.has(clicked.kind) ? clicked
@@ -5765,7 +5938,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     const paths = new Set([...rawListing.files.map((f) => f.path), ...rawListing.pages.map((p) => p.path)]);
     let awaiting = false;
     for (const b of blocksRef.current) {
-      if (!b.src || !(b.src.startsWith('assets/') || /\.html?$/i.test(b.src))) continue;
+      /* a compound clip's film is the editor's own, in parts/ (isPartFilm): inside a compound another compound's film
+         is named `../../parts/<name>/film.html`, which this part's listing leaves out yet holds (server.mjs filesFrom) */
+      if (!b.src || isPartFilm(b.src) || !(b.src.startsWith('assets/') || /\.html?$/i.test(b.src))) continue;
       if (paths.has(b.src)) { firstMissedIn.current.delete(b.src); continue; }
       const since = firstMissedIn.current.get(b.src);
       if (!since) firstMissedIn.current.set(b.src, rawListing);
@@ -6013,11 +6188,65 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   /** A file just imported, as the media pane would hand it to a drop: its kind from its name, its length and size probed. */
   const resourceOf = React.useCallback(async (path: string): Promise<ResourceDragItem> => {
     const kind = resourceKindOf(path);
-    const base: ResourceDragItem = { path, name: path.slice(path.lastIndexOf('/') + 1), kind, dir: '', size: 0, mtimeMs: 0 };
+    /* 路径两边的分隔符都要认：Windows 路径只按 '/' 切会把整条路径当成名字（片段标签显示一长串） */
+    const base: ResourceDragItem = { path, name: path.split(/[\\/]/).filter(Boolean).pop() ?? path, kind, dir: '', size: 0, mtimeMs: 0 };
     if (kind !== 'video' && kind !== 'image' && kind !== 'audio') return base;
     const probe = await fetch(`${projectApi}/media?what=probe&path=${encodeURIComponent(path)}`).then((r) => (r.ok ? r.json() : null), () => null);
     return { ...base, ...factsOfProbe(probe) };
   }, [projectApi]);
+  /**
+   * 动效（BAE）渲出来的成片/序列进这个工程：先整份拷进 assets（onBring，和拖进来一样按副本落），
+   * 再按它的真实长度当成素材落到时间轴上（addMedia，和画布「送进时间轴」同一个落点），返回落上的条数。
+   */
+  const placeMotionRender = React.useCallback(async (paths: string[]) => {
+    if (!paths.length) return 0;
+    const landed = await onBring(paths, 'assets', 'copy');
+    let placed = 0;
+    for (const one of landed) {
+      // eslint-disable-next-line no-await-in-loop
+      const resource = await resourceOf(one);
+      // eslint-disable-next-line no-await-in-loop
+      /* follow：落到尾巴上以后把播放头带过去，回剪辑页能直接看到这一条（不然它落在视口右侧外面） */
+      if (await addMedia(resource as unknown as WorkspaceResource, { follow: true })) placed += 1;
+    }
+    return placed;
+  }, [onBring, resourceOf, addMedia]);
+  /**
+   * 同步（B）：动效页重渲出来的那一份「固定文件名」的 mp4，接进工程。
+   * 和导入不同，这里是**链接**（assets 里一条指向那个 mp4 的 link）：同一条素材下次重渲还是这个路径，
+   * 已落过的那条时间轴素材就别再加一条，只把播放器里那份换掉 —— AAE 改完回 PR 就是「那条素材自己变新了」。
+   * 返回新建的条数（0 = 只刷新了已经有的）。
+   */
+  const syncMotionRender = React.useCallback(async (paths: string[]) => {
+    if (!paths.length) return 0;
+    const landed = await onBring(paths, 'assets', 'link');
+    let added = 0;
+    for (const one of landed) {
+      const used = blocksRef.current.some((block) => block.src && srcHitsAsset(block.src, one));
+      if (used) continue;
+      // eslint-disable-next-line no-await-in-loop
+      const resource = await resourceOf(one);
+      // eslint-disable-next-line no-await-in-loop
+      if (await addMedia(resource as unknown as WorkspaceResource, { follow: true })) added += 1;
+    }
+    /* 内容换了，播放器里那份要重读（同一路径、新字节） */
+    preview.current?.reload?.();
+    return added;
+  }, [onBring, resourceOf, addMedia]);
+  /**
+   * 动效页属于一条动效时，它的成片本来就被主进程写进工程自己的 `assets/motion/<id>.mp4`，
+   * 这里只把这一条放进时间轴：已经落过的那条就只让播放器重读（路径没变、字节换新，和 PR/AE 的链接一样）。
+   * 返回新落上的条数（0 = 只刷新了已有的）。
+   */
+  const placeMotionClip = React.useCallback(async (id: string) => {
+    const src = `assets/motion/${id}.mp4`;
+    if (blocksRef.current.some((block) => block.src && srcHitsAsset(block.src, src))) {
+      preview.current?.reload?.();
+      return 0;
+    }
+    const resource = await resourceOf(src);
+    return (await addMedia(resource as unknown as WorkspaceResource, { follow: true })) ? 1 : 0;
+  }, [resourceOf, addMedia]);
   /**
    * Import `files`, then insert them as `where` says (worked out from their real lengths), making room for them where
    * they land on a track with an edit mode: one step to undo.
@@ -6945,6 +7174,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
           { id: 'import-media', label: t('menuBar.importMedia'), shortcut: 'Ctrl+I', run: importMediaNow },
           { id: 'import-folder', label: t('menuBar.importFolder'), run: importFolderNow },
           { separator: true, id: 'add-1' },
+          { id: 'add-blood', label: t('menuBar.addBlood'), run: addBloodFilmNow },
+          { separator: true, id: 'add-2' },
           { id: 'add-marker', label: t('menuBar.addMarker'), disabled: !(totalMs > 0), run: addMarkerNow },
         ],
       },
@@ -7024,7 +7255,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
         ],
       },
     ];
-  }, [addMarkerNow, askPasteAttrs, checkForUpdates, clipboard.length, copiedAttrs, copyAttrs, copyClipsNow, cutClips,
+  }, [addBloodFilmNow, addMarkerNow, askPasteAttrs, checkForUpdates, clipboard.length, copiedAttrs, copyAttrs, copyClipsNow, cutClips,
     editPrefs.inspector, editPrefs.mixer, editPrefs.scopes, editPrefs.timeline, flipSwitch, fullscreen, importFolderNow,
     documentHost,
     importMediaNow, libraryOpen, newProjectFromMenu, onLeave, openExportCenter, openHistory, pasteClipsNow,
@@ -7122,23 +7353,50 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               </>)}
               <ExportTray ref={exportTrayRef} projectId={projectId} onError={toast.showError} />
               {/* Canvas and editor switch only through the single arrow buttons below: no duplicate Canvas pill
-                  tab next to them. On the canvas we show 返回主界面; elsewhere 画布 goes back to it. */}
+                  tab next to them. 三个入口一份逻辑：主界面给「← 画布」「← 动效」，画布页给「← 动效」「返回主界面」，
+                  动效页给「← 画布」「返回主界面」—— 两页直接互跳，不用先回主界面（1.1.44 只能单向进出）。 */}
               {!CANVAS_HIDDEN && !satellitePanel ? (
                 <>
-                  {workspacePage === 'canvas' ? (
-                    <button type="button" data-back-home
-                      title="返回主界面" aria-label="返回主界面"
-                      onClick={() => showPage(lastEditorPage.current !== 'canvas' ? lastEditorPage.current : 'edit')}
-                      className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                      <ArrowLeft size={14} />返回主界面
-                    </button>
+                  {workspacePage === 'canvas' || motionOpen ? (
+                    <>
+                      {motionOpen ? (
+                        <button type="button" data-canvas-back
+                          title={t('workspacePages.canvas')} aria-label={t('workspacePages.canvas')}
+                          onClick={() => showPage('canvas')}
+                          className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                          <ArrowLeft size={14} />{t('workspacePages.canvas')}
+                        </button>
+                      ) : (
+                        <button type="button" data-motion-back
+                          title={t('motion.entry')} aria-label={t('motion.entry')}
+                          onClick={() => openMotion(true)}
+                          className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                          <ArrowLeft size={14} />{t('motion.entry')}
+                        </button>
+                      )}
+                      <button type="button" data-back-home
+                        title="返回主界面" aria-label="返回主界面"
+                        onClick={() => { if (motionOpen) openMotion(false); else showPage(lastEditorPage.current !== 'canvas' ? lastEditorPage.current : 'edit'); }}
+                        className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                        <ArrowLeft size={14} />返回主界面
+                      </button>
+                    </>
                   ) : (
-                    <button type="button" data-canvas-back
-                      title={t('workspacePages.canvas')} aria-label={t('workspacePages.canvas')}
-                      onClick={() => showPage('canvas')}
-                      className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                      <ArrowLeft size={14} />{t('workspacePages.canvas')}
-                    </button>
+                    <>
+                      <button type="button" data-canvas-back
+                        title={t('workspacePages.canvas')} aria-label={t('workspacePages.canvas')}
+                        onClick={() => showPage('canvas')}
+                        className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                        <ArrowLeft size={14} />{t('workspacePages.canvas')}
+                      </button>
+                      {/* 动效：和「← 画布」并排的第二个入口（BAE 那一页，源生窗口挂在我们窗口里） */}
+                      <button type="button" data-motion-back
+                        title={t('motion.entry')} aria-label={t('motion.entry')}
+                        onClick={() => openMotion(true)}
+                        className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                        <ArrowLeft size={14} />{t('motion.entry')}
+                      </button>
+                    </>
                   )}
                 </>
               ) : null}
@@ -7176,8 +7434,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
 
           {/* the panes, edge to edge on the board of lines (--dock-line): a line under the top bar, and one beside the
               app's own panel (lib/host.ts `panel`), which sits left of this, under the top bar: room left for it */}
-          <section ref={dockColRef} inert={canvasOpen} aria-hidden={canvasOpen} className="relative flex min-h-0 min-w-0 flex-col bg-[var(--dock-line)]"
-            style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(canvasOpen ? { visibility: 'hidden', opacity: 0 } : null) }}>
+          <section ref={dockColRef} inert={canvasOpen || motionOpen} aria-hidden={canvasOpen || motionOpen} className="relative flex min-h-0 min-w-0 flex-col bg-[var(--dock-line)]"
+            style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(canvasOpen || motionOpen ? { visibility: 'hidden', opacity: 0 } : null) }}>
             {viewerDetach ? (
               <div aria-hidden className="pointer-events-none fixed z-[100] rounded-[8px] border border-[var(--accent)] bg-black/80 shadow-2xl ring-2 ring-[var(--accent)]/35"
                 style={{ left: viewerDetach.left, top: viewerDetach.top, width: viewerDetach.width, height: viewerDetach.height }}>
@@ -7561,6 +7819,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                       motionSection={motionSection}
                       musicEditSection={musicEditSection}
                       paramKeyframes={paramKeyframes}
+                      generatorSection={<GeneratorSection projectId={projectId} picked={bloodPicked} onMade={addBloodMade} />}
                       clipLookOf={clipLookOf}
                       onPreviewLook={previewLook}
                       onPreviewRemap={previewRemap}
@@ -7709,7 +7968,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                     onDetachAudio={(blocks) => (structureLocked ? Promise.resolve(lockNote()) : detachAudio(blocks))}
                     onCompound={(blocks) => { if (structureLocked) { lockNote(); return; } void makeCompound(blocks).then((err) => { if (err) toast.showError(err); }); }}
                     onUncompound={(block) => { if (structureLocked) { lockNote(); return; } void breakCompound(block).then((err) => { if (err) toast.showError(err); }); }}
-                    onEnterCompound={enterCompound}
+                    onEnterCompound={(block) => { const id = motionOfSrc(block.src); if (id) enterMotion(id); else enterCompound(block); }}
                     onOpenSource={(block) => {
                       if (!block.src) return;
                       const path = srcOutOf(block.src.split('#')[0]!, folder);
@@ -7796,12 +8055,23 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                   <React.Suspense fallback={<CanvasLoading />}>
                     <CanvasView shown={canvasOpen} projectId={projectId} folder={loaded?.project.path ?? ''} files={canvasFiles} sources={mediaSources} onAddToFilm={(file) => { void addFromCanvas(file); }}
                       onImportFiles={(dropped, progress = () => {}) => onImport(dropped, 'assets', progress)} onOpenSettings={() => setSettingsOpen('models')}
-                      focus={canvasFocus} insert={canvasInsert} addFiles={canvasAddFiles} onRefer={studioHost?.refer ? (refs) => { for (const ref of refs) studioHost?.refer?.(ref); } : undefined}
+                      focus={canvasFocus} insert={canvasInsert} addFiles={canvasAddFiles} spawn={canvasSpawn} onRefer={studioHost?.refer ? (refs) => { for (const ref of refs) studioHost?.refer?.(ref); } : undefined}
                       onSendToFilm={(list) => { void sendFromCanvas(list); }} onReveal={(path) => showFile(path, true)}
                       {...(hostPanel ? { chat: { open: hostPanel.open, toggle: () => hostPanel.setOpen(!hostPanel.open) } } : {})}
                       onError={toast.showError} onNotice={(message) => toast.show(message)} />
                   </React.Suspense>
                 </LoadBoundary>
+              </div>
+            </div>
+          ) : null}
+          {/* 动效：BAE 的原生窗口由 bae-host 挂进我们主窗口（进程外真内嵌），这一页只画它周围的按钮。
+              和画布一样「开过就留着」（motionKept）：组件不卸载 → BAE 只挂一次 → 回来只切显隐，是瞬时的。
+              离开时用 visibility/opacity 一起藏：React 卸载会连 BAE 的原生窗口一起留在屏幕上（1.1.44 的 bug）。 */}
+          {motionKept || motionOpen ? (
+            <div data-workspace-motion className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" aria-hidden={!motionOpen} inert={!motionOpen}
+              style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(motionOpen ? null : { visibility: 'hidden', opacity: 0, zIndex: 0 }) }}>
+              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
+                <MotionView shown={motionOpen} motionId={motionId} onMotionChange={setMotionId} onPlaceMotion={placeMotionClip} onPlaceOnTimeline={placeMotionRender} onSyncMotion={syncMotionRender} onNotice={(message) => toast.show(message)} onError={(message) => toast.showError(message)} />
               </div>
             </div>
           ) : null}
