@@ -64,17 +64,20 @@ export type MakeKind = typeof MAKE_KINDS[number];
 
 /**
  * What a tool node does (the two jobs the AI page had and the canvas now holds): `upscale` takes the picture or the
- * clip wired into it and makes it twice or four times as big; `model3d` takes a picture and makes a mesh of it.
- * Neither is asked in words, and neither goes through `openfilm get`: each asks its own endpoint.
+ * clip wired into it and makes it twice or four times as big; `model3d` takes a picture and makes a mesh of it;
+ * `blood` renders one of the precompiled path-traced films (Bloodshot, studio/server/bloodshot.mjs) — a clip of its own,
+ * so nothing is wired into it.
+ * None is asked in words, and none goes through `openfilm get`: each asks its own endpoint.
  */
-export const TOOL_KINDS = ['upscale', 'model3d'] as const;
+export const TOOL_KINDS = ['upscale', 'model3d', 'blood'] as const;
 export type ToolKind = typeof TOOL_KINDS[number];
 /** What each tool node takes from what is wired into it. */
-export const TOOL_TAKES: Record<ToolKind, readonly ('image' | 'video')[]> = { upscale: ['image', 'video'], model3d: ['image'] };
+export const TOOL_TAKES: Record<ToolKind, readonly ('image' | 'video')[]> = { upscale: ['image', 'video'], model3d: ['image'], blood: [] };
 /** A tool node's card, as it is drawn until resized (as wide as a note's). */
 export const TOOL_W = 350;
 
-/** How a tool node is set: the upscaler's engine and factor, the modeller's faces, texture and rig. */
+/** How a tool node is set: the upscaler's engine and factor, the modeller's faces, texture and rig, the film's template,
+    quality and parameters. */
 export interface ToolOptions {
   /** the upscaler: Kandinsky SR 2.0 or RelayVSR, and twice or four times */
   engine?: 'kandinsky' | 'relayvsr';
@@ -83,6 +86,46 @@ export interface ToolOptions {
   faces?: number;
   texture?: number | boolean;
   rig?: 'none' | 'human';
+  /** the film: which precompiled film (a `.exe` the runtime ships; `celadon` when none), how hard it is traced, and its
+      own parameters by name (what `--params` says it takes, sent as `--set NAME=VALUE`) */
+  film?: string;
+  quality?: BloodQuality;
+  params?: Record<string, number>;
+}
+
+/** How hard a film is traced: a draft to see the shape, a preview to judge it, the final for the cut. */
+export const BLOOD_QUALITIES = ['draft', 'preview', 'final'] as const;
+export type BloodQuality = typeof BLOOD_QUALITIES[number];
+export const DEFAULT_BLOOD_FILM = 'celadon';
+export const DEFAULT_BLOOD_QUALITY: BloodQuality = 'preview';
+
+/**
+ * How big each quality renders: a draft is 720p and cheap to throw away, a preview and the final are 1080p (the
+ * tracing cost is what quality changes, the frame size is what the cut needs).
+ */
+export const BLOOD_SIZE: Record<BloodQuality, { size: string; fps: number }> = {
+  draft: { size: '1280x720', fps: 24 },
+  preview: { size: '1920x1080', fps: 30 },
+  final: { size: '1920x1080', fps: 30 },
+};
+
+export function bloodFilmOf(opts: ToolOptions | undefined): string {
+  const film = opts?.film;
+  return film && /^[\w.-]{1,60}$/.test(film) ? film : DEFAULT_BLOOD_FILM;
+}
+
+export function bloodQualityOf(opts: ToolOptions | undefined): BloodQuality {
+  return BLOOD_QUALITIES.includes(opts?.quality as BloodQuality) ? opts!.quality as BloodQuality : DEFAULT_BLOOD_QUALITY;
+}
+
+/** A film's parameters to send: only numbers, only names a film could have. */
+export function bloodParamsOf(opts: ToolOptions | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(opts?.params ?? {})) {
+    if (/^[A-Za-z_]\w{0,40}$/.test(key) && num(value)) out[key] = value;
+    if (Object.keys(out).length >= 32) break;
+  }
+  return out;
 }
 
 /* What the 3D engine's workflow accepts (server/model3d.mjs FACES and TEXTURES) */
@@ -303,12 +346,19 @@ function readMake(n: Record<string, unknown>): Omit<CanvasNode, 'id' | 'x' | 'y'
 function readTool(n: Record<string, unknown>): Omit<CanvasNode, 'id' | 'x' | 'y' | 'tool'> {
   const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
   const o = (n.toolOpts && typeof n.toolOpts === 'object' ? n.toolOpts : {}) as Record<string, unknown>;
+  const params = (o.params && typeof o.params === 'object' ? o.params : {}) as Record<string, unknown>;
+  const kept: Record<string, number> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (/^[A-Za-z_]\w{0,40}$/.test(key) && num(value) && Object.keys(kept).length < 32) kept[key] = value;
+  }
   const toolOpts: ToolOptions = {
     ...(o.engine === 'kandinsky' || o.engine === 'relayvsr' ? { engine: o.engine } : {}),
     ...(o.scale === 2 || o.scale === 4 ? { scale: o.scale } : {}),
     ...(num(o.faces) && o.faces > 0 && o.faces <= 2_000_000 ? { faces: Math.round(o.faces) } : {}),
     ...(typeof o.texture === 'boolean' || num(o.texture) ? { texture: o.texture } : {}),
     ...(o.rig === 'none' || o.rig === 'human' ? { rig: o.rig } : {}),
+    ...(typeof o.film === 'string' && /^[\w.-]{1,60}$/.test(o.film) ? { film: o.film } : {}),
+    ...(BLOOD_QUALITIES.find((q) => q === o.quality) ? { quality: o.quality as BloodQuality } : {}),    ...(Object.keys(kept).length ? { params: kept } : {}),
   };
   const versions = Array.isArray(n.versions) ? n.versions.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
   const a = (n.asset && typeof n.asset === 'object' ? n.asset : null) as Record<string, unknown> | null;

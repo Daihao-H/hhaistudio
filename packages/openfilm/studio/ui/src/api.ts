@@ -604,6 +604,8 @@ export interface StudioPrefs {
   mossStayLaunched?: boolean;
   /** 可选：用户指定的 Tela 权重目录（如 C:\AI\tela-models）；null 表示自动查找 */
   telaModelsDir?: string | null;
+  /** 可选：Bloodshot 渲染运行时目录（影厅 films/ + DLL win/bin）；null 表示自动找（库根 → 随包） */
+  bloodshotDir?: string | null;
   libraryRoot?: string | null;
   modelRoot?: string | null;
   modelFolders?: string[];
@@ -746,6 +748,35 @@ export interface Model3DTaskState {
 }
 export interface Model3DEngineStatus { engine: 'ready' | 'offline'; starting: boolean; port: number; folder: string }
 
+/** 程序化影片（studio/server/bloodshot.mjs）：预编译的片、每片自己的参数、一次渲染的进度。 */
+export interface BloodFilm { id: string; name: string; bytes: number }
+/** 影片自己声明的参数（`--params` 的一行）：画质面板的滑块就是它。 */
+export interface BloodFilmParam {
+  name: string;
+  kind: string;
+  value: number;
+  default: number;
+  min: number;
+  max: number;
+  unit: string;
+  durationMs: number | null;
+  help: string;
+}
+export interface BloodRenderProgress { frame: number; total: number; percent: number; fps: number; elapsedMs: number }
+/** 生成器记录（工程的 `assets/blood/generators.json`）：这次渲染的模板与参数，和产物一起记着。
+    片段本身是普通视频片段，所以重开工程选中它还能把参数调回来重渲（film.html 的字段一个没加）。 */
+export interface BloodGeneratorRecord {
+  path: string;
+  film: string;
+  quality: string;
+  size?: string;
+  fps?: number;
+  params?: Record<string, number>;
+  ms?: number;
+  at?: string;
+  verifySkipped?: boolean;
+}
+
 export const api = {
   /** this Studio's version and the latest openfilm on npm; `check`: ask npm now */
   version: (check = false) => call<StudioVersion>(`version${check ? '?check=1' : ''}`),
@@ -861,6 +892,23 @@ export const api = {
     if (download) query.set('download', '1');
     return `/api/model3d/asset?${query.toString()}`;
   },
+  /** 程序化影片（studio/server/bloodshot.mjs）：预编译的片有哪些、每片的参数、渲一次、进度、取消。
+      同一时刻只跑一个（GPU 独占），所以进度与取消没有 id，靠 `tag` 认出自己那一次。 */
+  bloodshotFilms: () => call<{ ready: boolean; root: string; films: BloodFilm[] }>('bloodshot/films'),
+  bloodshotParams: (id: string) => call<{ id: string; params: BloodFilmParam[] }>(`bloodshot/params/${encodeURIComponent(id)}`),
+  bloodshotState: () => call<{ running: boolean; tag?: string; film?: string; out?: string; progress?: BloodRenderProgress | null; startedAt?: number }>('bloodshot/state'),
+  bloodshotCancel: () => call<{ cancelled: boolean }>('bloodshot/cancel', { method: 'POST', json: {} }),
+  /** 渲一次：给了 `projectId` 就落进它的 assets/blood/，回来的 `path` 是工程相对路径。
+      参数面板给的是 `params`（名字→值），服务端收的是 `--set` 的 `sets`，在这里换名。 */
+  bloodshotRender: (body: { projectId?: string; film: string; quality: string; params?: Record<string, number>; size?: string; fps?: number; tag?: string; name?: string }) =>
+    call<{ out: string; path: string; ms: number; spp: number }>('bloodshot/render', { method: 'POST', json: { ...body, sets: body.params } }),
+  /** 这个工程记着的生成器（新→旧）：检查器按片段的 `src` 反查出它是哪个模板、什么参数渲的 */
+  bloodshotGenerators: (projectId: string) =>
+    call<{ items: BloodGeneratorRecord[] }>(`bloodshot/generators?projectId=${encodeURIComponent(projectId)}`),
+  /** 一版被重渲替换掉的成片：删它的参数记录；工程里没有片段再用这个文件时连文件一起删。
+      只认工程的 `assets/blood/*.mp4`，其余路径一律不动（`removed: false`，`stillUsed` 说明还有片段在用它）。 */
+  bloodshotDiscard: (projectId: string, path: string) =>
+    call<{ removed: boolean; stillUsed?: boolean; why?: string }>('bloodshot/discard', { method: 'POST', json: { projectId, path } }),
   /** 这台电脑的硬件与自动性能档位（设置 › 性能） */
   performance: () => call<PerformanceReport>('performance'),
   /** 重新探测硬件（换显卡/加内存后不用重启 Studio） */
@@ -892,7 +940,7 @@ mossRuntimeCancel: () => call<MossRuntimeState>('local-image/runtime/cancel', { 
   revealProject: (id: string) => call<object>(`projects/${encodeURIComponent(id)}/reveal`, { method: 'POST', json: {} }),
   /** one of them in the system's file manager */
   openLocation: (which: keyof StudioLocations) => call<{ ok: true }>(`locations/${which}`, { method: 'POST', json: {} }),
-  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossWarmOnLaunch?: boolean; mossStayLaunched?: boolean; telaModelsDir?: string | null; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; reserveVram?: boolean; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aceBits?: 4 | 8; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
+  setPrefs: (patch: { proxies?: Partial<StudioPrefs['proxies']>; seenVersion?: string; projectsFolder?: string | null; keys?: unknown; autoVersions?: boolean; libraryCategories?: StudioPrefs['libraryCategories']; mossKeepWarm?: boolean; mossWarmOnLaunch?: boolean; mossStayLaunched?: boolean; telaModelsDir?: string | null; bloodshotDir?: string | null; mossIdleReleaseMs?: number; releaseAfterJob?: StudioPrefs['releaseAfterJob']; reserveVram?: boolean; perfMode?: StudioPrefs['perfMode']; perfManual?: StudioPrefs['perfManual']; previewAutoDegrade?: boolean; aceBits?: 4 | 8; aiWorkspace?: StudioPrefs['aiWorkspace']; ai?: StudioPrefs['ai']; optimizeSkill?: Partial<NonNullable<StudioPrefs['optimizeSkill']>> }) => call<StudioPrefs>('prefs', { method: 'PATCH', json: patch }).then((prefs) => {
     window.dispatchEvent(new Event(PREFS_EVENT));
     return prefs;
   }),

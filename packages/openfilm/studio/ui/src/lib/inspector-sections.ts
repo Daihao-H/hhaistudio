@@ -1,15 +1,18 @@
 /** The inspector's categories follow the controls that the selected object actually offers. */
-export type InspectorTab = 'text' | 'wordart' | 'motion' | 'properties' | 'adjust' | 'effects' | 'sound' | 'advanced' | 'info';
+export type InspectorTab = 'text' | 'wordart' | 'motion' | 'properties' | 'generate' | 'adjust' | 'effects' | 'sound' | 'advanced' | 'info';
 export type InspectorKind = 'film' | 'video' | 'image' | 'audio' | 'page' | 'text' | 'caption' | 'layer' | 'multiple' | 'transition';
 
 /* a line of words made with the library's text component has its own three first (TextInspector) */
-export const INSPECTOR_TAB_ORDER: readonly InspectorTab[] = ['text', 'wordart', 'motion', 'properties', 'adjust', 'effects', 'sound', 'advanced', 'info'];
+export const INSPECTOR_TAB_ORDER: readonly InspectorTab[] = ['text', 'wordart', 'motion', 'properties', 'generate', 'adjust', 'effects', 'sound', 'advanced', 'info'];
 
 const categories: Readonly<Record<string, InspectorTab>> = {
   text: 'text',
   wordart: 'wordart',
   motion: 'motion',
   tracking: 'motion',
+  /* 生成：程序化影片（Bloodshot，GeneratorSection）。专业剪辑软件的生成类素材在素材/效果库的一个分类里新建、
+     检查器只调参；这一页就是那条惯例的落点 —— 参数调好、渲完直接进时间轴，不必先去画布摆节点。 */
+  generator: 'generate',
   adjust: 'adjust',
   filter: 'adjust',
   effects: 'effects',
@@ -41,7 +44,7 @@ export function inspectorTabForSection(id: string): InspectorTab {
 }
 
 /* any other clip's animation comes after its properties (ClipMotionSection), so a clip opens on its properties */
-const CLIP_TAB_ORDER: readonly InspectorTab[] = ['properties', 'motion', 'adjust', 'effects', 'sound', 'advanced', 'info'];
+const CLIP_TAB_ORDER: readonly InspectorTab[] = ['properties', 'generate', 'motion', 'adjust', 'effects', 'sound', 'advanced', 'info'];
 
 export function inspectorTabs(ids: readonly string[]): InspectorTab[] {
   const available = new Set(ids.map(inspectorTabForSection));

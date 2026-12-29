@@ -8,7 +8,7 @@
 import { api, type AIPlatform, type Model3DTaskState } from '../api.ts';
 import { BUILTIN_WORKFLOWS } from './ai-workflows.ts';
 import { aiInputsFor, aiTabId, aiTaskEnded } from './ai-page.ts';
-import { meshParamsOf, type ToolOptions } from './canvas.ts';
+import { BLOOD_SIZE, bloodFilmOf, bloodParamsOf, bloodQualityOf, meshParamsOf, type ToolOptions } from './canvas.ts';
 import { MODEL3D_WORKFLOWS } from './model3d-workflows.ts';
 
 /** The mesh a modelling node made or a person uploaded: the task and file, or the project path for an unrigged local upload. */
@@ -78,6 +78,51 @@ export async function runUpscale(projectId: string, source: string, media: 'imag
     /* stopped by the person: the task is let go, not left running */
     if (signal.aborted) await api.aiCancelTask(taskId).catch(() => {});
     throw why;
+  }
+}
+
+/**
+ * 程序化影片（Bloodshot）：把这块卡片上的模板与参数交给 `/api/bloodshot/render` 渲一次，出来的 mp4 落在工程
+ * `assets/blood/` 里，回报工程相对路径 —— 和生图、生片一样进素材库，剪辑节点照常能把它送到时间轴。
+ *
+ * 渲染是一次长请求（720p 草稿约 35–65 s，1080p 成片约 6 min），所以进度另走 `/bloodshot/state` 轮询：
+ * 服务端同一时刻只跑一个渲染，用 `tag` 认出自己这一次；停下就是 `/bloodshot/cancel`（kill 子进程）。
+ */
+export async function runBloodshot(
+  projectId: string,
+  opts: ToolOptions,
+  signal: AbortSignal,
+  hooks?: { onProgress?: (p: { stage: string; percent: number }) => void },
+): Promise<string> {
+  const film = bloodFilmOf(opts);
+  const quality = bloodQualityOf(opts);
+  const shape = BLOOD_SIZE[quality];
+  const tag = `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  const onStop = () => { void api.bloodshotCancel().catch(() => undefined); };
+  signal.addEventListener('abort', onStop, { once: true });
+  let watching = true;
+  const watch = (async () => {
+    while (watching) {
+      await sleep(1500).catch(() => undefined);
+      if (!watching) break;
+      const state = await api.bloodshotState().catch(() => null);
+      if (!state?.running || state.tag !== tag) continue;
+      const p = state.progress;
+      hooks?.onProgress?.(p ? { stage: `${p.frame}/${p.total}`, percent: p.percent } : { stage: '', percent: 0 });
+    }
+  })();
+  try {
+    hooks?.onProgress?.({ stage: '', percent: 0 });
+    const made = await api.bloodshotRender({
+      projectId, film, quality, params: bloodParamsOf(opts), size: shape.size, fps: shape.fps, tag,
+      name: `blood-${film}`,
+    });
+    if (!made.path) throw new Error('canvas.tool.bloodNoPath');
+    return made.path;
+  } finally {
+    watching = false;
+    await watch.catch(() => undefined);
+    signal.removeEventListener('abort', onStop);
   }
 }
 
