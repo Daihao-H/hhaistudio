@@ -4,6 +4,11 @@ import {copyFile,lstat,mkdir} from 'node:fs/promises';
 import {dirname,join,posix} from 'node:path';
 
 export const maxParts=512;
+export const maxMotions=64;
+/** A motion project's own file: `.film/motion/<id>.bae`, the id lower case ASCII (see motion-store.mjs). */
+export function motionPath(name) {
+  return name.length<64 && /^\.film\/motion\/[a-z0-9]{1,32}\.bae$/.test(name);
+}
 export function partPath(name) {
   return name.length<2048 && name.split('/').length<=33 &&
     /^(?:parts\/(?!(?:con|aux|nul|prn|com\d|lpt\d)\/)[\p{L}\p{N}_-]+\/)+film\.html$/iu.test(name);

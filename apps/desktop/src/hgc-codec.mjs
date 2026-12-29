@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
-import {materialize,sequenceOf,maxParts} from './hgc-sequence.mjs';
+import {materialize,sequenceOf,maxParts,maxMotions} from './hgc-sequence.mjs';
 
 const magic=Buffer.from('HGC3\0');
 const checksum=bytes=>createHash('sha256').update(bytes).digest();
@@ -25,7 +25,7 @@ export function decodeSnapshot(payload,digest,version) {
     if (!checksum(compressed).equals(bytes.subarray(magic.length,magic.length+32))) throw Error('快照已损坏');
     const document=inflateRawSync(compressed,{maxOutputLength:maxDocument*5});
     const {timeline,files}=JSON.parse(document.toString('utf8'));
-    if (timeline?.version!==1 || !Array.isArray(timeline.tracks) || !Array.isArray(files) || files.length>108+maxParts)
+    if (timeline?.version!==1 || !Array.isArray(timeline.tracks) || !Array.isArray(files) || files.length>108+maxParts+maxMotions)
       throw Error('不支持的工程结构');
     const sequence=JSON.stringify(timeline);
     if (Buffer.byteLength(sequence)>maxDocument) throw Error('时间线过大');

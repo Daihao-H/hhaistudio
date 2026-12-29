@@ -80,3 +80,70 @@ The desktop app bundles and distributes the following independent program compon
 通过标准输入（`stop`/`pause`/`resume` 命令）与标准输出（NDJSON 事件）交换数据，不与其进行动态链接、
 静态链接或共享地址空间。该组件本身静态链接 CRT、不依赖任何随包 DLL。
 
+## Motion engine (betterAfterEffects `BAE`)
+
+The desktop app bundles and distributes the following independent program component, licensed under the
+Apache License 2.0.
+
+| 项 | 内容 |
+| --- | --- |
+| 组件名称 | `bae.exe`（含 `shaders/` 预编译着色器与 `ThirdPartyNotices/`） |
+| 上游项目 | https://github.com/FELIXDAD/betterAfterEffects |
+| 上游版本 | v0.2.6 `BAE-0.2.6-x86_64-windows.zip`（本产品锁定此版本发行二进制，不追踪上游后续提交） |
+| 上游作者 | Copyright the betterAfterEffects contributors |
+| 本产品修改 | 未修改二进制；仅以独立进程启动，并用自有 10 KB helper 把它的窗口重挂进主窗口 |
+| 许可证 | Apache License 2.0 |
+| 许可证全文 | https://www.apache.org/licenses/LICENSE-2.0；上游随包的 `ThirdPartyNotices/`（其自身依赖的第三方许可正文）原样随发 |
+| 组件源码 | https://github.com/FELIXDAD/betterAfterEffects（未随本产品分发源码） |
+
+### 修改内容说明
+
+本产品不修改、不重新链接、不重打包该组件：`bae.exe` 与其 `shaders/` 按上游发行包原样随包，位于
+`resources/bae/`。仅由 `apps/desktop/src/bae.mjs` 以命令行（`bae --project …`、`bae render …`、`bae mcp`）启动；
+`resources/bae-host/baeHost.exe` 是本产品自有的独立程序（C# 11 KB，源码在 `apps/desktop/native/bae-host/`），
+只用 Win32 `SetParent` 把 BAE 的顶层窗口挂进主窗口的客户区，不链接 BAE 的任何代码。
+
+### 隔离说明
+
+与该组件的交互全部跨进程：命令行参数与 `%LOCALAPPDATA%\BAE\` 下的状态文件（工程、MCP 端点、日志），
+渲染产物以文件回传。不存在动态链接、静态链接或共享地址空间。Apache-2.0 不要求本产品整体开源，
+但要求保留其许可证与通告；本文件与随包的 `ThirdPartyNotices/` 即为此项。
+
+## 程序化影片引擎（Bloodshot `films/`）
+
+桌面端随包分发以下独立程序组件与它的渲染依赖，主组件以 MIT 许可发布。
+
+| 项 | 内容 |
+| --- | --- |
+| 组件名称 | `films/*.exe`（一片一个原生可执行文件，当前为 `celadon` 与 `copper_relay`）、`win/bin/*.dll`，以及影片编码要用的 `win/bin/ffmpeg.exe`、`win/bin/ffprobe.exe` |
+| 上游项目 | https://github.com/anomalyco/bloodshot |
+| 上游版本 | v0.1.0；工具链 pin `blood 0.0.23`（`scripts/BLOOD_SHA=f3fc22cb0beab5bef698feaf274a7d472deb61af`） |
+| 上游作者 | Copyright the Bloodshot contributors |
+| 本产品修改 | `copper_relay.blood` 加了三条可编辑参数（`bpm` / `lamp` / `travel`），并保持默认值下的画面与原模板一致；其余影片按上游示例原样编译。二进制由上游工具链本地编译，未改引擎本体 |
+| 许可证 | MIT（正文随发：`resources/bloodshot/Bloodshot-LICENSE.txt`） |
+| 组件源码 | https://github.com/anomalyco/bloodshot（本产品未随包分发其源码） |
+| 上游第三方通告 | 随发：`resources/bloodshot/Bloodshot-THIRD-PARTY-NOTICES.md`（OFL 字体、NASA LROC/LOLA 月球数据、LTC sheen 查表 Apache-2.0、Mie 散射相位 MIT、AVBD 接触势 MIT 等） |
+
+### 随包的渲染依赖
+
+影片程序是独立进程，靠同目录 DLL 运行（`resources/bloodshot/win/bin/`）。这些 DLL 由上游的 Windows 构建脚本
+按下列口径取得，本产品不修改：
+
+| DLL | 上游 | 许可 |
+| --- | --- | --- |
+| `avcodec-62` / `avformat-62` / `avfilter-11` / `avutil-60` / `swscale-9` / `swresample-6` / `avdevice-62` | FFmpeg，**LGPL 版构建**（构建脚本固定 `-FfmpegLicense lgpl`，不含任何 GPL 组件） | LGPL（正文随发：`resources/bloodshot/FFmpeg-LICENSE.txt`，构建口径 `ffmpeg-flavor.txt` 记 `lgpl`） |
+| `wgpu_native.dll` | wgpu-native（Rust wgpu 的 C API） | Apache-2.0 / MIT 双许可 |
+| `ffmpeg.exe` / `ffprobe.exe` | FFmpeg，同一份 **LGPL 版共享构建**（`--enable-shared`、`--disable-libx264 --disable-libx265 --disable-libfdk-aac`，不含 GPL 组件） | LGPL（正文同上） |
+
+影片进程自己 `spawn` 这份 `ffmpeg.exe` 做编码，所以它必须和 DLL 一起随包；端用户的机器不需要另装 FFmpeg。
+
+### 隔离说明
+
+与本产品主体的关系只有两处，均为进程外：HHAIStudio 用命令行参数启动某个 `films/*.exe`（`-o`、`--size`、`--fps`、
+`--backend nvenc`、`--set NAME=VALUE` …），读它的标准输出取进度；渲染结果是一个 MP4 文件，落进工程
+`assets/blood/` 后进素材库与时间轴。不存在动态链接、静态链接或共享地址空间——影片进程只在启动时按自身
+`PATH` 找到那份 LGPL 版 FFmpeg DLL。因此 LGPL 组件保持可替换（换 `win/bin` 下同名 DLL 即可），本产品主体
+不因其承担开源义务；FFmpeg 的 LGPL 正文与其构建口径随包提供，供接收者核对。
+
+
+

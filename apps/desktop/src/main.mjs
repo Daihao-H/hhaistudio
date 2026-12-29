@@ -50,6 +50,8 @@ import { pickScreenRegion } from './region-picker.mjs';
 import { openRecordBar } from './record-bar.mjs';
 import { barTitle, barView } from './record-bar-state.mjs';
 import { createUpdates, readUpdateFeed } from './updates.mjs';
+/* 动效页：BAE（betterAfterEffects，Apache-2.0）进程外真内嵌 + 引擎渲染 + MCP（src/bae.mjs） */
+import { createBaeService } from './bae.mjs';
 import { listWindows } from './window-list.mjs';
 import { registerLocalAgentIpc } from './local-agents-ipc.mjs';
 import { readPreferences, registerChatIpc } from './chat-ipc.mjs';
@@ -62,6 +64,7 @@ import { screenOverlayHtml } from 'hhai-studio/screencast-overlay';
 import { AGENTS, checkAgentProgram, closeEverySession, diagnoseAgent, forgetAgentStatus, listAgents, localAgent, openAgentInstaller, openAgentSignIn, setChosenPaths, signOutAgent } from './agents.mjs';
 import { agentUsage, forgetAgentUsage } from './agent-usage.mjs';
 import { installOpenfilmCommand } from './openfilm-command.mjs';
+import { writeBaeCommand } from './bae-cli.mjs';
 import { ensureFfmpeg, ffmpegDir, ffmpegDownloadable, ffmpegIn, ffmpegOnPath } from './ffmpeg-runtime.mjs';
 import { PATH_SEP } from './environment.mjs';
 import { firstWindowsApps } from './windows-apps.mjs';
@@ -133,6 +136,12 @@ const DATA = app.getPath('userData');
 const LOGS = join(DATA, 'logs');
 mkdirSync(LOGS, { recursive: true });
 const log = (line) => { try { appendFileSync(join(LOGS, 'studio.log'), line); } catch { /* no log */ } };
+
+/* 动效页（BAE）：拉起那个原生程序，把它的窗口挂进我们主窗口的那一块；引擎渲染与 MCP 也从这里走 */
+const bae = createBaeService({ dataDir: DATA, log, getWindow: () => win });
+/* 主进程 quit 前把它收干净：先把 BAE 还回桌面，再让 bae-host 退出（别留一个没爹的窗口） */
+app.on('will-quit', () => bae.dispose());
+
 
 const hgcLaunch = openQueue(file=>projectHgc(false,file),error=>log('HGC open: '+String(error)+'\n'));
 if (!app.requestSingleInstanceLock()) {
@@ -228,6 +237,8 @@ function nudgeSurface(view) {
     layout();
   }, 120).unref?.();
 }
+
+let frameResize = null;
 
 function saveState() {
   if (!win) return;
@@ -1506,8 +1517,10 @@ async function start() {
     title: PRODUCT_NAME,
     backgroundColor: BACKGROUND[theme],
     ...(mac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 10 } } : {}),
-    /* Windows: no title bar either; its own buttons drawn over Studio's top bar, at its right, in its colors */
-    ...(windows ? { titleBarStyle: 'hidden', titleBarOverlay: overlayColours(theme), autoHideMenuBar: true, ...(ICON ? { icon: ICON } : {}) } : {}),
+    /* Windows: no title bar either; its own buttons drawn over Studio's top bar, at its right, in its colors.
+       thickFrame:false 去掉 Win11 给无边框窗口留的 8 px 缩放边（页面画不进去、背后的窗口会从缝里透出来）；
+       代价是系统的拖边缩放/阴影/贴边吸附一起没了，所以缩放由页里的边条自己拖（shell/window-edges.tsx）。 */
+    ...(windows ? { titleBarStyle: 'hidden', titleBarOverlay: overlayColours(theme), thickFrame: false, autoHideMenuBar: true, ...(ICON ? { icon: ICON } : {}) } : {}),
   });
   if (windows && ICON) win.setIcon(ICON);
   if (state.maximized) win.maximize();
@@ -2454,7 +2467,10 @@ async function start() {
     openUrl: (url) => void shell.openExternal(url),
     /* the `openfilm` command first (with the app's ffmpeg and browser in it); the app's ffmpeg last, for a computer
        that has none of its own: the person's own ffmpeg and browsers are what the agent's commands use */
-    binDir: installOpenfilmCommand(DATA, { ffmpeg: ffmpegHere, env: browsers }),
+    /* the `openfilm` command first (with the app's ffmpeg and browser in it), and `hhai-bae` beside it (the chat's
+       way into the motion page); the app's ffmpeg last, for a computer that has none of its own: the person's own
+       ffmpeg and browsers are what the agent's commands use */
+    binDir: writeBaeCommand(installOpenfilmCommand(DATA, { ffmpeg: ffmpegHere, env: browsers })),
     fallbackDir: ffmpegHere,
     /* what the agents are told about this window's Studio: its home, the person's library, and the address it
        answers on. The port is read when an agent starts (Studio is not up when the app comes up, and it may have
@@ -2465,6 +2481,9 @@ async function start() {
     logDir: () => (readPreferences(DATA).developer ? join(DATA, 'agent-logs') : null),
     /* each session's skills: its maker's, OpenFilm's, and of the person's own those let in (agent-skills.mjs) */
     skills: { dataDir: DATA, mine: mySkills, prefsHome },
+    /* 动效（BAE）的 MCP：内置聊天里的 agent 会话建立时现读一次（端口与口令是 BAE 每次启动随机换的）。
+       没起来（没开动效页、也没预热）时是 null，会话就不带这一条，和以前一样 */
+    baeMcp: () => { try { return bae?.mcpEndpoint() ?? null; } catch { return null; } },
   });
   /* the composer's Skills button */
   registerSkillsIpc(ipcMain, {
@@ -2563,6 +2582,155 @@ async function start() {
   agentHandle('desktop:agents:own-model-remove', ({ id }) => { roster.removeOwnModel(String(id)); return { ok: true }; });
   ipcMain.handle('desktop:reveal', (event, path) => { if (fromPage(event) && typeof path === 'string' && path) shell.showItemInFolder(path); });
   ipcMain.handle('desktop:pick-folder', (event, options) => (fromPage(event) ? pickFolder(options) : null));
+
+  /* ── 动效页（BAE，src/bae.mjs）：打开/收起、位置跟随、渲出来的东西交给页面导进时间轴、MCP ──
+     只有主窗口的那一页能调（fromPage）：动效是一个原生程序挂在我们窗口里，别的窗口不该碰它。 */
+  /* 窗口自己的四条边：thickFrame:false 之后 Windows 不给拖边缩放了，页里的边条报光标、这里算尺寸。
+     起手记下窗口矩形和光标，之后每次拖动按方向改一边（西/北边同时挪原点），最小尺寸按 WINDOW_MIN 卡住 */
+  const fromWindow = (event) => Boolean(win) && [...views.values()].some((v) => !v.webContents.isDestroyed() && v.webContents === event.sender);
+  ipcMain.handle('desktop:frame:maximized', (event) => (fromWindow(event) && win ? win.isMaximized() || win.isFullScreen() : false));
+  ipcMain.handle('desktop:frame:resize-begin', (event, dir) => {
+    if (!fromWindow(event) || !win) return false;
+    const asked = String(dir ?? '');
+    if (!/^[ns]?[ew]?$|^[ns]$|^[ew]$/.test(asked) || !asked) return false;
+    if (win.isMaximized() || win.isFullScreen() || win.isMinimized()) return false;
+    const bounds = win.getBounds();
+    frameResize = { dir: asked, bounds, cursor: screen.getCursorScreenPoint() };
+    return true;
+  });
+  ipcMain.on('desktop:frame:resize', (event, point) => {
+    if (!frameResize || !win || !fromWindow(event)) return;
+    const pt = point && typeof point === 'object' ? point : null;
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
+    const { dir, bounds, cursor } = frameResize;
+    const dx = Math.round(pt.x - cursor.x);
+    const dy = Math.round(pt.y - cursor.y);
+    let { x, y, width, height } = bounds;
+    if (dir.includes('e')) width = Math.max(WINDOW_MIN.width, bounds.width + dx);
+    if (dir.includes('s')) height = Math.max(WINDOW_MIN.height, bounds.height + dy);
+    if (dir.includes('w')) { width = Math.max(WINDOW_MIN.width, bounds.width - dx); x = bounds.x + bounds.width - width; }
+    if (dir.includes('n')) { height = Math.max(WINDOW_MIN.height, bounds.height - dy); y = bounds.y + bounds.height - height; }
+    win.setBounds({ x, y, width, height });
+  });
+  ipcMain.on('desktop:frame:resize-end', () => { frameResize = null; });
+
+  bae.subscribe((event) => broadcast('desktop:bae', event));
+  const baeGuard = (fn, fallback = null) => async (event, value) => (fromPage(event) ? fn(value) : fallback);
+  ipcMain.handle('desktop:bae:state', baeGuard(() => bae.state()));
+  ipcMain.handle('desktop:bae:open', baeGuard(() => bae.open()));
+  ipcMain.handle('desktop:bae:frame', baeGuard((rect) => bae.frame(rect ?? null)));
+  ipcMain.handle('desktop:bae:show', baeGuard(() => bae.show()));
+  ipcMain.handle('desktop:bae:hide', baeGuard(() => bae.hide()));
+  /* 预热：只拉起进程不挂窗口（回来点「动效」时省掉启动那几秒）；页面在工程空闲时自己调 */
+  ipcMain.handle('desktop:bae:prewarm', baeGuard(() => bae.prewarm()));
+  ipcMain.handle('desktop:bae:close', baeGuard(() => bae.close()));
+  /* 选一张它渲出来的成片/序列（页面导进工程，落在时间轴上） */
+  ipcMain.handle('desktop:bae:pick', baeGuard(async () => bae.pickRenders(), []));
+  ipcMain.handle('desktop:bae:pick-project', baeGuard(async () => bae.pickProject()));
+  /* 引擎模式：不开界面，`bae render` 直接渲一份 .bae 工程；产物同样交给页面导进时间轴 */
+  ipcMain.handle('desktop:bae:render', baeGuard(async (opts) => {
+    const asked = opts && typeof opts === 'object' ? opts : {};
+    const project = String(asked.project ?? '');
+    if (!project) return { ok: false, error: '没有选出工程' };
+    const ext = String(asked.ext ?? 'mp4').replace(/[^\w]/g, '') || 'mp4';
+    const folder = join(DATA, 'bae-renders');
+    mkdirSync(folder, { recursive: true });
+    const out = typeof asked.out === 'string' && asked.out
+      ? asked.out
+      : join(folder, `${basename(project).replace(/\.(bae|baez)$/i, '')}-${Date.now()}.${ext}`);
+    try {
+      const done = await bae.render({ ...asked, project, out });
+      return { ok: true, out: done.out, comp: done.comp, report: done.report, log: (done.log ?? '').slice(0, 4000) };
+    } catch (error) {
+      return { ok: false, error: reason(error) };
+    }
+  }, { ok: false, error: 'denied' }));
+  /* B：动效 → 主界面素材（PR/AE 的 Dynamic Link 那一路）。
+     当前工程 = BAE 自己记的「最近打开」（它界面里开的那一份）；stamp 给页面判断改没改；
+     sync 渲到固定文件名，时间轴上那条 link 素材内容就地换新。 */
+  ipcMain.handle('desktop:bae:active', baeGuard(async () => {
+    try { return { ok: true, project: bae.activeProject() }; } catch (error) { return { ok: false, error: reason(error) }; }
+  }, { ok: false, error: 'denied' }));
+  ipcMain.handle('desktop:bae:stamp', baeGuard(async (asked) => {
+    try { return { ok: true, stamp: bae.stamp(String(asked?.project ?? '')) }; } catch (error) { return { ok: false, error: reason(error) }; }
+  }, { ok: false, error: 'denied' }));
+  ipcMain.handle('desktop:bae:sync', baeGuard(async (asked) => {
+    const opts = asked && typeof asked === 'object' ? asked : {};
+    try {
+      const done = await bae.sync(opts);
+      return { ok: true, out: done.out, comp: done.comp, ms: done.ms };
+    } catch (error) { return { ok: false, error: reason(error) }; }
+  }, { ok: false, error: 'denied' }));
+  /* MCP：AI（我们自己的页面或外面接上来的 agent）在这份 BAE 工程里搭动效 */
+  ipcMain.handle('desktop:bae:mcp-tools', baeGuard(async () => {
+    try { return { ok: true, tools: await bae.mcpTools() }; } catch (error) { return { ok: false, error: reason(error) }; }
+  }, { ok: false, error: 'denied' }));
+  ipcMain.handle('desktop:bae:mcp', baeGuard(async (asked) => {
+    try { return { ok: true, text: await bae.mcp(asked?.tool, asked?.args ?? {}) }; } catch (error) { return { ok: false, error: reason(error) }; }
+  }, { ok: false, error: 'denied' }));
+  ipcMain.handle('desktop:bae:mcp-config', baeGuard(() => {
+    try { return { ok: true, path: bae.writeMcpConfig() }; } catch (error) { return { ok: false, error: reason(error) }; }
+  }, { ok: false, error: 'denied' }));
+  /* 动效（BAE）工程：存在当前工程目录的 .film/motion/<id>.bae 里，跟着 Project.hgc 一起存，
+     用户不用另外维护 .bae 文件。工作副本在 %LOCALAPPDATA%\HHAIStudio\motion，读写在 motion-store.mjs。 */
+  ipcMain.handle('desktop:motion:list', async (event) => {
+    if (!fromPage(event)) return { ok: false, error: 'denied' };
+    try {
+      const { listMotions } = await import('./motion-store.mjs');
+      return { ok: true, items: await listMotions(await currentProjectRoot()) };
+    } catch (error) { return { ok: false, error: reason(error) }; }
+  });
+  ipcMain.handle('desktop:motion:create', async (event) => {
+    if (!fromPage(event)) return { ok: false, error: 'denied' };
+    try {
+      const { newMotionId, motionFolder } = await import('./motion-store.mjs');
+      const root = await currentProjectRoot();
+      await motionFolder(root);
+      return { ok: true, id: newMotionId() };
+    } catch (error) { return { ok: false, error: reason(error) }; }
+  });
+  ipcMain.handle('desktop:motion:open', async (event, payload) => {
+    if (!fromPage(event)) return { ok: false, error: 'denied' };
+    try {
+      const { openMotion } = await import('./motion-store.mjs');
+      return { ok: true, ...(await openMotion(await currentProjectRoot(), String(payload?.id ?? ''))) };
+    } catch (error) { return { ok: false, error: reason(error) }; }
+  });
+  /* BAE 存过了：工作副本写回工程目录，再立刻记进 Project.hgc，时间轴那条动效就更新了 */
+  ipcMain.handle('desktop:motion:store', async (event, payload) => {
+    if (!fromPage(event)) return { ok: false, error: 'denied' };
+    try {
+      const { storeFromWork } = await import('./motion-store.mjs');
+      const root = await currentProjectRoot();
+      const stored = await storeFromWork(root, String(payload?.id ?? ''));
+      const { saveHgc } = await import('./hgc.mjs');
+      const saved = await saveHgc(root);
+      return { ok: true, bytes: stored.bytes, revision: saved.revision };
+    } catch (error) { return { ok: false, error: reason(error) }; }
+  });
+  ipcMain.handle('desktop:motion:discard', async (event, payload) => {
+    if (!fromPage(event)) return { ok: false, error: 'denied' };
+    try {
+      const { discardWork } = await import('./motion-store.mjs');
+      await discardWork(await currentProjectRoot(), String(payload?.id ?? ''));
+      return { ok: true };
+    } catch (error) { return { ok: false, error: reason(error) }; }
+  });
+  /* 把动效渲成时间轴能播的那条素材：固定文件名 assets/motion/<id>.mp4，重渲一次时间轴那条就换内容、剪辑点不动 */
+  ipcMain.handle('desktop:motion:render', baeGuard(async (asked) => {
+    try {
+      const id = String(asked?.id ?? '');
+      const root = await currentProjectRoot();
+      const { motionAsset } = await import('./motion-store.mjs');
+      const done = await bae.syncTo({
+        project: join(root, '.film', 'motion', id + '.bae'),
+        out: motionAsset(root, id),
+        comp: asked?.comp,
+        resolution: asked?.resolution,
+      });
+      return { ok: true, out: done.out, comp: done.comp, ms: done.ms };
+    } catch (error) { return { ok: false, error: reason(error) }; }
+  }, { ok: false, error: 'denied' }));
   /* 文件 › 保存 / 另存为（页面菜单栏）：工程的文档格式是 .hgc，落盘都在主进程里做 */
   ipcMain.handle('desktop:hgc:save', (event) => (fromPage(event) ? hgcSaveNow() : { ok: false, error: 'denied' }));
   ipcMain.handle('desktop:hgc:save-as', (event, payload) => (fromPage(event) ? hgcSaveAs(payload?.name) : { ok: false, error: 'denied' }));

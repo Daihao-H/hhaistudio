@@ -182,10 +182,24 @@ In your replies, [[clip:ID]] (by its id in film.html), [[t:SECONDS]], [[range:ST
 (0 is the first) and [[file:PATH]] (a file of the project) show as links that open it in Studio.`;
 
 /**
+ * 动效页（BAE，betterAfterEffects）在跑的时候，额外告诉 agent 的那一段：它自己那两百多个 MCP 工具就在会话里
+ * （服务器名 `bae`），另外还有一条 `hhai-bae` 命令可走。它不跑的时候整段不出现（免得 agent 去找不存在的东西）。
+ */
+export const BAE_INSTRUCTIONS = `## The motion page (BAE)
+
+This app also embeds BAE, a motion-graphics program, as its 动效 page: it sits beside this chat, showing the composition
+the person has open there. BAE's own MCP server is in this session as \`bae\` (HTTP), and the app put a command for it on
+your PATH: \`hhai-bae tools\` lists what it can do, \`hhai-bae call <tool> '<json>'\` runs one.
+
+When the person asks for motion — a title animation, a lower third, moving graphics — do it in BAE with those tools, not
+in film.html: add layers, keyframe them, then say what you made. It lands on the timeline when the person uses 动效's
+导入渲染结果 (or 引擎渲染); tell them that, and do not try to render it yourself.`;
+
+/**
  * What the agent is told about where it is, on top of its own instructions. `command`: the app's `openfilm` by its
  * whole path (openfilmCommand), named in place of the one on the PATH, which the agent's shell may not find first.
  */
-export function agentInstructions(command = null) {
+export function agentInstructions(command = null, bae = false) {
   const run = command ?? 'openfilm';
   const which = command
     ? `That is this app's own \`openfilm\` command, on the Studio beside you: run it by
@@ -201,7 +215,7 @@ The project is an HHAIStudio film: pages with window.film, cut together by film.
 project: you never need \`${run} open\` and never open Studio in a browser, and the person exports the film from it.
 Run \`${run} look\` after each change to see what you made. Reply in the language the person writes in.
 
-${STUDIO_REFERENCES}`;
+${STUDIO_REFERENCES}${bae ? `\n\n${BAE_INSTRUCTIONS}` : ''}`;
 }
 
 export const INSTRUCTIONS = agentInstructions();
@@ -213,10 +227,10 @@ export const INSTRUCTIONS = agentInstructions();
  * made is HHAIStudio's skills' (openfilm/skills coreSkills), which Pi lists after it and the agent reads when a task
  * needs one. `edit` false: the person turned HHAIStudio's `edit` off, so the prompt does not send the agent to it.
  */
-export function ownAgentPrompt({ edit = true } = {}) {
+export function ownAgentPrompt({ edit = true, bae = false } = {}) {
   const read = readFileSync(new URL('./agent-prompt.md', import.meta.url), 'utf8').trim();
   const prompt = edit ? read : read.replace(/: read `edit` before you make or change a film\./, '.');
-  return `${prompt}\n\n## Pointing at Studio\n\n${STUDIO_REFERENCES}`;
+  return `${prompt}\n\n## Pointing at Studio\n\n${STUDIO_REFERENCES}${bae ? `\n\n${BAE_INSTRUCTIONS}` : ''}`;
 }
 
 /**
@@ -1388,7 +1402,9 @@ export class AgentSession {
     }
     const node = nodeRuntime();
     const path = [this.opts.binDir, shell.PATH, this.opts.fallbackDir].filter(Boolean).join(PATH_SEP);
-    const instructions = agentInstructions(this.opts.binDir ? openfilmCommand(this.opts.binDir) : null);
+    /* 动效（BAE）现在在不在跑：在跑就把它接进会话（工具 + 命令 + 一段说明），没跑就什么都不变 */
+    const baeNow = this.opts.baeMcp?.() ?? null;
+    const instructions = agentInstructions(this.opts.binDir ? openfilmCommand(this.opts.binDir) : null, Boolean(baeNow));
     /* the app's own agent: what Pi runs with (its whole system prompt is ours), and the web search of `openfilm get`
        (OPENFILM_GET_WEB lists it) */
     const own = !harness ? {} : {
@@ -1398,7 +1414,7 @@ export class AgentSession {
     /* its skills and MCP servers: its maker's, HHAIStudio's skills, and the person's own only those let in (agent-skills.mjs) */
     const skills = this.opts.skills
       ? await sessionSkills(this.opts.agent, { cwd: this.opts.cwd, env: shell, ...this.opts.skills }).catch(() => null) : null;
-    if (harness) own.OPENFILM_PI = JSON.stringify({ agentDir: harness.home, models: harness.models, model: harness.model, systemPrompt: ownAgentPrompt({ edit: skills?.piSkills?.names.includes('edit') ?? true }), skills: skills?.piSkills ?? null });
+    if (harness) own.OPENFILM_PI = JSON.stringify({ agentDir: harness.home, models: harness.models, model: harness.model, systemPrompt: ownAgentPrompt({ edit: skills?.piSkills?.names.includes('edit') ?? true, bae: Boolean(baeNow) }), skills: skills?.piSkills ?? null });
     /* Developer mode: the agent's own logging switch, so the turn log has what its model got; none when the person
        set its telemetry themselves (agent-logs.mjs) */
     this.logging = this.opts.logDir && cli && !this.spec.adapter
@@ -1499,9 +1515,13 @@ export class AgentSession {
       clientInfo: CLIENT_INFO,
     }).catch((e) => { throw this.refuse(signInError(this.spec.label, e, { own: this.spec.login === null })); });
 
+    /* 动效（BAE）的 MCP：BAE 在跑就把它接进来 —— 它自己那两百多个工具就是「在 BAE 里搭动效」的手。
+       形状照 ACP 的 zMcpServerHttp：{ name, type:'http', url, headers:[{name,value}] }，口令是 BAE 每次启动随机给的。
+       没跑（没开动效页、也没预热）就不带这一条，和以前完全一样。 */
+    const bae = baeNow;
     const params = {
       cwd: this.opts.cwd,
-      mcpServers: [],
+      mcpServers: bae ? [{ name: 'bae', type: 'http', url: bae.url, headers: [{ name: 'Authorization', value: `Bearer ${bae.token}` }] }] : [],
       ...(skills?.additionalDirectories ? { additionalDirectories: skills.additionalDirectories } : {}),
       ...(claude ? { _meta: { systemPrompt: { append: instructions }, ...(skills?.claude ? { claudeCode: { options: skills.claude } } : {}) } } : {}),
     };

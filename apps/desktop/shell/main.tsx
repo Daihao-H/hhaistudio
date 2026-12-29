@@ -11,11 +11,12 @@ import { applyStudioHost } from 'hhai-studio/studio-ui/lib/host.ts';
 import { installDragGuard } from 'hhai-studio/studio-ui/lib/resource-drag.ts';
 
 import { CanvasModelPicker, canvasWritingModel } from '../chat/src/components/ModelPopover';
+import { WindowEdges } from './window-edges';
 import './shell.css';
 import '../chat/src/chat.css';
 
 host.canvasWriting = { Picker: CanvasModelPicker, selection: canvasWritingModel };
 applyStudioHost();
 installDragGuard();
-createRoot(document.getElementById('root')!).render(<StrictMode><FocusNav /><App /></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><WindowEdges /><FocusNav /><App /></StrictMode>);
 if (!stageScope) void import('../chat/src/mount').then(({ mountChat }) => mountChat(document.getElementById('of-chat')!));

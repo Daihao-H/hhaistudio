@@ -36,6 +36,15 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     /* 打开 .hgc：便携工程要先选一个工作副本的位置再解出来（走的是原来那个「打开 HGC 工程」的路） */
     open: () => ipcRenderer.invoke('desktop:hgc:open'),
   },
+  /* 动效工程：存在当前工程的 .film/motion 里、跟着 Project.hgc 存；BAE 只跟隐藏的工作副本打交道 */
+  motion: {
+    list: () => ipcRenderer.invoke('desktop:motion:list'),
+    create: () => ipcRenderer.invoke('desktop:motion:create'),
+    open: (id) => ipcRenderer.invoke('desktop:motion:open', { id: typeof id === 'string' ? id : '' }),
+    store: (id) => ipcRenderer.invoke('desktop:motion:store', { id: typeof id === 'string' ? id : '' }),
+    discard: (id) => ipcRenderer.invoke('desktop:motion:discard', { id: typeof id === 'string' ? id : '' }),
+    render: (opts) => ipcRenderer.invoke('desktop:motion:render', opts ?? null),
+  },
   /* part of the window as a JPEG (base64), for a reference's picture: null when it could not be taken */
   capture: (rect) => ipcRenderer.invoke('desktop:capture', rect),
 
@@ -129,6 +138,36 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     /* V3.5 C2: a material dragged in the window of its own, dropped on the main window's timeline */
     drag: (value) => ipcRenderer.send('desktop:satellite:drag', value),
     onDrag: on('desktop:satellite:drag'),
+  },
+
+  /* 窗口自己的四条边（A 方案：thickFrame:false 之后没有系统的拖边缩放了，页里的边条自己拖） */
+  frame: {
+    resizeBegin: (dir) => ipcRenderer.invoke('desktop:frame:resize-begin', String(dir ?? '')),
+    resize: (point) => ipcRenderer.send('desktop:frame:resize', point ?? null),
+    resizeEnd: () => ipcRenderer.send('desktop:frame:resize-end'),
+    maximized: () => ipcRenderer.invoke('desktop:frame:maximized'),
+  },
+
+  /* 动效页（BAE，src/bae.mjs）：一个原生程序（Rust + D3D12 的 AE 替代品）挂在我们主窗口的一块里，
+     所以这里只有「打开/收起/告诉它那块在哪」；引擎渲染（bae render）与 MCP（AI 搭动效）也走这几条 */
+  bae: {
+    state: () => ipcRenderer.invoke('desktop:bae:state'),
+    open: () => ipcRenderer.invoke('desktop:bae:open'),
+    prewarm: () => ipcRenderer.invoke('desktop:bae:prewarm'),
+    frame: (rect) => ipcRenderer.invoke('desktop:bae:frame', rect ?? null),
+    show: () => ipcRenderer.invoke('desktop:bae:show'),
+    hide: () => ipcRenderer.invoke('desktop:bae:hide'),
+    close: () => ipcRenderer.invoke('desktop:bae:close'),
+    pick: () => ipcRenderer.invoke('desktop:bae:pick'),
+    pickProject: () => ipcRenderer.invoke('desktop:bae:pick-project'),
+    render: (opts) => ipcRenderer.invoke('desktop:bae:render', opts ?? null),
+    active: () => ipcRenderer.invoke('desktop:bae:active'),
+    stamp: (project) => ipcRenderer.invoke('desktop:bae:stamp', { project }),
+    sync: (opts) => ipcRenderer.invoke('desktop:bae:sync', opts ?? null),
+    tools: () => ipcRenderer.invoke('desktop:bae:mcp-tools'),
+    mcp: (tool, args) => ipcRenderer.invoke('desktop:bae:mcp', { tool, args: args ?? {} }),
+    config: () => ipcRenderer.invoke('desktop:bae:mcp-config'),
+    onChange: on('desktop:bae'),
   },
 
   /* the CUDA runtime (runtime/): the page's status card — it is installed by its own installer, never downloaded */

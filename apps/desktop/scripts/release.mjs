@@ -144,6 +144,23 @@ const ffmpegFromArg = (process.argv.find((a) => a.startsWith('--ffmpeg-from='))?
    the zip but the checksum fetch still falls back to github). The zip passed here must be verified against
    SHASUMS256.txt before the build — the gate is the caller's, the bytes are the pack's. */
 const electronDistArg = (process.argv.find((a) => a.startsWith('--electron-dist='))?.slice('--electron-dist='.length) ?? '').trim();
+/* --bae-from=<dir>: 动效引擎 BAE（betterAfterEffects 0.2.6，Apache-2.0）解压出来的那份（bae.exe + shaders/）。
+   不给就用 apps/desktop/runtime/bae；两处都没有就不随包 —— 动效页会如实说「未随包」，src/bae.mjs 认
+   <resources>/bae/bae.exe。62 MB 上下（bae.exe 52.8 + 预编译着色器 9.4）。 */
+const baeFromArg = (process.argv.find((a) => a.startsWith('--bae-from='))?.slice('--bae-from='.length) ?? '').trim();
+const baeDir = [baeFromArg, join(desktop, 'runtime', 'bae')].filter(Boolean).find((one) => existsSync(join(one, 'bae.exe'))) ?? '';
+console.log(baeDir ? `motion engine: BAE bundled from ${baeDir}` : 'motion engine: BAE is not bundled (the Motion page will say so)');
+/* --bloodshot=<dir>: 程序化影片引擎 Bloodshot（MIT）的渲染运行时 —— films/（一片一个 exe）+ win/bin（影片要的 DLL，
+   约 169 MB）。不给就用 apps/desktop/runtime/bloodshot；两处都没有就不随包，画布的程序化影片节点会让人指一个
+   目录（prefs.bloodshotDir）或去扫库根（runtime/bloodshot），studio/server/bloodshot.mjs 的 locateBloodshot 认
+   <resources>/bloodshot/films。 */
+const bloodFromArg = (process.argv.find((a) => a.startsWith('--bloodshot='))?.slice('--bloodshot='.length) ?? '').trim();
+const bloodDir = [bloodFromArg, join(desktop, 'runtime', 'bloodshot')].filter(Boolean).find((one) => existsSync(join(one, 'films'))) ?? '';
+console.log(bloodDir ? `film engine: Bloodshot bundled from ${bloodDir}` : 'film engine: Bloodshot is not bundled (the canvas node will ask for its folder)');
+/* bae-host 是 Windows 自带 csc 编的十 KB 小程序：没有就现编（打包要它，动效页靠它把 BAE 挂进主窗口） */
+if (win && !existsSync(join(desktop, 'runtime', 'bae-host', 'baeHost.exe'))) {
+  execFileSync(process.execPath, [join(desktop, 'scripts', 'build-bae-host.mjs')], { stdio: 'inherit', cwd: desktop });
+}
 
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', ...opts });
 /* build-041 坑 1 的正式修法（041 用 PATH shim + NODE_OPTIONS 绕过，这是临时补丁；本轮入脚本）：Windows 下
@@ -495,6 +512,13 @@ await builder.build({
          src/bundled-fonts.mjs 认 <resources>/fonts。字体是 gitignore 的公开资产，缺了就是没跑 fetch-fonts，
          这里直接拦住，别出一个字体菜单里什么都没有的包 */
       { from: join(desktop, 'assets', 'fonts'), to: 'fonts' },
+      /* 动效引擎 BAE（betterAfterEffects 0.2.6，Apache-2.0，见 native/bae-host 与 src/bae.mjs）：
+         一个原生程序（Rust + D3D12），不是网页；挂进主窗口的那一小段 Win32 是 bae-host（只在 Windows 编） */
+      ...(win && baeDir ? [{ from: baeDir, to: 'bae' }] : []),
+      ...(win ? [{ from: join(desktop, 'runtime', 'bae-host'), to: 'bae-host' }] : []),
+      /* 程序化影片引擎 Bloodshot 的渲染运行时（MIT，见 studio/server/bloodshot.mjs 与 docs/BLOODSHOT-*）：
+         影厅 films/ 与影片要的 DLL win/bin 一起进 <resources>/bloodshot，装了包就能渲，不用另装编译器 */
+      ...(win && bloodDir ? [{ from: bloodDir, to: 'bloodshot' }] : []),
       /* macOS 侧保留独立的 remove-old-openfilm-app.sh 供需要时手动使用；自 P0-2 起首次启动不再自动调用，
          双应用并存为已接受场景（业务方 2026-11-18 拍板）。Windows 侧 installer.nsh 同样不再清理上游。 */
       ...(win ? [] : [{ from: join(desktop, 'scripts', 'remove-old-openfilm-app.sh'), to: 'scripts' }]),

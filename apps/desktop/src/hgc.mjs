@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, readFile, readdir, open, mkdtemp, mkdir, writeFile, cp, realpath, rename } from 'node:fs/promises';
 import { dirname, join, extname, relative, isAbsolute, sep } from 'node:path';
-import { sequenceOf, materialize, sourcesOf, partPath, maxParts } from './hgc-sequence.mjs';
+import { sequenceOf, materialize, sourcesOf, partPath, motionPath, maxParts, maxMotions } from './hgc-sequence.mjs';
 import { packMedia, unpackMedia, includesBoards, portableBytes, requireHgcSpace } from './hgc-media.mjs';
 import {identifyMedia,planMedia} from './hgc-relink.mjs';
 import {encodeSnapshot,decodeSnapshot} from './hgc-codec.mjs';
@@ -24,12 +24,26 @@ export async function metadataFiles(root) {
   if (!meta) return files;
   const dir = join(root,'.film','canvases');
   const folder = await lstat(dir).catch(e=>{ if (e.code !== 'ENOENT') throw e; });
-  if (!folder) return files;
-  if (!folder.isDirectory()) throw Error('画布目录无效');
-  const boards = (await readdir(dir)).map(name=>'.film/canvases/'+name)
-    .filter(name=>boardPath.test(name)).sort();
-  if (boards.length > maxBoards) throw Error('画布数量超出限制');
-  return [...files,...boards];
+  const boards = [];
+  if (folder) {
+    if (!folder.isDirectory()) throw Error('画布目录无效');
+    boards.push(...(await readdir(dir)).map(name=>'.film/canvases/'+name)
+      .filter(name=>boardPath.test(name)).sort());
+    if (boards.length > maxBoards) throw Error('画布数量超出限制');
+  }
+  return [...files,...boards,...await motionFiles(root)];
+}
+
+/** Motion projects kept beside the timeline: `.film/motion/<id>.bae` (motion-store.mjs writes them). */
+async function motionFiles(root) {
+  const dir = join(root,'.film','motion');
+  const folder = await lstat(dir).catch(e=>{ if (e.code !== 'ENOENT') throw e; });
+  if (!folder) return [];
+  if (!folder.isDirectory()) throw Error('动效目录无效');
+  const names = (await readdir(dir)).map(name=>'.film/motion/'+name)
+    .filter(name=>motionPath(name)).sort();
+  if (names.length > maxMotions) throw Error('动效数量超出限制');
+  return names;
 }
 
 // Follow only referenced compound timelines, including references to siblings.
@@ -273,7 +287,7 @@ export async function inspectHgc(file) {
     const changes=new Set();
     for (const name of new Set([...before.keys(),...now.keys()])) {
       if (before.get(name)!==now.get(name))
-        changes.add(labels[files.indexOf(name)] ?? (typeof name==='string' && partPath(name)?'子时间线':'其他工程数据'));
+        changes.add(labels[files.indexOf(name)] ?? (typeof name==='string' && partPath(name)?'子时间线': motionPath(name)?'动效工程':'其他工程数据'));
     }
     const usable=sequenceOf(Buffer.from(now.get('film.html'),'base64'));
     return {root,revision:row.id,changed:true,changes:[...changes],
@@ -308,12 +322,12 @@ async function readRevision(file,id,digest) {
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sequences' AND type='table'").get())
       sequence=db.prepare('SELECT document FROM sequences WHERE revision=? AND exact=1 AND length(document)<=?').get(id,limit)?.document;
   } finally { db.close(); }
-  if (!Array.isArray(parts) || parts.length > files.length+maxBoards+maxParts || parts[0]?.[0] !== files[0])
+  if (!Array.isArray(parts) || parts.length > files.length+maxBoards+maxParts+maxMotions || parts[0]?.[0] !== files[0])
     throw Error('快照结构异常');
   const data = new Map();
   for (const part of parts) {
     if (!Array.isArray(part) || part.length !== 2 || typeof part[0] !== 'string' ||
-        (!files.includes(part[0]) && !boardPath.test(part[0]) && !partPath(part[0])) || data.has(part[0]) || typeof part[1] !== 'string')
+        (!files.includes(part[0]) && !boardPath.test(part[0]) && !partPath(part[0]) && !motionPath(part[0])) || data.has(part[0]) || typeof part[1] !== 'string')
       throw Error('快照文件清单无效');
     const bytes = Buffer.from(part[1], 'base64');
     if (bytes.length > limit || bytes.toString('base64') !== part[1]) throw Error('快照数据异常');
@@ -363,7 +377,7 @@ export async function restoreHgc(file, id, digest, report = { unresolved: [], st
     version=await readRevision(file,base.id,base.digest);
     if (version.embedded) throw Error('便携工程不支持局部恢复');
     version.data.set(name,selected);
-    const ordered=[...files,...[...version.data.keys()].filter(n=>boardPath.test(n)||partPath(n)).sort()];
+    const ordered=[...files,...[...version.data.keys()].filter(n=>boardPath.test(n)||partPath(n)||motionPath(n)).sort()];
     const parts=ordered.filter(n=>version.data.has(n)).map(n=>[n,version.data.get(n).toString('base64')]);
     digest=hash(Buffer.from(JSON.stringify(parts)));
   }
@@ -407,6 +421,7 @@ export async function restoreHgc(file, id, digest, report = { unresolved: [], st
       report.unresolved=await plan.copy(root);
     }
     if ([...data.keys()].some(name=>boardPath.test(name))) await mkdir(join(root,'.film','canvases'));
+    if ([...data.keys()].some(name=>motionPath(name))) await mkdir(join(root,'.film','motion'),{recursive:true});
     for (const [name, bytes] of data) {
       if (partPath(name)) await mkdir(dirname(join(root,name)),{recursive:true});
       if (name !== files[0]) await writeFile(join(root, name), bytes, {flag:'wx'});
