@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CROSSFADE_MAX_MS, clampCrossfadeMs, autoCrossfadeFades, clipFade, clipFadeCurve, clipIdFor, clipKind, clipSpan, clipSpeed, effectiveFades, fadeGain, fadeKnots, fadeRamp, filmHtml, fittedFade, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
+import { CROSSFADE_MAX_MS, clampCrossfadeMs, autoCrossfadeFades, clipFade, clipFadeCurve, clipIdFor, clipKind, clipSpan, clipSpanLoose, clipSpeed, effectiveFades, fadeGain, fadeKnots, fadeRamp, filmHtml, fittedFade, kindOf, parseFilm, pictureRect, readFilm, readFilmFile, soundRole, sourceAt, srcHref } from './film-doc.mjs';
 import * as filmDoc from './film-doc.mjs';
 
 const film = (clip) => ({ stage: { w: 1920, h: 1080 }, tracks: [{ clips: [clip] }] });
@@ -819,5 +819,23 @@ test('effect presets: an empty list is absence and takes the head tag away; a ma
   const bad = page([[]], `<meta name="viewport" content="width=1080, height=1920">\n<meta name="openfilm:fx-presets" content='{bad'>`);
   assert.match(said(bad), /effect presets are Studio's, as JSON/);
   assert.match(problems({ stage: { w: 1, h: 1 }, tracks: [], fxPresets: { version: 1, items: [{ name: 'no id' }] } }), /effect presets are \{ "version": 1/);
+});
+
+
+
+test("clipSpanLoose: a trim past its file plays what the file has, and says it clamped", () => {
+  /* 叠放后写成 9.697 的片段，文件只有 9.5147:按文件末尾收口,片段留在原位 */
+  const dirty = { src: 'screen.mp4', id: 'screen', time: [0, 9.697] };
+  assert.throws(() => clipSpan(dirty, 9.5147, 'screen'), /ends past the file's length/);
+  const loose = clipSpanLoose(dirty, 9.5147, 'screen');
+  assert.equal(loose.clamped, true);
+  assert.deepEqual(loose.span, { from: 0, to: 9.5147, speed: 1, length: 9.5147 });
+  /* 正常片段原样通过,不被改写 */
+  const clean = clipSpanLoose({ src: 'a.mp4', time: [1, 4], speed: 2 }, 10);
+  assert.equal(clean.clamped, false);
+  assert.deepEqual(clean.span, { from: 1, to: 4, speed: 2, length: 1.5 });
+  /* 起点已越过文件末尾:没有可播的部分,仍按错误报出,不当成 0 长片段 */
+  assert.throws(() => clipSpanLoose({ src: 'a.mp4', time: [12, 14] }, 10, 'x'), /past the file's length/);
+  assert.throws(() => clipSpanLoose({ src: 'a.png', time: [4] }, undefined, 'y'), /a still has no length of its own/);
 });
 

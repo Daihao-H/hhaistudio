@@ -2,7 +2,7 @@
 // in host.mjs); the file's own elements are the clips: an <iframe> a web page, a <video>, an <img> a still, an
 // <audio> a sound for the mix. Where each plays and sits is what film-doc.mjs reads in the file, the same reading
 // Studio plays and exports by; how each looks is the file's own CSS. Track 0, the first <section>, is on top.
-import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipFade, clipFadeCurve, clipFadeManual, clipSpan, clipTag, declarations, effectiveFades, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
+import { MEDIA_RATE_MAX, MEDIA_RATE_MIN, clipFade, clipFadeCurve, clipFadeManual, clipSpan, clipSpanLoose, clipTag, declarations, effectiveFades, fadeGain, filmHead, fittedFade, keyframeBlocks, kindOf, mediaPlays, originOf, parseFilm, pictureRect, readFilmFile, sourceAt, sourceOf, speedAt, speedCurvePlayback, srcHref } from './film-doc.mjs';
 import { paintList, restore, standsInFor } from './overrides.mjs';
 import { installEditApi, resolveAnim } from './edit-api.mjs';
 import { expandMusicEdit } from './music-edit/expand.mjs';
@@ -1307,7 +1307,11 @@ function settle(c, row, track, ti) {
   c.disabled = Boolean(row.disabled);
   c.volume = track.muted || c.hidden || c.disabled || c.missing ? 0 : (row.volume ?? 1);
   try {
-    c.span = clipSpan(row, c.native, where);
+    /* a trim written past its file (an agent's write, a compound's copy) plays what the file has instead of
+       failing the whole film: the clip keeps its place, its length ends where the media does */
+    const loose = clipSpanLoose(row, c.native, where);
+    c.span = loose.span;
+    if (loose.clamped) c.clamped = true;
   } catch (error) {
     /* an editor's preview plays on past a clip that cannot be timed (SKIP_MISSING): a file gone, or a #t= past its
        end. A sound or a video plays what it has; anything else takes no time — the rest of the film still loads */

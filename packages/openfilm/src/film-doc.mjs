@@ -1912,3 +1912,32 @@ export function filmHtml(value, before = '') {
   for (const e of edits.sort((a, b) => b.start - a.start)) head = head.slice(0, e.start) + e.text + head.slice(e.end);
   return head + body + old.text.slice(old.layout.bodyEnd);
 }
+
+/**
+ * clipSpan, but a trim that runs past its file is pulled back to the file's end instead of throwing.
+ *
+ * Writing a clip longer than its file happens outside the timeline's own fences (an agent's write, a compound's
+ * copy, an old file): the player and the composer then had nothing to draw with and the whole film failed to load.
+ * The file's end is the only honest answer there — play what exists — so `time` is clamped to `native` and the
+ * span is built again. A trim that cannot be saved any other way (a start past the end, an empty range) is still
+ * reported as the error it is.
+ *
+ * @returns {{ span: { from: number, to: number, speed: number, length: number, [key: string]: unknown }, clamped: boolean }}
+ */
+export function clipSpanLoose(clip, native, where = 'clip') {
+  try {
+    return { span: clipSpan(clip, native, where), clamped: false };
+  } catch (e) {
+    if (!(isFinite(native) && native > 0) || !Array.isArray(clip.time)) throw e;
+    const [from, to] = clip.time;
+    if (!(isFinite(from) && from >= 0)) throw e;
+    const fixedTo = from <= native ? native : from;
+    if (fixedTo === to) throw e;
+    const again = { ...clip, time: [from, fixedTo] };
+    try {
+      return { span: clipSpan(again, native, where), clamped: true };
+    } catch {
+      throw e;
+    }
+  }
+}
