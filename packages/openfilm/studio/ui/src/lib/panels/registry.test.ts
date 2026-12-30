@@ -95,7 +95,7 @@ test('the workspace pages exist and every preset belongs to one of them', () => 
   for (const page of ['media', 'edit', 'composite', 'color', 'audio', 'deliver', 'canvas']) {
     assert.ok((WORKSPACE_PAGES as readonly string[]).includes(page), page);
   }
-  assert.deepEqual([...LAYOUT_STRUCTURES], ['edit', 'audio', 'deliver']);
+  assert.deepEqual([...LAYOUT_STRUCTURES], ['media', 'edit', 'composite', 'color', 'audio', 'deliver']);
   assert.ok(!(WORKSPACE_PAGES as readonly string[]).includes('ai'), 'the AI page is gone: its cards are canvas nodes now');
   for (const preset of WORKSPACE_PRESETS) {
     assert.ok((WORKSPACE_PAGES as readonly string[]).includes(preset.basePage), preset.id);

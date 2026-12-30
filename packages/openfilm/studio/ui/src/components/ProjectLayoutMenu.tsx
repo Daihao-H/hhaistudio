@@ -84,7 +84,8 @@ export function ProjectLayoutMenu({ className, value, onChange, onReset, hasChat
     trigger={<button ref={button} data-layout-trigger type="button" disabled={layoutEditing} className={className} aria-label={t('layout.title')} aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined}><PanelsRightBottom size={16}/></button>}>
     <div ref={panel} id={id} data-layout-menu role="dialog" tabIndex={-1} aria-label={t('layout.title')} className={styles.menu}>
       <div className={styles.heading}><strong>{t('layout.title')}</strong><button type="button" data-layout-reset-legacy="" className={styles.reset} onClick={onReset}><RotateCcw size={12}/>{t('layout.restoreDefault')}</button></div>
-      {/* the three editing structures: their entries used to be top-bar tabs, now they are chosen here */}
+      {/* the editing structures, 素材 → 剪辑 → 合成 → 调色 → 音频 → 交付: their entries used to be top-bar tabs, now
+          they are chosen here (QA B12: 素材/合成/调色 used to hide in the 视图 menu only) */}
       {!onlyCanvas ? <div className={styles.structures} role="group" aria-label={t('workspacePages.title')}>
         {LAYOUT_STRUCTURES.map(id=><button key={id} data-layout-page={id} type="button" aria-pressed={value.page===id} className={styles.structure} onClick={()=>{if(value.page!==id)onSelectPage(id);}}>{t(`workspacePages.${id}`)}</button>)}
       </div> : null}

@@ -6,8 +6,8 @@ import { defaultDockTree } from './workspace-dock.ts';
 
 const storage = (entries: Record<string, string>) => ({ getItem: (key: string) => entries[key] ?? null });
 
-test('the layout menu switches between exactly the three editing structures', () => {
-  assert.deepEqual([...LAYOUT_STRUCTURES], ['edit', 'audio', 'deliver']);
+test('the layout menu switches between the editing structures, all on the edit geometry', () => {
+  assert.deepEqual([...LAYOUT_STRUCTURES], ['media', 'edit', 'composite', 'color', 'audio', 'deliver']);
   for (const page of LAYOUT_STRUCTURES) {
     assert.equal(PAGE_PROFILES[page].mode, 'edit', `${page} borrows the edit geometry`);
     assert.equal(PAGE_PROFILES[page].enabled, true, `${page} is selectable`);

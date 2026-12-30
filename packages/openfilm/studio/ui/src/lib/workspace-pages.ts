@@ -10,10 +10,12 @@ export type WorkspaceBaseMode = 'edit' | 'canvas';
 export const WORKSPACE_PAGES: readonly WorkspacePage[] = ['media', 'edit', 'composite', 'color', 'audio', 'deliver', 'canvas'];
 
 /**
- * The three editing structures the layout menu switches between. They share the edit geometry and differ in the
- * panels they allow; Canvas is its own mode (a creative board, not an editing structure), so it keeps its own switch.
+ * The pages the layout menu switches between: the whole workshop, in the order a film is made (素材 → 剪辑 → 合成 →
+ * 调色 → 音频 → 交付). 素材/合成/调色 used to be reachable only from the 视图 menu, which read as a dead end next to
+ * 剪辑/音频/交付（QA B12）；they are real pages with their own panels (PAGE_PROFILES), so they belong in the switch.
+ * Canvas is its own mode (a creative board, not an editing structure), so it keeps its own switch.
  */
-export const LAYOUT_STRUCTURES: readonly WorkspacePage[] = ['edit', 'audio', 'deliver'];
+export const LAYOUT_STRUCTURES: readonly WorkspacePage[] = ['media', 'edit', 'composite', 'color', 'audio', 'deliver'];
 
 export const isWorkspacePage = (value: unknown): value is WorkspacePage =>
   typeof value === 'string' && (WORKSPACE_PAGES as readonly string[]).includes(value);
