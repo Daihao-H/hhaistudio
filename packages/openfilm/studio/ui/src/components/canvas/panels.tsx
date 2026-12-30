@@ -777,6 +777,11 @@ function MakePanelBody({ id, data }: { id: string; data: MakeData }) {
             })}
           </div>
         ) : null}
+        {data.make === 'image' && !pictureInputs.length && (data.versions?.length ?? 0) > 0 ? (
+          /* 有版本、没接线：面板里一个参考图控件都不会出现，最容易被当成"控件坏了"。
+             这里直说这张是版本，想图生图/扩图得用「上传作输入」接一张。 */
+          <p className="mt-1.5 text-[11px] leading-snug text-[var(--cv-ink-3)]">{t('canvas.make.versionOnlyHint')}</p>
+        ) : null}
         {data.make === 'image' && (data.opts?.mask || data.opts?.markup) ? (
           <div className="mt-2.5 flex items-center gap-1">
             {/* what of the first picture is redrawn: a mask or the changes drawn on it, kept with the node */}

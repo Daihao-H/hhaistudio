@@ -2495,7 +2495,9 @@ export const zhCN: Words = {
     },
     try: {
       title: '试试',
-      fromPicture: '图生图',
+      /* 两个上传入口长得一样，结果完全不同：接进来的是参考图（出现图生图/改动幅度/扩图），
+         传成版本只是把这张图挂在本节点上（版本条里多一张，参数一个都不出现）。文案上必须分开。 */
+      fromPicture: '接一张图（图生图）',
       write: '自己编写内容',
       toImage: '文生图片',
       toVideo: '文生视频',
@@ -2503,9 +2505,9 @@ export const zhCN: Words = {
       firstLast: '首尾帧生成视频',
       firstFrame: '首帧生成视频',
       upload: {
-        image: '上传图片',
-        video: '上传视频',
-        audio: '上传音频',
+        image: '上传为新版本',
+        video: '上传为新版本',
+        audio: '上传为新版本',
       },
     },
     cut: {
@@ -2556,7 +2558,8 @@ export const zhCN: Words = {
     },
     panel: {
       connect: '去设置连接服务',
-      upload: '上传',
+      /* 这个按钮走 board.upload(id,'input')：新建文件节点并接线，是「作为输入」；卡片右上那个才是「新版本」 */
+      upload: '上传作输入',
       fromBoard: '画布参考',
       fromAssets: '素材库',
       nothingOnBoard: '画布上还没有可以连入的节点',
@@ -2683,6 +2686,8 @@ export const zhCN: Words = {
       expandPct: '扩图幅度',
       expandShown: '{n}%',
       expandHint: '扩出去的部分由模型按提示词补画；单边到 1024 就停。',
+      /* 节点上有版本、但没有输入连线时最容易被当成"控件坏了"：说清楚两种上传各是什么 */
+      versionOnlyHint: '卡片上这张是「版本」，不是参考图；要图生图 / 改动幅度 / 扩图，点「上传作输入」接一张。',
       refStrength: '贴合参考图',
       refStrengthShown: '{n}×',
       refStrengthHint: '越高越贴近参考图；需要 edit LoRA，过高会变成拼贴。',

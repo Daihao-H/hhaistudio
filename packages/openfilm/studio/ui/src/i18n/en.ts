@@ -2494,7 +2494,7 @@ export const en = {
     },
     try: {
       title: 'Try',
-      fromPicture: 'From a picture',
+      fromPicture: 'Wire a picture in (image to image)',
       write: 'Write it myself',
       toImage: 'Text to picture',
       toVideo: 'Text to video',
@@ -2502,9 +2502,9 @@ export const en = {
       firstLast: 'Video from first & last frames',
       firstFrame: 'Video from a first frame',
       upload: {
-        image: 'Upload a picture',
-        video: 'Upload a video',
-        audio: 'Upload a sound',
+        image: 'Upload as a new version',
+        video: 'Upload as a new version',
+        audio: 'Upload as a new version',
       },
     },
     cut: {
@@ -2555,7 +2555,7 @@ export const en = {
     },
     panel: {
       connect: 'Connect a service',
-      upload: 'Upload',
+      upload: 'Upload as input',
       fromBoard: 'From the canvas',
       fromAssets: 'From Assets',
       nothingOnBoard: 'Nothing on the canvas to wire in yet',
@@ -2682,6 +2682,7 @@ export const en = {
       expandPct: 'How far',
       expandShown: '{n}%',
       expandHint: 'The model paints what the frame grows into; each side stops at 1024.',
+      versionOnlyHint: 'What the card shows is a version, not a reference picture. To get image-to-image, change strength or expand, wire one in with “Upload as input”.',
       refStrength: 'Follow the references',
       refStrengthShown: '{n}×',
       refStrengthHint: 'Higher stays closer to the references; needs the edit LoRA, and too high turns into a collage.',

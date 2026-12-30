@@ -2474,6 +2474,7 @@ export const es: Words = {
       expandPct: 'Cuánto',
       expandShown: '{n}%',
       expandHint: 'El modelo pinta lo que crece el marco; cada lado se detiene en 1024.',
+      versionOnlyHint: 'Lo que ves en la tarjeta es una «versión», no una imagen de referencia. Para imagen a imagen, intensidad del cambio o expandir, conecta una con «Subir como entrada».',
       refStrength: 'Seguir las referencias',
       refStrengthShown: '{n}×',
       refStrengthHint: 'Más alto se acerca más a las referencias; requiere el LoRA de edición y un valor muy alto se vuelve collage.',

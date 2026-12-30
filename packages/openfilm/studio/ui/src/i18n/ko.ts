@@ -2471,6 +2471,7 @@ export const ko: Words = {
       expandPct: '확장 정도',
       expandShown: '{n}%',
       expandHint: '늘어난 부분은 프롬프트에 따라 모델이 그려 넣습니다. 한 변 1024에서 멈춥니다.',
+      versionOnlyHint: '카드에 보이는 것은 «버전»이며 참조 이미지가 아닙니다. 이미지로 생성·변경 정도·확장을 쓰려면 «입력으로 업로드»로 사진을 연결하세요.',
       refStrength: '참조에 맞추기',
       refStrengthShown: '{n}×',
       refStrengthHint: '높을수록 참조 이미지에 가깝습니다. 편집 LoRA가 필요하며 너무 높으면 콜라주가 됩니다.',

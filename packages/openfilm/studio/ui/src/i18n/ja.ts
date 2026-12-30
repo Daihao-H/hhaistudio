@@ -2474,6 +2474,7 @@ export const ja: Words = {
       expandPct: '広げる量',
       expandShown: '{n}%',
       expandHint: '広げた部分はプロンプトに沿ってモデルが描き足します。一辺 1024 で止まります。',
+      versionOnlyHint: 'カード上のこれは「バージョン」で参照画像ではありません。画像から生成・変更の強さ・外側に広げるを使うには「入力をアップロード」で一枚つないでください。',
       refStrength: '参照に寄せる',
       refStrengthShown: '{n}×',
       refStrengthHint: '高いほど参照画像に近づきます。編集 LoRA が必要で、上げすぎると合成画像になります。',
