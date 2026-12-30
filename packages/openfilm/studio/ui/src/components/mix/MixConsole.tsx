@@ -19,6 +19,37 @@ export type MixSource = { id: string; label: string };
 const EQ_TYPES: EqType[] = ['highpass', 'lowpass', 'peaking', 'lowshelf', 'highshelf'];
 const INPUT = 'h-6 w-full select-text rounded border border-[var(--border)] bg-[var(--bg-input,var(--bg-panel))] px-1 text-[11px] text-[var(--text)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]';
 
+/* 控件参数范围与后端 `src/audio-fx.mjs` 的归一化口径一致；超出范围在前端先钳住，后端兜底再回落一次。 */
+const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+
+function ParamField({ label, unit, min, max, step, value, aria, onCommit }: {
+  label: string; unit?: string; min: number; max: number; step?: number;
+  value: number; aria: string; onCommit: (v: number) => void;
+}) {
+  return (
+    <label className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <input className={`${INPUT} w-14 tabular-nums`} type="number" min={min} max={max} step={step}
+        value={Math.round(value * 100) / 100} aria-label={aria}
+        onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onCommit(clamp(n, min, max)); }} />
+      {unit ? <span className="w-7 shrink-0 text-[9px] text-[var(--text-faint)]">{unit}</span> : null}
+    </label>
+  );
+}
+
+function DyncModule({ title, enabled, onToggle, children }: {
+  title: string; enabled: boolean; onToggle: (on: boolean) => void; children?: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-0.5 rounded-[6px] border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
+      <label className="flex items-center gap-1 text-[var(--text-faint)]">
+        <input type="checkbox" checked={enabled} onChange={(e) => onToggle(e.target.checked)} />{title}
+      </label>
+      {children}
+    </div>
+  );
+}
+
 function blank(id: string, name?: string): Channel {
   return {
     id, ...(name ? { name } : {}), gainDb: 0, pan: 0, mute: false, solo: false, eq: [],
@@ -382,62 +413,84 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
         <div className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">
           <span className="flex-1">{t('mix.eq')}</span>
           <button type="button" aria-label={t('mix.addBand')} disabled={channel.eq.length >= 6}
-            onClick={() => onPatch((c) => { if (c.eq.length < 6) c.eq.push({ type: 'peaking', freq: 1000, q: 1, gainDb: 0 }); })}
+            onClick={() => onPatch((c) => { if (c.eq.length < 6) c.eq.push({ type: 'peaking', freq: 1000, q: 0.707, gainDb: 0 }); })}
             className="grid h-4 w-4 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
             <Plus size={11} />
           </button>
         </div>
         {channel.eq.map((band, i) => (
-          <div key={i} className="mt-0.5 flex items-center gap-0.5">
-            <select className={INPUT} value={band.type} aria-label={t('mix.eq')}
-              onChange={(e) => { const v = e.target.value as EqType; onPatch((c) => { c.eq[i].type = v; }); }}>
-              {EQ_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-            </select>
-            <input className={INPUT} type="number" value={band.freq} aria-label="Hz"
-              onChange={(e) => { const v = num(e.target.value, band.freq); onPatch((c) => { c.eq[i].freq = v; }); }} />
-            <input className={INPUT} type="number" step={0.1} value={band.gainDb} aria-label="dB"
-              onChange={(e) => { const v = num(e.target.value, band.gainDb); onPatch((c) => { c.eq[i].gainDb = v; }); }} />
-            <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.eq.splice(i, 1); })}
-              className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-              <Trash2 size={10} />
-            </button>
+          <div key={i} className="mt-1 space-y-0.5">
+            <div className="flex items-center gap-0.5">
+              <select className={INPUT} value={band.type} aria-label={t('mix.eq')}
+                onChange={(e) => onPatch((c) => { c.eq[i].type = e.target.value as EqType; })}>
+                {EQ_TYPES.map((type) => <option key={type} value={type}>{t(`mix.eqType.${type}`)}</option>)}
+              </select>
+              <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.eq.splice(i, 1); })}
+                className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                <Trash2 size={10} />
+              </button>
+            </div>
+            <ParamField label={t('mix.freq')} unit="Hz" min={20} max={20000} step={10} value={band.freq} aria={`freq ${channel.id}`}
+              onCommit={(v) => onPatch((c) => { c.eq[i].freq = v; })} />
+            <ParamField label={t('mix.q')} min={0.1} max={20} step={0.1} value={band.q} aria={`Q ${channel.id}`}
+              onCommit={(v) => onPatch((c) => { c.eq[i].q = v; })} />
+            <ParamField label={t('mix.gainDb')} unit="dB" min={-24} max={24} step={0.5} value={band.gainDb} aria={`gain ${channel.id}`}
+              onCommit={(v) => onPatch((c) => { c.eq[i].gainDb = v; })} />
           </div>
         ))}
       </div>
 
-      <div className="space-y-0.5 rounded-[6px] border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
-        <label className="flex items-center gap-1 text-[var(--text-faint)]">
-          <input type="checkbox" checked={!!channel.compressor} onChange={(e) => onPatch((c) => {
-            c.compressor = e.target.checked ? { thresholdDb: -18, ratio: 4, attackMs: 10, releaseMs: 250 } : null;
-          })} />{t('mix.compressor')}
-        </label>
+      <DyncModule title={t('mix.compressor')} enabled={!!channel.compressor}
+        onToggle={(on) => onPatch((c) => {
+          c.compressor = on ? { thresholdDb: -18, ratio: 4, attackMs: 10, releaseMs: 250, kneeDb: 6, makeupDb: 0 } : null;
+        })}>
         {channel.compressor ? (
-          <div className="flex gap-0.5">
-            <input className={INPUT} type="number" value={channel.compressor.thresholdDb} aria-label="threshold"
-              onChange={(e) => { const v = num(e.target.value, -18); onPatch((c) => { if (c.compressor) c.compressor.thresholdDb = v; }); }} />
-            <input className={INPUT} type="number" step={0.1} value={channel.compressor.ratio} aria-label="ratio"
-              onChange={(e) => { const v = num(e.target.value, 4); onPatch((c) => { if (c.compressor) c.compressor.ratio = v; }); }} />
-          </div>
+          <>
+            <ParamField label={t('mix.threshold')} unit="dB" min={-80} max={-0.1} step={0.5} value={channel.compressor.thresholdDb}
+              aria="compressor threshold" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.thresholdDb = v; })} />
+            <ParamField label={t('mix.ratio')} min={1} max={20} step={0.1} value={channel.compressor.ratio}
+              aria="compressor ratio" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.ratio = v; })} />
+            <ParamField label={t('mix.attack')} unit="ms" min={0.1} max={2000} step={1} value={channel.compressor.attackMs}
+              aria="compressor attack" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.attackMs = v; })} />
+            <ParamField label={t('mix.release')} unit="ms" min={1} max={10000} step={10} value={channel.compressor.releaseMs}
+              aria="compressor release" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.releaseMs = v; })} />
+            <ParamField label={t('mix.knee')} unit="dB" min={0} max={24} step={0.5} value={channel.compressor.kneeDb ?? 6}
+              aria="compressor knee" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.kneeDb = v; })} />
+            <ParamField label={t('mix.makeup')} unit="dB" min={0} max={24} step={0.5} value={channel.compressor.makeupDb ?? 0}
+              aria="compressor makeup" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.makeupDb = v; })} />
+          </>
         ) : null}
-        <label className="flex items-center gap-1 text-[var(--text-faint)]">
-          <input type="checkbox" checked={!!channel.gate} onChange={(e) => onPatch((c) => {
-            c.gate = e.target.checked ? { thresholdDb: -45, attackMs: 5, releaseMs: 120 } : null;
-          })} />{t('mix.gate')}
-        </label>
+      </DyncModule>
+
+      <DyncModule title={t('mix.gate')} enabled={!!channel.gate}
+        onToggle={(on) => onPatch((c) => {
+          c.gate = on ? { thresholdDb: -45, attackMs: 5, releaseMs: 120 } : null;
+        })}>
         {channel.gate ? (
-          <input className={INPUT} type="number" value={channel.gate.thresholdDb} aria-label="gate threshold"
-            onChange={(e) => { const v = num(e.target.value, -45); onPatch((c) => { if (c.gate) c.gate.thresholdDb = v; }); }} />
+          <>
+            <ParamField label={t('mix.threshold')} unit="dB" min={-96} max={0} step={0.5} value={channel.gate.thresholdDb}
+              aria="gate threshold" onCommit={(v) => onPatch((c) => { if (c.gate) c.gate.thresholdDb = v; })} />
+            <ParamField label={t('mix.attack')} unit="ms" min={0.1} max={2000} step={1} value={channel.gate.attackMs}
+              aria="gate attack" onCommit={(v) => onPatch((c) => { if (c.gate) c.gate.attackMs = v; })} />
+            <ParamField label={t('mix.release')} unit="ms" min={1} max={10000} step={10} value={channel.gate.releaseMs}
+              aria="gate release" onCommit={(v) => onPatch((c) => { if (c.gate) c.gate.releaseMs = v; })} />
+          </>
         ) : null}
-        <label className="flex items-center gap-1 text-[var(--text-faint)]">
-          <input type="checkbox" checked={!!channel.limiter} onChange={(e) => onPatch((c) => {
-            c.limiter = e.target.checked ? { ceilingDb: -1, releaseMs: 60 } : null;
-          })} />{t('mix.limiter')}
-        </label>
+      </DyncModule>
+
+      <DyncModule title={t('mix.limiter')} enabled={!!channel.limiter}
+        onToggle={(on) => onPatch((c) => {
+          c.limiter = on ? { ceilingDb: -1, releaseMs: 60 } : null;
+        })}>
         {channel.limiter ? (
-          <input className={INPUT} type="number" step={0.1} value={channel.limiter.ceilingDb} aria-label="ceiling"
-            onChange={(e) => { const v = num(e.target.value, -1); onPatch((c) => { if (c.limiter) c.limiter.ceilingDb = v; }); }} />
+          <>
+            <ParamField label={t('mix.ceiling')} unit="dB" min={-30} max={0} step={0.1} value={channel.limiter.ceilingDb}
+              aria="limiter ceiling" onCommit={(v) => onPatch((c) => { if (c.limiter) c.limiter.ceilingDb = v; })} />
+            <ParamField label={t('mix.release')} unit="ms" min={1} max={1000} step={5} value={channel.limiter.releaseMs}
+              aria="limiter release" onCommit={(v) => onPatch((c) => { if (c.limiter) c.limiter.releaseMs = v; })} />
+          </>
         ) : null}
-      </div>
+      </DyncModule>
 
       {which === 'master' ? null : (
         <div className="rounded-[6px] border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
