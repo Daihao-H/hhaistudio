@@ -164,7 +164,7 @@ import { layoutFromPreset } from '@/lib/workspace/preset-layout';
 import { presetOf } from '@/lib/workspace/presets';
 import type { WorkspacePresetId } from '@/lib/panels/registry';
 import { canPopOut, openSatellite, satellitePanelOf } from '@/lib/satellite-window';
-import { pageProfile } from '@/lib/workspace-pages';
+import { pageProfile, WORKSPACE_PAGES } from '@/lib/workspace-pages';
 import { WorkspaceEditor, WorkspaceSeams } from './WorkspaceEditor';
 import { WorkspaceLibraryPane } from './WorkspaceLibraryPane';
 import { HIT_24, PANE_BAR, PANE_BTN_ON, PANE_TOGGLE, PANE_TOGGLE_ICON } from './dock-pane-bar';
@@ -7128,7 +7128,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     return () => window.removeEventListener('keydown', onKey);
   }, [saveAsNow, saveNow]);
   const appMenuGroups = React.useMemo<MenuBarGroup[]>(() => {
-    const pages: WorkspacePage[] = ['canvas'];
+    /* 视图菜单列全部工作页（素材/剪辑/合成/调色/音频/交付/画布），不止画布：这是画布页上唯一不先
+       「返回主界面」也能换页的地方（QA B12） */
+    const pages: WorkspacePage[] = [...WORKSPACE_PAGES];
     return [
       {
         id: 'file',
