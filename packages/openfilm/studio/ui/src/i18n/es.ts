@@ -8,6 +8,15 @@ const TRASH = typeof navigator !== 'undefined' && /^win/i.test(navigator.platfor
   : typeof navigator !== 'undefined' && /^mac/i.test(navigator.platform) ? 'la Papelera' : 'la papelera';
 
 export const es: Words = {
+  motion: {
+    autoSyncPrefix: "Error de sincronización automática (borrador conservado): ",
+    stampFailed: "No se pudo leer la copia de trabajo (perdida o bloqueada); el borrador no está sincronizado",
+    saveStepFailed: "No se pudo guardar en el proyecto: {error}",
+    renderStepFailed: "Error al renderizar: {error}",
+    draftKept: "Se conservó y reabrió tu copia de trabajo sin sincronizar; usa «Sincronizar» para guardarla",
+    unsyncedBadge: "Borrador sin sincronizar conservado",
+    retrySync: "Reintentar",
+  },
   nav: {
     projects: 'Proyectos',
     desktop: 'Escritorio',
@@ -1990,6 +1999,7 @@ export const es: Words = {
   },
   /* the pages of the workspace: the top bar's tab list carries the Canvas and AI switches (方案一 §〇 C01) */
   workspacePages: {
+    main: "Principal",
     title: 'Páginas del espacio de trabajo',
     canvas: 'Lienzo',
     edit: 'Edición',
@@ -2568,6 +2578,8 @@ export const es: Words = {
     compoundClip: 'Clip compuesto',
     compoundOpenHint: 'Clip compuesto · Haz doble clic para abrirlo',
     sourceOpenHint: 'Haz doble clic para abrir en el monitor',
+
+    motionOpenHint: "Clip de efecto · doble clic para editar en Efectos",
     sourceClip: 'Página de origen',
     sourceArrowHint: 'Haz clic para ver las capas de la página de origen',
     sourceLayers: 'Capas de la página de origen',

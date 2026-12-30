@@ -2187,6 +2187,7 @@ export const zhCN: Words = {
     resizeLibrary: "调整资源库尺寸",
   },
   workspacePages: {
+    main: "主界面",
     media: "素材",
     mediaTip: "浏览素材并在源监视器预览",
     composite: "合成",
@@ -2211,6 +2212,13 @@ export const zhCN: Words = {
   },
   /* 动效页：BAE（betterAfterEffects，Apache-2.0）挂在我们主窗口里的一块，见 components/motion/MotionView.tsx */
   motion: {
+    autoSyncPrefix: "自动同步失败（草稿已保留）：",
+    stampFailed: "读不到工作副本（文件可能丢失或被占用），草稿未标记为已同步",
+    saveStepFailed: "存回工程失败：{error}",
+    renderStepFailed: "渲染失败：{error}",
+    draftKept: "已保留你上次未同步的工作副本并继续打开；点「同步到主界面」即可存回工程",
+    unsyncedBadge: "未同步草稿已保留",
+    retrySync: "重试同步",
     entry: "动效",
     title: "动效",
     idle: "未启动",
@@ -2819,6 +2827,8 @@ export const zhCN: Words = {
     compoundClip: '复合片段',
     compoundOpenHint: '复合片段 · 双击进入',
     sourceOpenHint: '双击在预览中打开素材',
+
+    motionOpenHint: "动效片段 · 双击进入动效编辑",
     sourceClip: '源页面片段',
     sourceArrowHint: '点击展开源页面的图层',
     sourceLayers: '源页面图层',

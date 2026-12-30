@@ -30,6 +30,8 @@ interface BaeState {
   mcp: { url: string; port: number | null } | null;
   log: string;
   error?: string;
+  /** 打过 HHAIStudio 原生工具条补丁的 BAE 正在跑（六枚按钮已在 BAE 工具条里） */
+  nativeTools?: boolean;
 }
 
 interface BaeBridge {
@@ -52,7 +54,7 @@ interface BaeBridge {
   tools: () => Promise<{ ok: boolean; tools?: { name: string; description: string }[]; error?: string }>;
   mcp: (tool: string, args?: Record<string, unknown>) => Promise<{ ok: boolean; text?: string; error?: string }>;
   config: () => Promise<{ ok: boolean; path?: string; error?: string }>;
-  onChange: (listener: (event: { type: string }) => void) => () => void;
+  onChange: (listener: (event: { type: string; action?: string }) => void) => () => void;
 }
 
 const bridge = (): BaeBridge | null => (window as unknown as { openfilmNative?: { bae?: BaeBridge } }).openfilmNative?.bae ?? null;
@@ -60,11 +62,11 @@ const bridge = (): BaeBridge | null => (window as unknown as { openfilmNative?: 
 /** 工程自己的动效（主进程 src/motion-store.mjs）：存在 .film/motion/<id>.bae，跟着 Project.hgc 一起存。 */
 interface MotionBridge {
   list: () => Promise<{ ok: boolean; items?: { id: string; bytes: number; at: string }[]; error?: string }>;
-  create: () => Promise<{ ok: boolean; id?: string; error?: string }>;
-  open: (id: string) => Promise<{ ok: boolean; id?: string; file?: string; error?: string }>;
-  store: (id: string) => Promise<{ ok: boolean; bytes?: number; revision?: number; error?: string }>;
-  render: (opts: { id: string; comp?: string; resolution?: string }) => Promise<{ ok: boolean; out?: string; comp?: string; ms?: number; error?: string }>;
-  discard: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  create: (projectId?: string) => Promise<{ ok: boolean; id?: string; error?: string }>;
+  open: (id: string, projectId?: string) => Promise<{ ok: boolean; id?: string; file?: string; state?: string; recovered?: boolean; pendingWork?: boolean; error?: string }>;
+  store: (id: string, projectId?: string) => Promise<{ ok: boolean; bytes?: number; revision?: number; error?: string }>;
+  render: (opts: { id: string; comp?: string; resolution?: string; projectId?: string }) => Promise<{ ok: boolean; out?: string; comp?: string; ms?: number; error?: string }>;
+  discard: (id: string, projectId?: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const motionBridge = (): MotionBridge | null =>
@@ -95,6 +97,8 @@ export interface MotionViewProps {
   onMotionChange?: (id: string | null) => void;
   /** 把这条动效渲出来的那条片段放进时间轴（同路径就只刷新内容），返回新落上的条数 */
   onPlaceMotion?: (id: string) => Promise<number>;
+  /** 所属工程 id：存与渲都绑定这个工程，中途切工程则拒绝继续，防串工程 */
+  projectId?: string | null;
 }
 
 const BTN = 'flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50';
@@ -102,7 +106,7 @@ const BTN = 'flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text
 const BTN_SM = 'flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50';
 const BTN_PRIMARY = 'flex h-[28px] shrink-0 items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--accent)] px-3 text-[12px] font-semibold text-white transition hover:brightness-110 disabled:opacity-60';
 
-export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, onError, motionId = null, onMotionChange, onPlaceMotion }: MotionViewProps) {
+export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, onError, motionId = null, onMotionChange, onPlaceMotion, projectId = null }: MotionViewProps) {
   const t = useT();
   /* contextBridge 每次读 window.openfilmNative.bae 都给一个新的代理对象（身份每次都变）：放进 state 只取一次。
      否则每次重渲染都把下面那些 effect 的依赖判成「变了」→ 清理再重跑，进页时的「打开→摆位→显示」永远走不完
@@ -161,9 +165,20 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
      所以在这里存进 ref，effect 只认 bae 与 shown */
   const onErrorRef = React.useRef(onError);
   React.useEffect(() => { onErrorRef.current = onError; }, [onError]);
+  const onNoticeRef = React.useRef(onNotice);
+  React.useEffect(() => { onNoticeRef.current = onNotice; }, [onNotice]);
+  const tRef = React.useRef(t);
+  React.useEffect(() => { tRef.current = t; }, [t]);
+  const projectIdRef = React.useRef<string | null>(projectId);
+  React.useEffect(() => { projectIdRef.current = projectId; }, [projectId]);
+  const toolbarHandlerRef = React.useRef<((action: string) => void) | null>(null);
 
   React.useEffect(read, [read]);
-  React.useEffect(() => (bae ? bae.onChange(() => read()) : undefined), [bae, read]);
+  React.useEffect(() => (bae ? bae.onChange((ev) => {
+    if (ev?.type === 'closed') openOnceRef.current = null;
+    if (ev?.type === 'toolbar' && ev.action) { toolbarHandlerRef.current?.(ev.action); return; }
+    read();
+  }) : undefined), [bae, read]);
 
   const frameRect = React.useCallback(() => {
     const el = slotRef.current;
@@ -214,56 +229,84 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
 
   /**
    * 同步（B）：把 BAE 现在开着的那份工程重渲一次，渲到固定文件名上，再交给工程页把那条素材就地换新。
-   * onlyIfChanged：自动档用 —— 进页时记了记号，离开时记号没变就什么都不做（没改就不重渲）。
+   * onlyIfChanged：自动档用 —— 记号没变才允许静默返回；一旦真去存/渲失败（磁盘满、渲染器退出、工作副本丢失等），
+   * 一律报错给用户并置 `unsynced`（保留草稿、界面出现「未同步 · 重试」），绝不把失败吞掉让人误以为已保存。
    */
+  const [unsynced, setUnsynced] = React.useState(false);
+  const onPlaceMotionRef = React.useRef(onPlaceMotion);
+  React.useEffect(() => { onPlaceMotionRef.current = onPlaceMotion; }, [onPlaceMotion]);
+  const onSyncMotionRef = React.useRef(onSyncMotion);
+  React.useEffect(() => { onSyncMotionRef.current = onSyncMotion; }, [onSyncMotion]);
   const syncOnce = React.useCallback(async (onlyIfChanged: boolean) => {
     if (!bae) return;
-    /* 对着工程里的一条动效时走这条：工作副本 → .film/motion（连同 Project.hgc 一起存）→ 重渲到 assets/motion，
-       时间轴上那条素材内容换新、剪辑点不动 —— 和 PR/AE 的链接一个手感 */
+    const prefix = onlyIfChanged ? tRef.current('motion.autoSyncPrefix') : '';
+    /* 对着工程里的一条动效时走这条：工作副本 → .film/motion（连同 Project.hgc 一起存）→ 重渲到 assets/motion */
     const bound = boundRef.current;
     if (bound && store) {
-      const mark = await bae.stamp(bound.file);
-      const stamp = mark.ok ? String(mark.stamp ?? '') : '';
-      if (onlyIfChanged && stamp && stamp === bound.stamp) return;
-      setBusy(t('motion.syncing'));
+      setBusy(tRef.current('motion.syncing'));
       try {
-        const saved = await store.store(bound.id);
-        if (!saved.ok) { if (!onlyIfChanged) onError?.(saved.error ?? t('motion.saveFailed')); return; }
-        const done = await store.render({ id: bound.id });
-        if (!done.ok || !done.out) { if (!onlyIfChanged) onError?.(done.error ?? t('motion.renderFailed')); return; }
-        const added = onPlaceMotion ? await onPlaceMotion(bound.id) : 0;
+        const mark = await bae.stamp(bound.file).catch(() => ({ ok: false } as const));
+        if (!mark.ok) {
+          setUnsynced(true);
+          onErrorRef.current?.(`${prefix}${tRef.current('motion.stampFailed')}`);
+          return;
+        }
+        const stamp = String(mark.stamp ?? '');
+        if (onlyIfChanged && stamp && stamp === bound.stamp) return;
+        const saved = await store.store(bound.id, projectIdRef.current ?? undefined);
+        if (!saved.ok) {
+          setUnsynced(true);
+          onErrorRef.current?.(`${prefix}${tRef.current('motion.saveStepFailed').replace('{error}', saved.error ?? tRef.current('motion.saveFailed'))}`);
+          return;
+        }
+        const done = await store.render({ id: bound.id, projectId: projectIdRef.current ?? undefined });
+        if (!done.ok || !done.out) {
+          setUnsynced(true);
+          onErrorRef.current?.(`${prefix}${tRef.current('motion.renderStepFailed').replace('{error}', done.error ?? '')}`);
+          return;
+        }
+        const added = onPlaceMotionRef.current ? await onPlaceMotionRef.current(bound.id) : 0;
         bound.stamp = stamp;
-        onNotice?.((added > 0 ? t('motion.syncedNew') : t('motion.synced'))
+        setUnsynced(false);
+        onNoticeRef.current?.((added > 0 ? tRef.current('motion.syncedNew') : tRef.current('motion.synced'))
           .replace('{name}', done.comp ?? '')
           .replace('{ms}', (done.ms ?? 0).toFixed(0)));
       } catch (error) {
-        if (!onlyIfChanged) onError?.(error instanceof Error ? error.message : String(error));
+        setUnsynced(true);
+        onErrorRef.current?.(`${prefix}${tRef.current('motion.renderStepFailed').replace('{error}', error instanceof Error ? error.message : String(error))}`);
       } finally { setBusy(null); }
       return;
     }
-    const now = await bae.active();
+    const now = await bae.active().catch(() => ({ ok: false } as const));
     const project = now.ok ? String(now.project ?? '') : '';
     if (!project) {
-      if (!onlyIfChanged) onError?.(t('motion.noProject'));
+      // 离开页时 BAE 里根本没开工程，没有草稿要丢：自动档不吵人，手动点「同步」才提示。
+      if (!onlyIfChanged) onErrorRef.current?.(tRef.current('motion.noProject'));
       return;
     }
-    const mark = await bae.stamp(project);
+    const mark = await bae.stamp(project).catch(() => ({ ok: false } as const));
     const stamp = mark.ok ? String(mark.stamp ?? '') : '';
     const base = baseRef.current;
     if (onlyIfChanged && base && base.project === project && base.stamp === stamp) return;
-    setBusy(t('motion.syncing'));
+    setBusy(tRef.current('motion.syncing'));
     try {
       const done = await bae.sync({ project, ext: 'mp4' });
-      if (!done.ok || !done.out) { if (!onlyIfChanged) onError?.(done.error ?? t('motion.renderFailed')); return; }
-      const added = await onSyncMotion([done.out]);
+      if (!done.ok || !done.out) {
+        setUnsynced(true);
+        onErrorRef.current?.(`${prefix}${tRef.current('motion.renderStepFailed').replace('{error}', done.error ?? '')}`);
+        return;
+      }
+      const added = await onSyncMotionRef.current([done.out]);
       baseRef.current = { project, stamp };
-      onNotice?.((added > 0 ? t('motion.syncedNew') : t('motion.synced'))
+      setUnsynced(false);
+      onNoticeRef.current?.((added > 0 ? tRef.current('motion.syncedNew') : tRef.current('motion.synced'))
         .replace('{name}', done.comp ?? '')
         .replace('{ms}', (done.ms ?? 0).toFixed(0)));
     } catch (error) {
-      if (!onlyIfChanged) onError?.(error instanceof Error ? error.message : String(error));
+      setUnsynced(true);
+      onErrorRef.current?.(`${prefix}${tRef.current('motion.renderStepFailed').replace('{error}', error instanceof Error ? error.message : String(error))}`);
     } finally { setBusy(null); }
-  }, [bae, store, t, onSyncMotion, onPlaceMotion, onNotice, onError]);
+  }, [bae, store]);
   /* 离开那一页时跑的那一次用的是「当时的」开关与最新的 syncOnce（effect 的依赖里不放它，免得进出被重跑） */
   const syncRef = React.useRef(syncOnce);
   React.useEffect(() => { syncRef.current = syncOnce; }, [syncOnce]);
@@ -277,16 +320,31 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
    * 卸载时也藏一次：1.1.44 的 bug 就是页面被条件卸载，cleanup 里没 hide，BAE 的原生窗口一直盖在主界面上。
    * 进程与挂接都不动，所以回来是瞬时的（和画布「常驻 + 只切显隐」一个路子）。
    */
+  /** 去重后的 open / hide：进页和绑定两条路径共用同一个在飞的 open Promise；离开只发一次 hide IPC（#10） */
+  const openOnceRef = React.useRef<Promise<BaeState> | null>(null);
+  const hiddenRef = React.useRef(false);
+  const frameRectRef = React.useRef(frameRect);
+  React.useEffect(() => { frameRectRef.current = frameRect; }, [frameRect]);
+  const ensureOpen = React.useCallback((): Promise<BaeState> => {
+    if (!openOnceRef.current) {
+      openOnceRef.current = bae ? bae.open().catch((err) => { openOnceRef.current = null; throw err; }) : Promise.resolve(null as unknown as BaeState);
+    }
+    return openOnceRef.current;
+  }, [bae]);
+  const hideOnce = React.useCallback(() => {
+    if (!bae || hiddenRef.current) return;
+    hiddenRef.current = true;
+    void bae.hide().then((next) => setStatus(next), () => {}).catch(() => {});
+  }, [bae]);
+
   React.useEffect(() => {
     if (!bae) return undefined;
-    if (!shown) {
-      void bae.hide().then((next) => setStatus(next), () => {});
-      return undefined;
-    }
+    if (!shown) { hideOnce(); return undefined; }
+    hiddenRef.current = false;
     let live = true;
     const enter = async () => {
       try {
-        const opened = await bae.open();
+        const opened = await ensureOpen();
         if (!live) return;
         setStatus(opened);
         /* 记下进页这一刻工程的样子：离开时和它比，变了才重渲 */
@@ -301,11 +359,11 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
         })();
         /* 等一帧：槽位的尺寸这时才是最终的（AI 抽屉的开关会改它） */
         await new Promise((done) => { window.requestAnimationFrame(() => done(null)); });
-        const rect = frameRect();
+        const rect = frameRectRef.current();
         if (rect) await bae.frame(rect);
         if (!live) return;
         const on = await bae.show();
-        if (live) setStatus(on);
+        if (live) { hiddenRef.current = false; setStatus(on); }
       } catch (error) {
         if (live) onErrorRef.current?.(error instanceof Error ? error.message : String(error));
       }
@@ -313,40 +371,91 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
     void enter();
     return () => {
       live = false;
-      void bae.hide().catch(() => {});
-      if (autoRef.current) void syncRef.current(true).catch(() => {});
+      hideOnce();
+      if (autoRef.current) void syncRef.current(true).catch((error: unknown) => onErrorRef.current?.(error instanceof Error ? error.message : String(error)));
     };
-  }, [bae, shown]);
+  }, [bae, shown, ensureOpen, hideOnce]);
 
   /**
-   * 这一页对着工程里的一条动效：把工程里存的那份镜像成工作副本，再让<b>已经挂着的那个 BAE</b>在自己窗口里
-   * 打开这一份（走它的 MCP `script_run` → `app.open`）—— 不换进程、不换窗口，所以和画布一样是原地切内容。
-   * 冷启动时它的 MCP 端点要等几秒才写出来，所以一直试到它认；失败留在页面上说清原因。
+   * 这一页对着工程里的一条动效：把工程里存的那份镜像成工作副本（未同步草稿受保护不被覆盖），再让<b>已经挂着的那个 BAE</b>
+   * 在自己窗口里打开这一份（走它的 MCP `script_run` → `app.open`）—— 不换进程、不换窗口，open 与显隐走同一个入口（#10）。
    */
   React.useEffect(() => {
     if (!bae || !store) return undefined;
     if (!shown || !motionId) { boundRef.current = null; return undefined; }
     let live = true;
     const bind = async () => {
-      setBusy(t('motion.binding'));
+      setBusy(tRef.current('motion.binding'));
       try {
-        const made = await store.open(motionId);
-        if (!made.ok || !made.file) throw new Error(made.error ?? t('motion.bindFailed'));
+        const made = await store.open(motionId, projectIdRef.current ?? undefined);
+        if (!made.ok || !made.file) throw new Error(made.error ?? tRef.current('motion.bindFailed'));
         if (!live) return;
-        await bae.open();
-        const source = `app.open(${JSON.stringify(made.file)});`;
-        let lastError = '';
+        if (made.recovered) onNoticeRef.current?.(tRef.current('motion.draftKept'));
+        await ensureOpen();
+        if (!live) return;
+        const madeFile = made.file.replace(/\\/g, '/');
+        // script_run 跑在无窗口脚本引擎（无 __uiWait，app.open 会报错）；改走 script_services 的
+        // openProject post 桥投递到主窗口执行，且必须检查 output.error（外层 ok 恒 true）。
+        const runScript = async (source: string): Promise<{ ok: boolean; result?: unknown; error?: string }> => {
+          const answer = await bae.mcp('script_run', { source }).catch((e: unknown) => ({ ok: false, text: '', error: e instanceof Error ? e.message : String(e) }));
+          if (!answer.ok) return { ok: false, error: answer.error || '' };
+          if (answer.text) {
+            try {
+              const parsed = JSON.parse(answer.text) as { output?: { result?: unknown; error?: unknown } };
+              if (parsed?.output?.error) return { ok: false, error: String(parsed.output.error), result: undefined };
+              return { ok: true, result: parsed?.output?.result };
+            } catch { /* 非 JSON 文本也算成功 */ }
+          }
+          return { ok: true };
+        };
+        const postOpenScript = (argsObj: Record<string, unknown>) => {
+          const inner = JSON.stringify({ op: 'post', args: { op: 'openProject', args: argsObj } });
+          return `__host("application", ${JSON.stringify(inner)});`;
+        };
+        const wait = (ms: number) => new Promise<void>((done) => { window.setTimeout(done, ms); });
         let opened = false;
-        for (let tries = 0; tries < 60 && live; tries += 1) {
-          // eslint-disable-next-line no-await-in-loop
-          const answer = await bae.mcp('script_run', { source }).catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
-          if (answer.ok) { opened = true; break; }
-          lastError = answer.error ?? '';
-          // eslint-disable-next-line no-await-in-loop
-          await new Promise((done) => { window.setTimeout(done, 500); });
+        let lastError = '';
+        if (made.state === 'empty') {
+          // 新动效工作副本还没落盘：先在 BAE 主窗口新建空白工程，再另存到 made.file。
+          const newPost = postOpenScript({ how: 'new' });
+          for (let tries = 0; tries < 40 && live; tries += 1) {
+            const r = await runScript(newPost); // eslint-disable-line no-await-in-loop
+            if (r.ok) { opened = true; break; }
+            lastError = r.error ?? '';
+            await wait(500); // eslint-disable-line no-await-in-loop
+          }
+          if (opened && live) {
+            await wait(1500);
+            opened = false;
+            const saveScript = `app.project.save(new File(${JSON.stringify(madeFile)}));`;
+            for (let tries = 0; tries < 30 && live; tries += 1) {
+              const r = await runScript(saveScript); // eslint-disable-line no-await-in-loop
+              if (r.ok) {
+                for (let probe = 0; probe < 24 && live; probe += 1) {
+                  await wait(500); // eslint-disable-line no-await-in-loop
+                  const ex = await runScript(`new File(${JSON.stringify(madeFile)}).exists`); // eslint-disable-line no-await-in-loop
+                  if (ex.ok && ex.result === true) { opened = true; break; }
+                }
+                if (opened) break;
+                lastError = 'save file not found after project.save';
+              } else {
+                lastError = r.error || lastError;
+              }
+              await wait(500); // eslint-disable-line no-await-in-loop
+            }
+          }
+        } else {
+          const openPost = postOpenScript({ how: 'open', path: madeFile });
+          for (let tries = 0; tries < 40 && live; tries += 1) {
+            const r = await runScript(openPost); // eslint-disable-line no-await-in-loop
+            if (r.ok) { opened = true; break; }
+            lastError = r.error ?? '';
+            await wait(500); // eslint-disable-line no-await-in-loop
+          }
+          if (opened && live) await wait(1500);
         }
         if (!live) return;
-        if (!opened) { onErrorRef.current?.(lastError || t('motion.bindFailed')); return; }
+        if (!opened) { onErrorRef.current?.(lastError || tRef.current('motion.bindFailed')); return; }
         const mark = await bae.stamp(made.file);
         if (!live) return;
         boundRef.current = { id: motionId, file: made.file, stamp: mark.ok ? String(mark.stamp ?? '') : '' };
@@ -356,19 +465,19 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
     };
     void bind();
     return () => { live = false; };
-  }, [bae, store, shown, motionId, t]);
+  }, [bae, store, shown, motionId, ensureOpen]);
 
   /** 新建一条动效：只在工程里占一个编号，工程由 BAE 在工作副本里建（用户不用看见任何 .bae 文件）。 */
   const createMotion = React.useCallback(async () => {
-    if (!store) { onErrorRef.current?.(t('motion.noBridge')); return; }
-    setBusy(t('motion.creating'));
+    if (!store) { onErrorRef.current?.(tRef.current('motion.noBridge')); return; }
+    setBusy(tRef.current('motion.creating'));
     try {
-      const made = await store.create();
-      if (!made.ok || !made.id) { onErrorRef.current?.(made.error ?? t('motion.createFailed')); return; }
+      const made = await store.create(projectIdRef.current ?? undefined);
+      if (!made.ok || !made.id) { onErrorRef.current?.(made.error ?? tRef.current('motion.createFailed')); return; }
       boundRef.current = null;
       onMotionChange?.(made.id);
     } finally { setBusy(null); }
-  }, [store, t, onMotionChange]);
+  }, [store, onMotionChange]);
 
   /**
    * 我们自己的弹层（顶栏下拉菜单、导出/设置这类对话框）是 HTML，画不到 BAE 原生窗口上面：
@@ -394,15 +503,22 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
 
   const start = React.useCallback(async () => {
     if (!bae) return;
-    setBusy(t('motion.starting'));
+    setBusy(tRef.current('motion.starting'));
     try {
-      const next = await bae.open();
+      openOnceRef.current = bae.open();
+      const next = await openOnceRef.current;
       setStatus(next);
-      report();
+      await new Promise((done) => { window.requestAnimationFrame(() => done(null)); });
+      const rect = frameRectRef.current();
+      if (rect) await bae.frame(rect);
+      const on = await bae.show();
+      hiddenRef.current = false;
+      setStatus(on);
     } catch (error) {
-      onError?.(error instanceof Error ? error.message : String(error));
+      openOnceRef.current = null;
+      onErrorRef.current?.(error instanceof Error ? error.message : String(error));
     } finally { setBusy(null); }
-  }, [bae, report, t, onError]);
+  }, [bae]);
 
   /** BAE 渲出来的东西：导进工程，落在时间轴上（和画布「送进时间轴」一个落点） */
   const place = React.useCallback(async (paths: string[]) => {
@@ -521,6 +637,22 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
     } finally { setBusy(null); }
   }, [bae, t, title, subtitle, onNotice]);
 
+  /* BAE 原生工具条上那六枚按钮点下来时，复用页面里同一套动作函数（不另写第二套逻辑） */
+  React.useEffect(() => {
+    toolbarHandlerRef.current = (action: string) => {
+      switch (action) {
+        case 'create': void createMotion(); break;
+        case 'import': void pick(); break;
+        case 'render': void renderProject(); break;
+        case 'sync': void syncOnce(false); break;
+        case 'ai': setAiOpen((open) => !open); break;
+        case 'start': void start(); break;
+        default: break;
+      }
+    };
+    return () => { toolbarHandlerRef.current = null; };
+  }, [createMotion, pick, renderProject, syncOnce, start]);
+
   if (!bae) {
     return (
       <div data-studio-motion className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-[var(--bg-panel)] p-8 text-center text-[13px] text-[var(--text-muted)]">
@@ -531,16 +663,16 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
 
   const attached = Boolean(status?.attached);
   const missing = Boolean(status && !status.ready);
+  /* 打过补丁的 BAE 工具条已原生画好六枚按钮：HTML 那条 26px 细带整根撤掉，让 BAE 从页面最顶上一直占到最底下。
+     BAE 未启动/未在跑时保留细带，保证随时有一个能点的「启动」入口。 */
+  const nativeBar = Boolean(status?.nativeTools && status?.running);
   /* 状态只在这条细带右端用一个圆点加一小段字说，不再占一行 */
   const statusText = missing ? t('motion.notInstalled') : attached ? t('motion.embedded') : status?.running ? t('motion.startingShort') : t('motion.idle');
 
   return (
-    <div data-studio-motion className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
-      {/* 一条 26px 的细带：按钮全收在这一条左边，右端只剩状态点和动效记号。
-          这条带是 HTML，画不到 BAE 身上（BAE 是 bae-host 用 SetParent 挂进来的原生窗口），
-          所以它只能贴着 BAE 顶边；BAE 从这条带上一直占到底，页面里不再留空白带。
-          「动效」这个标题也去掉了：上面导航已经写着，页内不重复占一行。 */}
-      <div className="flex h-[26px] shrink-0 items-center gap-px border-b border-[var(--dock-line)] pl-1 pr-1.5">
+    <div data-studio-motion data-native-bar={nativeBar ? '1' : '0'} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
+      {!nativeBar ? (
+      <div data-motion-html-bar className="flex h-[26px] shrink-0 items-center gap-px border-b border-[var(--dock-line)] pl-1 pr-1.5">
         {store ? (
           <button type="button" className={BTN_SM} data-motion-create onClick={() => void createMotion()} disabled={Boolean(busy) || missing} title={t('motion.createHint')}>
             <Film size={12} />{t('motion.create')}
@@ -573,6 +705,7 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
           </span>
         ) : null}
       </div>
+      ) : null}
 
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="relative min-h-0 min-w-0 flex-1">
@@ -639,8 +772,16 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
         ) : null}
       </div>
 
-      {busy && !attached ? (
-        <div className="pointer-events-none absolute bottom-3 left-3 rounded-[6px] bg-black/70 px-2 py-1 text-[11px] text-white/90">{busy}</div>
+      {unsynced ? (
+        <div className="absolute bottom-3 left-3 z-20 flex items-center gap-2 rounded-[6px] border border-[#e0a13a]/60 bg-black/85 px-2.5 py-1 text-[11px] text-[#ffd58a]">
+          <span>{t('motion.unsyncedBadge')}</span>
+          <button type="button" data-motion-retry className="rounded bg-[#e0a13a]/25 px-1.5 py-0.5 hover:bg-[#e0a13a]/40" disabled={Boolean(busy)} onClick={() => void syncOnce(false)}>
+            {t('motion.retrySync')}
+          </button>
+        </div>
+      ) : null}
+      {busy && (!attached || nativeBar) ? (
+        <div className={`pointer-events-none absolute ${unsynced ? 'bottom-11' : 'bottom-3'} left-3 z-20 rounded-[6px] bg-black/75 px-2 py-1 text-[11px] text-white/90`}>{busy}</div>
       ) : null}
     </div>
   );

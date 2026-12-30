@@ -6,16 +6,18 @@ const view = readFileSync(new URL('./ProjectView.tsx', import.meta.url), 'utf8')
 const menu = readFileSync(new URL('./ProjectLayoutMenu.tsx', import.meta.url), 'utf8');
 const audio = readFileSync(new URL('./library/audio/AudioWorkbench.tsx', import.meta.url), 'utf8');
 
-test('top bar omits duplicate canvas tab pill and keeps only the arrow back buttons', () => {
+test('top bar has one 3-in-1 pill (主界面 / 画布 / 动效), no arrow back chains', () => {
   assert.match(view, /const TOP_BAR_PAGES: readonly WorkspacePage\[\] = \['canvas'\];/);
   /* 打开工程落在它自己上次那一页；不许再写死画布（那会把时间轴整块 hidden+inert） */
   assert.match(view, /useState<WorkspacePage>\(\(\) => readWorkspacePage\(projectId\)\)/, 'a project opens on the page it was left on');
   assert.doesNotMatch(view, /const page: WorkspacePage = 'canvas';/, 'opening another project must not force it onto the canvas');
   assert.doesNotMatch(view, /next = 'canvas';\s*\n\s*if \(next === 'canvas' && CANVAS_HIDDEN\)/, 'goPage must not swallow the explicit return to edit');
   assert.doesNotMatch(view, /<WorkspacePageTabs\b/, 'duplicate canvas pill tab removed from top bar');
-  assert.match(view, /data-back-home/);
-  assert.match(view, /data-canvas-back/);
-  assert.match(view, /返回主界面/);
+  assert.match(view, /data-top-space\b/);
+  assert.match(view, /data-top-space-btn=\{key\}/);
+  for (const seg of ['main', 'canvas', 'motion']) assert.ok(view.includes(`['${seg}',`), seg + ' segment missing');
+  assert.doesNotMatch(view, /data-back-home|data-canvas-back|data-back-edit|data-motion-back/, 'no ← back chains beside the 3-in-1 pill');
+  assert.doesNotMatch(view, />返回主界面</, 'the hardcoded 返回主界面 label is gone');
   assert.match(view, /showPage\(lastEditorPage\.current !== 'canvas' \? lastEditorPage\.current : 'edit'\)/);
 });
 

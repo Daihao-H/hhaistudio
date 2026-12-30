@@ -25,7 +25,11 @@
  *     而不是再起一个（再起一个只会立刻退出）。
  */
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { replaceRenderedFile } from './replace-file.mjs';
+export { replaceRenderedFile } from './replace-file.mjs';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, dialog, screen } from 'electron';
@@ -73,6 +77,47 @@ export function createBaeService({ dataDir, log, getWindow }) {
   let topTimer = null;
   let notify = () => {};
   const mcpSessions = new Map();
+
+  /* ── 打过补丁的 BAE 原生工具条回调：BAE 在工具条上点按钮，往这里发一个本地 HTTP POST ── */
+  const bridgeToken = randomUUID();
+  const bridgeFile = join(dataDir, 'bae-bridge.json');
+  const toolbarActions = new Set(['create', 'import', 'render', 'sync', 'ai', 'start']);
+  let bridgeServer = null;
+  let bridgeUrl = '';
+  let bridgeEnvActive = false;
+
+  async function ensureBridge() {
+    if (bridgeServer?.listening && bridgeUrl) return;
+    bridgeServer = createServer((req, res) => {
+      const reply = (code, ok) => {
+        res.writeHead(code, { 'Content-Type': 'application/json', Connection: 'close' });
+        res.end(JSON.stringify({ ok }));
+      };
+      try {
+        if (req.method !== 'POST' || !String(req.url ?? '').startsWith('/toolbar')) { reply(404, false); return; }
+        if (req.headers['x-hhai-token'] !== bridgeToken) { reply(403, false); return; }
+        let raw = '';
+        req.on('data', (chunk) => { raw += chunk; if (raw.length > 8192) req.destroy(); });
+        req.on('end', () => {
+          try {
+            const action = String(JSON.parse(raw || '{}')?.action ?? '');
+            if (!toolbarActions.has(action)) { reply(400, false); return; }
+            broadcast({ type: 'toolbar', action });
+            reply(200, true);
+          } catch { reply(400, false); }
+        });
+        req.on('error', () => {});
+      } catch { reply(500, false); }
+    });
+    bridgeServer.unref?.();
+    await new Promise((resolve, reject) => {
+      bridgeServer.once('error', reject);
+      bridgeServer.listen(0, '127.0.0.1', () => resolve());
+    });
+    const port = bridgeServer.address()?.port;
+    bridgeUrl = `http://127.0.0.1:${port}/toolbar`;
+    try { writeFileSync(bridgeFile, JSON.stringify({ url: bridgeUrl, token: bridgeToken }), 'utf8'); } catch { /* env 仍然可用 */ }
+  }
 
   const say = (line) => log(`bae: ${line}\n`);
 
@@ -164,31 +209,45 @@ export function createBaeService({ dataDir, log, getWindow }) {
       frame: lastFrame,
       mcp: endpoint ? { url: endpoint.url, port: endpoint.port ?? null } : null,
       log: sessionLog,
+      nativeTools: existsSync(join(found.dir, '.hhai-native-toolbar')) && (!current || bridgeEnvActive),
     };
   }
 
   /** 拉起（或接管已经在跑的）BAE。 */
-  function open() {
+  async function open() {
     if (!ready) return { ...state(), error: found.exe ? 'no-helper' : 'no-bae' };
     if (current?.child && !current.child.killed) return state();
     const running = runningPid(lad);
     if (running) {
-      /* 已经有一个在跑：接管它。BAE 的单实例锁不允许第二个，硬起也只会立刻退出 */
+      /* 已经有一个在跑：接管它。BAE 的单实例锁不允许第二个，硬起也只会立刻退出。
+         接管的进程不是本轮用桥环境变量拉起的，原生工具条可能未挂桥，state.nativeTools 会如实反映。 */
+      bridgeEnvActive = false;
       current = { child: null, pid: running, stream: null };
       say(`adopted running pid ${running}`);
       watchEndpoint(running);
       return state();
     }
+    try { await ensureBridge(); } catch (error) { say(`toolbar bridge failed ${error?.message ?? error}`); }
     /* stdout/stderr 整场重定向进日志：管道被提前关掉 BAE 会 panic（实测 os error 232） */
     const stream = createWriteStream(sessionLog, { flags: 'a' });
     stream.write(`\n=== bae ${new Date().toISOString()} ===\n`);
-    const child = spawn(found.exe, [], { cwd: dirname(found.exe), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false });
+    const child = spawn(found.exe, [], {
+      cwd: dirname(found.exe),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: false,
+      env: {
+        ...process.env,
+        ...(bridgeUrl ? { HHAI_MOTION_BRIDGE_URL: bridgeUrl, HHAI_MOTION_BRIDGE_TOKEN: bridgeToken, HHAI_MOTION_BRIDGE_FILE: bridgeFile } : {}),
+      },
+    });
+    bridgeEnvActive = Boolean(bridgeUrl);
     child.stdout.pipe(stream, { end: false });
     child.stderr.pipe(stream, { end: false });
     child.on('error', (error) => say(`spawn error ${error.message}`));
     child.on('exit', (code) => {
       say(`exited ${code}`);
       if (current?.child === child) current = null;
+      bridgeEnvActive = false;
       attached = false;
       visible = false;
       stopTop();
@@ -267,10 +326,10 @@ export function createBaeService({ dataDir, log, getWindow }) {
   }
 
   /** 预热：只把进程拉起来（不挂、不显示），回来点「动效」时省掉那 2~4 秒启动。 */
-  function prewarm() {
+  async function prewarm() {
     if (!ready) return state();
     if (pidNow()) return state();
-    const next = open();
+    const next = await open();
     say('prewarm');
     return next;
   }
@@ -445,8 +504,7 @@ export function createBaeService({ dataDir, log, getWindow }) {
     const done = await render({ project, out: temp, comp: opts.comp, resolution: opts.resolution });
     /* 合成名这时候才知道（不给 comp 时 render 用工程里的第一个），所以固定名里带上它 */
     const out = join(folder, `${stem}-${slug(done.comp || 'comp')}.${ext}`);
-    try { rmSync(out, { force: true }); } catch { /* 上一次的删不掉就覆盖写 */ }
-    renameSync(temp, out);
+    replaceRenderedFile(temp, out);
     say(`sync ${out} (${Date.now() - started} ms)`);
     return { out, comp: done.comp, ms: Date.now() - started, report: done.report };
   }
@@ -466,9 +524,14 @@ export function createBaeService({ dataDir, log, getWindow }) {
     mkdirSync(dirname(out), { recursive: true });
     const started = Date.now();
     const temp = `${out}.${started}.partial${extname(out)}`;
-    const done = await render({ project, out: temp, comp: opts.comp, resolution: opts.resolution, format: opts.format });
-    try { rmSync(out, { force: true }); } catch { /* 上一次的删不掉就覆盖写 */ }
-    renameSync(temp, out);
+    let done;
+    try {
+      done = await render({ project, out: temp, comp: opts.comp, resolution: opts.resolution, format: opts.format });
+    } catch (error) {
+      try { rmSync(temp, { force: true }); } catch { /* 清理失败不盖住渲染错误 */ }
+      throw error;
+    }
+    replaceRenderedFile(temp, out);
     say(`syncTo ${out} (${Date.now() - started} ms)`);
     return { out, comp: done.comp, ms: Date.now() - started, report: done.report };
   }
@@ -554,6 +617,8 @@ export function createBaeService({ dataDir, log, getWindow }) {
 
   function dispose() {
     stopTop();
+    try { bridgeServer?.close(); } catch { /* noop */ }
+    try { rmSync(bridgeFile, { force: true }); } catch { /* noop */ }
     clearInterval(endpointTimer);
     endpointTimer = null;
     /* 退出时让它自己收尾（会问保存），再还回桌面：直接 kill 会留下崩溃标记，下次启动先弹「崩溃修复」 */

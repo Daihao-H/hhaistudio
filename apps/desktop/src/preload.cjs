@@ -39,10 +39,10 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   /* 动效工程：存在当前工程的 .film/motion 里、跟着 Project.hgc 存；BAE 只跟隐藏的工作副本打交道 */
   motion: {
     list: () => ipcRenderer.invoke('desktop:motion:list'),
-    create: () => ipcRenderer.invoke('desktop:motion:create'),
-    open: (id) => ipcRenderer.invoke('desktop:motion:open', { id: typeof id === 'string' ? id : '' }),
-    store: (id) => ipcRenderer.invoke('desktop:motion:store', { id: typeof id === 'string' ? id : '' }),
-    discard: (id) => ipcRenderer.invoke('desktop:motion:discard', { id: typeof id === 'string' ? id : '' }),
+    create: (projectId) => ipcRenderer.invoke('desktop:motion:create', { projectId }),
+    open: (id, projectId) => ipcRenderer.invoke('desktop:motion:open', { id: typeof id === 'string' ? id : '', projectId }),
+    store: (id, projectId) => ipcRenderer.invoke('desktop:motion:store', { id: typeof id === 'string' ? id : '', projectId }),
+    discard: (id, projectId) => ipcRenderer.invoke('desktop:motion:discard', { id: typeof id === 'string' ? id : '', projectId }),
     render: (opts) => ipcRenderer.invoke('desktop:motion:render', opts ?? null),
   },
   /* part of the window as a JPEG (base64), for a reference's picture: null when it could not be taken */

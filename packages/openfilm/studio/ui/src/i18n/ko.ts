@@ -5,6 +5,15 @@ const FILES = typeof navigator !== 'undefined' && /^win/i.test(navigator.platfor
   : typeof navigator !== 'undefined' && /^mac/i.test(navigator.platform) ? 'Finder' : '파일';
 
 export const ko: Words = {
+  motion: {
+    autoSyncPrefix: "자동 동기화 실패(초안 보관됨): ",
+    stampFailed: "작업 복사본을 읽을 수 없습니다(누락/잠금). 초안은 동기화되지 않았습니다",
+    saveStepFailed: "프로젝트 저장 실패: {error}",
+    renderStepFailed: "렌더링 실패: {error}",
+    draftKept: "동기화되지 않은 이전 작업 복사본을 유지한 채 열었습니다. 동기화를 눌러 저장하세요",
+    unsyncedBadge: "동기화되지 않은 초안 보관됨",
+    retrySync: "동기화 재시도",
+  },
   nav: {
     projects: '프로젝트',
     desktop: '데스크톱',
@@ -1987,6 +1996,7 @@ export const ko: Words = {
   },
   /* the pages of the workspace: the top bar's tab list carries the Canvas and AI switches (方案一 §〇 C01) */
   workspacePages: {
+    main: "메인",
     title: '작업 공간 페이지',
     canvas: '캔버스',
     edit: '편집',
@@ -2565,6 +2575,8 @@ export const ko: Words = {
     compoundClip: '복합 클립',
     compoundOpenHint: '복합 클립 · 두 번 클릭하여 열기',
     sourceOpenHint: '두 번 클릭하여 소스 미리보기',
+
+    motionOpenHint: "모션 클립 · 더블 클릭하여 모션 편집",
     sourceClip: '소스 페이지',
     sourceArrowHint: '클릭하여 소스 페이지의 레이어 표시',
     sourceLayers: '소스 페이지 레이어',

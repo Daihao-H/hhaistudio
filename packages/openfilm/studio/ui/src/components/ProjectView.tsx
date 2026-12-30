@@ -12,9 +12,10 @@ import { loadCanvas } from './canvas/load';
 import { CanvasLoading } from './canvas/CanvasLoading';
 /* 动效页：BAE（betterAfterEffects，Apache-2.0）挂在我们主窗口的一块里，页面只留那块空洞与它周围的按钮 */
 import { MotionView, MOTION_PREWARM_KEY } from './motion/MotionView';
-import { Activity, ArrowLeft, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, Music2, ScanLine, Scissors, Search, Settings2, Sparkles, TriangleAlert, Upload, Waves } from 'lucide-react';
+import { Activity, AudioLines, BookmarkPlus, ClipboardCopy, ClipboardPaste, Columns2, FolderOpen, Layers, LayoutGrid, MessageSquarePlus, MonitorDown, MonitorUp, Music2, ScanLine, Scissors, Search, Settings2, Sparkles, TriangleAlert, Upload, Waves } from 'lucide-react';
 import { applyOps } from '../../../server/ops.mjs';
 import { readMotion, withPreset } from '../../../../src/clip-motion.mjs';
+import { motionIdOf } from '../../../../src/motion-ref.mjs';
 import { PARTS, compoundFolder, compoundOf, dissolvedOf, srcInto, srcOutOf } from '../../../server/compound.mjs';
 import type { FilmValue } from '../../../server/ops.mjs';
 import { api, ApiError, PREFS_EVENT, projectEvents, type Clip, type ClipTimeRemap, type Film, type Listing, type MusicEdit, type Op, type ProjectFilm, type ProjectSettings, type SavedGroupClip, type SeparationStem, type VoiceTransformResult } from '@/api';
@@ -300,6 +301,7 @@ const CANVAS_HIDDEN = false;
  * 合成/调色/音频/交付/画布 只保留画布). WorkspacePage and its profiles stay intact for stored layouts and data.
  */
 const TOP_BAR_PAGES: readonly WorkspacePage[] = ['canvas'];
+type TopSpace = 'main' | 'canvas' | 'motion';
 
 const TOP_BTN =
   'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]';
@@ -665,11 +667,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     setMotionOpen(true);
   }, [workspacePage, projectId]);
   /* 哪条动效是一眼看得出来的：渲染结果固定叫 assets/motion/<id>.mp4（动效页写的就是这个名字），
-     所以时间轴上一条普通视频片段就代表一条动效，不需要新造片段类型；双击它就进动效页编辑那一条。 */
-  const motionOfSrc = (src?: string) => {
-    const match = /(?:^|\/)assets\/motion\/([a-z0-9]{1,32})\.(?:mp4|mov|webm|m4v)$/i.exec(src ?? '');
-    return match ? match[1]!.toLowerCase() : null;
-  };
+     匹配规则与主进程 motion-store.mjs 共用同一份纯模块 motion-ref.mjs（#09），双击进动效页编辑那一条。 */
+  const motionOfSrc = (src?: string) => motionIdOf(src);
   const enterMotion = React.useCallback((id: string) => {
     setMotionId(id);
     openMotion(true);
@@ -735,6 +734,18 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const showPage = React.useCallback((next: WorkspacePage) => {
     goPage(next);
   }, [goPage]);
+  /**
+   * 顶栏那枚三合一（主界面 / 画布 / 动效）：三段互斥、只从这一条口子切。
+   * 主界面＝回到刚才那个剪辑族页面（剪辑/素材/调色/音频/交付），画布＝workspacePage 'canvas'，
+   * 动效＝openMotion(true)。不再用「←画布」「←剪辑」「返回主界面」几条返回链。
+   */
+  const topSpace: TopSpace = motionOpen ? 'motion' : workspacePage === 'canvas' ? 'canvas' : 'main';
+  const switchTopSpace = React.useCallback((next: TopSpace) => {
+    if (next === 'motion') { openMotion(true); return; }
+    if (next === 'canvas') { showPage('canvas'); return; }
+    openMotion(false);
+    showPage(lastEditorPage.current !== 'canvas' ? lastEditorPage.current : 'edit');
+  }, [openMotion, showPage]);
   /* the first time a page is opened, one line says what it is for; it never comes back after being read */
   const [pageHint, setPageHint] = React.useState<WorkspacePage | null>(null);
   React.useEffect(() => {
@@ -772,6 +783,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     /* 每个工程回到它自己上次那一页（没记过就是主编辑页）；不再一律压到画布上 */
     const page: WorkspacePage = readWorkspacePage(projectId);
     lastEditorPage.current = page === 'canvas' ? 'edit' : page;
+    setMotionOpen(false);
     setWorkspacePageState(page);
   }, [projectId]);
   /* the canvas node a chat's reference asked to be shown (`n`: each time again) */
@@ -7356,7 +7368,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                 onlyCanvas={workspaceLayout.page === 'canvas'}
                 value={workspaceLayout} onChange={applyWorkspace} onReset={resetWorkspace} onSelectPage={showPage} onApplyPreset={applyPreset}
                 hasChat={Boolean(hostPanel)} viewport={workspaceViewport} timelineFitHeight={fitTimelineHeight.current} inspectorIdle={inspectorIdle} onEdit={beginLayoutEdit} layoutEditing={Boolean(layoutDraft.draft)} storageFailed={workspaceStorageFailed} />
-              {canvasOpen ? null : (<>
+              {canvasOpen || motionOpen ? null : (<>
               <ProjectHistoryButton open={historyOpen} onClick={openHistory} className={TOP_BTN} />
               <Tooltip label={t('projectMenu.export')} side="bottom">
                 <button type="button" aria-label={t('projectMenu.export')} aria-haspopup="dialog" aria-expanded={exportOpen} className={TOP_BTN}
@@ -7370,63 +7382,32 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               </Tooltip>
               </>)}
               <ExportTray ref={exportTrayRef} projectId={projectId} onError={toast.showError} />
-              {/* Canvas and editor switch only through the single arrow buttons below: no duplicate Canvas pill
-                  tab next to them. 三个入口一份逻辑：主界面给「← 画布」「← 动效」，画布页给「← 剪辑」「← 动效」「返回主界面」，
-                  动效页给「← 画布」「返回主界面」—— 两页直接互跳，不用先回主界面（1.1.44 只能单向进出）。
-                  画布页那枚「← 剪辑」（QA B20）是给"从画布回剪辑"一条看得见的路：以前只有「返回主界面」+「← 动效」点两次，
-                  画布页的布局弹层也不列剪辑/音频/交付，于是看上去像回不去。 */}
+              {/* 三合一：主界面 / 画布 / 动效。一枚胶囊三段平级，当前那段点亮；
+                  不再有「←画布」「←剪辑」「返回主界面」那几条返回链（1.1.49 用户定案：三个合在一起）。 */}
               {!CANVAS_HIDDEN && !satellitePanel ? (
-                <>
-                  {workspacePage === 'canvas' || motionOpen ? (
-                    <>
-                      {motionOpen ? (
-                        <button type="button" data-canvas-back
-                          title={t('workspacePages.canvas')} aria-label={t('workspacePages.canvas')}
-                          onClick={() => showPage('canvas')}
-                          className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                          <ArrowLeft size={14} />{t('workspacePages.canvas')}
-                        </button>
-                      ) : (
-                        <>
-                          <button type="button" data-back-edit
-                            title={t('workspacePages.edit')} aria-label={t('workspacePages.edit')}
-                            onClick={() => showPage('edit')}
-                            className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                            <ArrowLeft size={14} />{t('workspacePages.edit')}
-                          </button>
-                          <button type="button" data-motion-back
-                            title={t('motion.entry')} aria-label={t('motion.entry')}
-                            onClick={() => openMotion(true)}
-                            className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                            <ArrowLeft size={14} />{t('motion.entry')}
-                          </button>
-                        </>
-                      )}
-                      <button type="button" data-back-home
-                        title="返回主界面" aria-label="返回主界面"
-                        onClick={() => { if (motionOpen) openMotion(false); else showPage(lastEditorPage.current !== 'canvas' ? lastEditorPage.current : 'edit'); }}
-                        className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                        <ArrowLeft size={14} />返回主界面
+                <div data-top-space role="group" aria-label={t('workspacePages.title')}
+                  className="flex h-[30px] shrink-0 items-center rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] p-[2px]">
+                  {([
+                    ['main', t('workspacePages.main')],
+                    ['canvas', t('workspacePages.canvas')],
+                    ['motion', t('motion.entry')],
+                  ] as const).map(([key, label]) => {
+                    const active = topSpace === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        data-top-space-btn={key}
+                        aria-pressed={active}
+                        onClick={() => switchTopSpace(key)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        className={`flex h-[24px] items-center whitespace-nowrap rounded-[6px] px-2.5 text-[12px] transition ${active ? 'bg-[var(--bg-hover)] font-semibold text-[var(--text)] shadow-sm' : 'font-medium text-[var(--text-muted)] hover:text-[var(--text)]'}`}
+                      >
+                        {label}
                       </button>
-                    </>
-                  ) : (
-                    <>
-                      <button type="button" data-canvas-back
-                        title={t('workspacePages.canvas')} aria-label={t('workspacePages.canvas')}
-                        onClick={() => showPage('canvas')}
-                        className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                        <ArrowLeft size={14} />{t('workspacePages.canvas')}
-                      </button>
-                      {/* 动效：和「← 画布」并排的第二个入口（BAE 那一页，源生窗口挂在我们窗口里） */}
-                      <button type="button" data-motion-back
-                        title={t('motion.entry')} aria-label={t('motion.entry')}
-                        onClick={() => openMotion(true)}
-                        className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                        <ArrowLeft size={14} />{t('motion.entry')}
-                      </button>
-                    </>
-                  )}
-                </>
+                    );
+                  })}
+                </div>
               ) : null}
               {/* the screen the app records (the bundled capture helper): into the project's media, on the timeline only if the
                   person drops it there. Beside the page tabs: a project's action, on every page. */}
@@ -8001,6 +7982,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                     onEnterCompound={(block) => { const id = motionOfSrc(block.src); if (id) enterMotion(id); else enterCompound(block); }}
                     onOpenSource={(block) => {
                       if (!block.src) return;
+                      /* 兜底：任何入口把动效片段送来开源监视器，都改去进这条动效的动效页（#04） */
+                      const motionId = motionOfSrc(block.src);
+                      if (motionId) { enterMotion(motionId); return; }
                       const path = srcOutOf(block.src.split('#')[0]!, folder);
                       const file = listing?.files.find((f) => f.path === path);
                       if (!file) return;
@@ -8101,7 +8085,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
             <div data-workspace-motion className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" aria-hidden={!motionOpen} inert={!motionOpen}
               style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(motionOpen ? null : { visibility: 'hidden', opacity: 0, zIndex: 0 }) }}>
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
-                <MotionView shown={motionOpen} motionId={motionId} onMotionChange={setMotionId} onPlaceMotion={placeMotionClip} onPlaceOnTimeline={placeMotionRender} onSyncMotion={syncMotionRender} onNotice={(message) => toast.show(message)} onError={(message) => toast.showError(message)} />
+                <MotionView shown={motionOpen} motionId={motionId} projectId={projectId} onMotionChange={setMotionId} onPlaceMotion={placeMotionClip} onPlaceOnTimeline={placeMotionRender} onSyncMotion={syncMotionRender} onNotice={(message) => toast.show(message)} onError={(message) => toast.showError(message)} />
               </div>
             </div>
           ) : null}

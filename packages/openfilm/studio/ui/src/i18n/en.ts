@@ -2186,6 +2186,7 @@ export const en = {
     resizeLibrary: "Resize library",
   },
   workspacePages: {
+    main: "Home",
     media: "Media",
     mediaTip: "Browse project assets in the source viewer",
     composite: "Composite",
@@ -2210,6 +2211,13 @@ export const en = {
   },
   /* Motion: BAE (betterAfterEffects, Apache-2.0) inside this window — components/motion/MotionView.tsx */
   motion: {
+    autoSyncPrefix: "Auto-sync failed (draft kept): ",
+    stampFailed: "Could not read the working copy (missing or locked); draft is not marked synced",
+    saveStepFailed: "Could not save to project: {error}",
+    renderStepFailed: "Render failed: {error}",
+    draftKept: "Kept and reopened your unsynced working copy from last time; click Sync to main window to store it",
+    unsyncedBadge: "Unsynced draft kept",
+    retrySync: "Retry sync",
     entry: "Motion",
     title: "Motion",
     idle: "Not started",
@@ -2814,6 +2822,8 @@ export const en = {
     compoundClip: 'Compound clip',
     compoundOpenHint: 'Compound clip · Double-click to open',
     sourceOpenHint: 'Double-click to open in the source monitor',
+
+    motionOpenHint: "Motion clip · double-click to edit in Motion",
     sourceClip: 'Source page',
     sourceArrowHint: 'Click to show the source page\'s layers',
     sourceLayers: 'Source layers',

@@ -310,6 +310,7 @@ async function readRevision(file,id,digest) {
   let sequence;
   let timeline;
   const identities=new Map();
+  const motionRenders=new Map();
   const embedded = portable(db);
   try {
     const row = db.prepare('SELECT payload,digest FROM revisions WHERE id=? AND length(payload)<=?').get(id, limit*5);
@@ -318,6 +319,10 @@ async function readRevision(file,id,digest) {
     if (!embedded && hasIdentities(db)) {
       for (const item of db.prepare('SELECT src,size,sha FROM media_identity WHERE revision=?').iterate(identityBase(db,id)))
         identities.set(item.src,item);
+    }
+    if (!embedded && db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='motion_render'").get()) {
+      for (const r of db.prepare('SELECT bae_sha,mp4_sha,size FROM motion_render').iterate())
+        motionRenders.set(r.bae_sha,{sha:r.mp4_sha,size:r.size});
     }
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sequences' AND type='table'").get())
       sequence=db.prepare('SELECT document FROM sequences WHERE revision=? AND exact=1 AND length(document)<=?').get(id,limit)?.document;
@@ -338,7 +343,27 @@ async function readRevision(file,id,digest) {
     if (!reconstructed.equals(data.get(files[0]))) throw Error('时间线与原始快照不一致');
     data.set(files[0],reconstructed);
   }
-  return {data,embedded,identities,structured:!!timeline || typeof sequence==='string'};
+  return {data,embedded,identities,motionRenders,structured:!!timeline || typeof sequence==='string'};
+}
+
+function ensureMotionRenderTable(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS motion_render(bae_sha TEXT PRIMARY KEY, motion_id TEXT NOT NULL, mp4_sha TEXT NOT NULL, size INTEGER NOT NULL, at TEXT NOT NULL) STRICT');
+}
+
+function insertMotionRenders(db, map) {
+  if (!map || !map.size) return;
+  ensureMotionRenderTable(db);
+  const stmt = db.prepare('INSERT OR REPLACE INTO motion_render VALUES(?,?,?,?,?)');
+  const at = new Date().toISOString();
+  for (const [baeSha, r] of map) stmt.run(baeSha, r.motionId ?? '', r.sha, r.size ?? 0, at);
+}
+
+/** Remember which verified MP4 render belongs to a specific `.film/motion/<id>.bae` content hash. */
+export async function recordMotionRender(root, { baeSha, motionId, mp4Sha, size }) {
+  if (!baeSha || !mp4Sha) return;
+  const db = await database(join(root, 'Project.hgc'), true);
+  try { insertMotionRenders(db, new Map([[baeSha, { motionId, sha: mp4Sha, size }]])); }
+  finally { db.close(); }
 }
 
 const labels=['时间线','工程设置','字幕样式','标记','混音','多机位','图形模板','配音预设','画布'];
@@ -381,7 +406,7 @@ export async function restoreHgc(file, id, digest, report = { unresolved: [], st
     const parts=ordered.filter(n=>version.data.has(n)).map(n=>[n,version.data.get(n).toString('base64')]);
     digest=hash(Buffer.from(JSON.stringify(parts)));
   }
-  const {data,embedded,identities,structured}=version;
+  const {data,embedded,identities,motionRenders,structured}=version;
   report.structured=structured;
   const source = dirname(file);
   if (mediaRoot && !(await lstat(mediaRoot)).isDirectory()) throw Error('请选择普通素材目录');
@@ -392,7 +417,7 @@ export async function restoreHgc(file, id, digest, report = { unresolved: [], st
       throw Error('请选择当前工程以外的文件夹');
   }
   let minimum=0n;
-  const plan=embedded ? null : await planMedia(mediaRoot || source,data,identities,!!mediaRoot);
+  const plan=embedded ? null : await planMedia(mediaRoot || source,data,identities,!!mediaRoot,motionRenders);
   if (plan) minimum+=plan.bytes;
   for (const bytes of data.values()) minimum+=BigInt(bytes.length+4*Math.ceil(bytes.length/3));
   if (embedded) {
@@ -429,6 +454,10 @@ export async function restoreHgc(file, id, digest, report = { unresolved: [], st
     await writeFile(join(root, files[0]), data.get(files[0]), {flag:'wx'});
     const result = await saveHgc(root);
     if (identities.size) await storeIdentities(result,identities.values());
+    if (motionRenders?.size) {
+      const restoredDb = await database(result.file, true);
+      try { insertMotionRenders(restoredDb, motionRenders); } finally { restoredDb.close(); }
+    }
     if ((await revisionsHgc(result.file))[0]?.digest !== digest) throw Error('副本回读校验失败');
     return root;
   } catch (e) {

@@ -16,6 +16,7 @@ import React from 'react';
 import { flushSync } from 'react-dom';
 import { compoundFolder } from '../../../server/compound.mjs';
 import { isPartFilm } from '@/lib/part-film';
+import { motionIdOf } from '../../../../src/motion-ref.mjs';
 import {
   ArrowLeftRight,
   ListRestart,
@@ -4939,6 +4940,8 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
               sourceAt: (filmMs: number) => curveSourceMs({ ...remapCurve, startMs }, startMs + filmMs) ?? trimFromMs,
             } : undefined;
             const compound = isPartFilm(block.src);
+            /* 动效片段渲染在 assets/motion/<id>.<ext>（#04）：和普通复合片段分开识别，双击走 enterMotion 那一路 */
+            const motionClip = Boolean(block.src && motionIdOf(block.src));
             const visual = block.kind === 'mg' || block.kind === 'video';
             /* a sound of its own (not a picture's own audio): the only clips with a gain dot */
             const pureSound = block.kind === 'voice' || block.kind === 'sfx' || block.kind === 'music';
@@ -4993,11 +4996,11 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                         ? (drag.preview?.copying ? 'copy' : 'grabbing')
                         : cursorOf(mode),
                 }}
-                title={trouble ? `${blockTitleOf(block)}\n${t(trouble === 'length' ? 'timeline.noLengthHint' : trouble === 'missing' ? 'timeline.mediaMissingHint' : trouble === 'waiting' ? 'timeline.mediaWaitingHint' : trouble === 'decode' ? 'timeline.mediaCannotPlay' : 'timeline.mediaReconnecting')}` : compound && onEnterCompound ? `${blockTitleOf(block)}\n${t('timeline.compoundOpenHint')}` : onOpenSource && block.src ? `${blockTitleOf(block)}\n${t('timeline.sourceOpenHint')}` : blockTitleOf(block)}
+                title={trouble ? `${blockTitleOf(block)}\n${t(trouble === 'length' ? 'timeline.noLengthHint' : trouble === 'missing' ? 'timeline.mediaMissingHint' : trouble === 'waiting' ? 'timeline.mediaWaitingHint' : trouble === 'decode' ? 'timeline.mediaCannotPlay' : 'timeline.mediaReconnecting')}` : motionClip ? `${blockTitleOf(block)}\n${t('timeline.motionOpenHint')}` : compound && onEnterCompound ? `${blockTitleOf(block)}\n${t('timeline.compoundOpenHint')}` : onOpenSource && block.src ? `${blockTitleOf(block)}\n${t('timeline.sourceOpenHint')}` : blockTitleOf(block)}
                 onDoubleClick={(e) => {
                   if (mode === 'razor' || mode === 'brush') return;
-                  /* a compound clip opens: its own film, edited as any (a breadcrumb leads back) */
-                  if (compound && onEnterCompound) { e.stopPropagation(); onEnterCompound(block); return; }
+                  /* 动效识别放在最前：动效、复合片段、音频、普通视频各只进一个入口（#04） */
+                  if ((motionClip || compound) && onEnterCompound) { e.stopPropagation(); onEnterCompound(block); return; }
                   /* an audio clip opens the SeedAudio panel instead (SPEC §1): the click that made this
                      double-click has already opened it, and the source monitor is not its place */
                   if (isAudioKind(block.kind)) return;

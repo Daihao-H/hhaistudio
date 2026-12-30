@@ -8,6 +8,15 @@ const TRASH = typeof navigator !== 'undefined' && /^win/i.test(navigator.platfor
   : 'ゴミ箱';
 
 export const ja: Words = {
+  motion: {
+    autoSyncPrefix: "自動同期に失敗（下書きを保持）：",
+    stampFailed: "作業コピーを読み取れません（消失またはロック）。下書きは未同期です",
+    saveStepFailed: "プロジェクトへの保存に失敗：{error}",
+    renderStepFailed: "レンダリング失敗：{error}",
+    draftKept: "未同期の作業コピーを保持したまま開きました。同期ボタンで保存できます",
+    unsyncedBadge: "未同期の下書きを保持中",
+    retrySync: "同期を再試行",
+  },
   nav: {
     projects: 'プロジェクト',
     desktop: 'デスクトップ版',
@@ -1990,6 +1999,7 @@ export const ja: Words = {
   },
   /* the pages of the workspace: the top bar's tab list carries the Canvas and AI switches (方案一 §〇 C01) */
   workspacePages: {
+    main: "メイン",
     title: 'ワークスペースのページ',
     canvas: 'キャンバス',
     edit: '編集',
@@ -2568,6 +2578,8 @@ export const ja: Words = {
     compoundClip: '複合クリップ',
     compoundOpenHint: '複合クリップ · ダブルクリックで開く',
     sourceOpenHint: 'ダブルクリックでソースをプレビュー',
+
+    motionOpenHint: "モーションクリップ · ダブルクリックでモーション編集",
     sourceClip: 'ソースページ',
     sourceArrowHint: 'クリックしてソースページのレイヤーを表示',
     sourceLayers: 'ソースページのレイヤー',

@@ -1064,9 +1064,10 @@ function freeName(folder, name) {
 /* 文件 › 保存 / 另存为（页面菜单栏的 文件 组，2026-12-23）：工程的文档格式就是 .hgc。
    保存不问人：把磁盘上这一版立刻记进工程目录的 Project.hgc，回报版本号（自动保存写的也是这份文件）。
    另存为只问一句存到哪儿：写一份自带素材的便携 .hgc —— 单个文件，可以整体拷到别的电脑再打开。 */
-async function currentProjectRoot() {
+async function currentProjectRoot(expectedId = undefined) {
   const id = activeProjectId();
   if (!id) throw Error('请先打开一个工程');
+  if (expectedId && id !== expectedId) throw Error('当前工程已切换，动效操作已取消，请在目标工程里重试');
   const { projects } = await studioApi('/api/projects');
   const root = projects.find((/** @type {{id:string}} */ p) => p.id === id)?.path;
   if (!root) throw Error('找不到当前工程的文件夹');
@@ -1139,9 +1140,10 @@ async function projectHgc(save,requested) {
         if (!row) throw Error('无法定位已保存版本');
         const report = { unresolved: [], structured: false };
         const copy = await restoreHgc(saved.file, Number(row.id), String(row.digest), report, target.filePaths[0]);
+        const motionMissing = report.unresolved.some((src) => /assets[\\/]motion[\\/]/i.test(src));
         await dialog.showMessageBox(win, {
           message: report.unresolved.length ? '副本已保存，部分素材需手动核对' : '已另存工程和素材，请整体移动文件夹',
-          detail: [copy, ...report.unresolved].join('\n'),
+          detail: [copy, ...report.unresolved, ...(motionMissing ? ['（含历史动效成片缺失或与该版本源不一致，请在副本里选中对应动效重新同步/渲染）'] : [])].join('\n'),
         });
         return;
       }
@@ -1236,9 +1238,11 @@ async function projectHgc(save,requested) {
           const report = { unresolved: [], structured: false };
           const root = await restoreHgc(file, Number(revision.id), String(revision.digest), report, destination, mediaRoot,partial);
           const missing = report.unresolved;
+          const motionMissing = missing.some((src) => /assets[\\/]motion[\\/]/i.test(src));
           const done = await dialog.showMessageBox(win, {
-            message: missing.length ? '副本已创建，请核对素材' : '副本已校验',
-            detail: [root,...missing.slice(0,8),...(missing.length>8 ? ['还有 '+(missing.length-8)+' 项'] : [])].join('\n'),
+            message: motionMissing ? '副本已创建，含动效成片需重新渲染' : missing.length ? '副本已创建，请核对素材' : '副本已校验',
+            detail: [root,...missing.slice(0,8),...(missing.length>8 ? ['还有 '+(missing.length-8)+' 项'] : []),
+              ...(motionMissing ? ['动效源已按所选历史版本恢复；历史渲染成片未混入当前版本，请进入副本后重新「同步到主界面」渲染成片。'] : [])].join('\n'),
             buttons:['关闭','打开副本'], cancelId:0,
           });
           if (done.response === 1) {
@@ -2722,11 +2726,12 @@ async function start() {
       return { ok: true, items: await listMotions(await currentProjectRoot()) };
     } catch (error) { return { ok: false, error: reason(error) }; }
   });
-  ipcMain.handle('desktop:motion:create', async (event) => {
+  ipcMain.handle('desktop:motion:create', async (event, payload) => {
     if (!fromPage(event)) return { ok: false, error: 'denied' };
     try {
       const { newMotionId, motionFolder } = await import('./motion-store.mjs');
-      const root = await currentProjectRoot();
+      const expectedId = typeof payload?.projectId === 'string' && payload.projectId ? payload.projectId : undefined;
+      const root = await currentProjectRoot(expectedId);
       await motionFolder(root);
       return { ok: true, id: newMotionId() };
     } catch (error) { return { ok: false, error: reason(error) }; }
@@ -2735,7 +2740,8 @@ async function start() {
     if (!fromPage(event)) return { ok: false, error: 'denied' };
     try {
       const { openMotion } = await import('./motion-store.mjs');
-      return { ok: true, ...(await openMotion(await currentProjectRoot(), String(payload?.id ?? ''))) };
+      const expectedId = typeof payload?.projectId === 'string' && payload.projectId ? payload.projectId : undefined;
+      return { ok: true, ...(await openMotion(await currentProjectRoot(expectedId), String(payload?.id ?? ''))) };
     } catch (error) { return { ok: false, error: reason(error) }; }
   });
   /* BAE 存过了：工作副本写回工程目录，再立刻记进 Project.hgc，时间轴那条动效就更新了 */
@@ -2743,8 +2749,11 @@ async function start() {
     if (!fromPage(event)) return { ok: false, error: 'denied' };
     try {
       const { storeFromWork } = await import('./motion-store.mjs');
-      const root = await currentProjectRoot();
+      const expectedId = typeof payload?.projectId === 'string' && payload.projectId ? payload.projectId : undefined;
+      const root = await currentProjectRoot(expectedId);
       const stored = await storeFromWork(root, String(payload?.id ?? ''));
+      // 存完落快照前复核没切工程，避免把 A 工程的状态记进刚切过去的 B 工程
+      await currentProjectRoot(expectedId);
       const { saveHgc } = await import('./hgc.mjs');
       const saved = await saveHgc(root);
       return { ok: true, bytes: stored.bytes, revision: saved.revision };
@@ -2754,22 +2763,36 @@ async function start() {
     if (!fromPage(event)) return { ok: false, error: 'denied' };
     try {
       const { discardWork } = await import('./motion-store.mjs');
-      await discardWork(await currentProjectRoot(), String(payload?.id ?? ''));
+      const expectedId = typeof payload?.projectId === 'string' && payload.projectId ? payload.projectId : undefined;
+      await discardWork(await currentProjectRoot(expectedId), String(payload?.id ?? ''));
       return { ok: true };
     } catch (error) { return { ok: false, error: reason(error) }; }
   });
-  /* 把动效渲成时间轴能播的那条素材：固定文件名 assets/motion/<id>.mp4，重渲一次时间轴那条就换内容、剪辑点不动 */
+  /* 把动效渲成时间轴能播的那条素材：固定文件名 assets/motion/<id>.mp4，重渲一次时间轴那条就换内容、剪辑点不动。
+     顺手把这份 .bae 字节指纹 → 成片指纹写进 Project.hgc 的 motion_render 表，以后恢复历史版本能认出哪份成片属于哪版源。 */
   ipcMain.handle('desktop:motion:render', baeGuard(async (asked) => {
     try {
       const id = String(asked?.id ?? '');
-      const root = await currentProjectRoot();
+      const expectedId = typeof asked?.projectId === 'string' && asked.projectId ? asked.projectId : undefined;
+      const root = await currentProjectRoot(expectedId);
+      const projectFile = join(root, '.film', 'motion', id + '.bae');
+      if (!existsSync(projectFile)) throw Error('这条动效还没存进工程，先保存一次再渲染');
+      const { createHash } = await import('node:crypto');
+      const baeSha = createHash('sha256').update(readFileSync(projectFile)).digest('hex');
       const { motionAsset } = await import('./motion-store.mjs');
       const done = await bae.syncTo({
-        project: join(root, '.film', 'motion', id + '.bae'),
+        project: projectFile,
         out: motionAsset(root, id),
         comp: asked?.comp,
         resolution: asked?.resolution,
       });
+      await currentProjectRoot(expectedId);
+      try {
+        const { fingerprint } = await import('./hgc-relink.mjs');
+        const fp = await fingerprint(done.out);
+        const { recordMotionRender } = await import('./hgc.mjs');
+        await recordMotionRender(root, { baeSha, motionId: id, mp4Sha: fp.sha, size: fp.size });
+      } catch { /* 指纹记录失败不影响渲染产物本身；恢复时会按缺失提示重渲 */ }
       return { ok: true, out: done.out, comp: done.comp, ms: done.ms };
     } catch (error) { return { ok: false, error: reason(error) }; }
   }, { ok: false, error: 'denied' }));

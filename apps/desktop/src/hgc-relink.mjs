@@ -3,8 +3,9 @@ import {constants} from 'node:fs';
 import {open,opendir,lstat,mkdir,copyFile} from 'node:fs/promises';
 import {dirname,join,extname,relative,sep} from 'node:path';
 import {recoverMedia} from './hgc-sequence.mjs';
+import {motionIdOf} from '../../../packages/openfilm/src/motion-ref.mjs';
 
-async function fingerprint(path) {
+export async function fingerprint(path) {
   const file=await open(path,'r');
   try {
     const before=await file.stat({bigint:true});
@@ -74,7 +75,7 @@ async function search(root,pending) {
   }
 }
 
-export async function planMedia(source,data,records,searchMoved) {
+export async function planMedia(source,data,records,searchMoved,motionRenders) {
   const items=[];
   const handled=new Set();
   const key=path=>process.platform==='win32'?path.toLowerCase():path;
@@ -82,6 +83,22 @@ export async function planMedia(source,data,records,searchMoved) {
     const record=records.get(src);
     const target=relative(source,path);
     handled.add(key(path));
+    /* 动效成片固定在 assets/motion/<id>.mp4：恢复某版 .bae 时，只有指纹与该版 .bae 已验证渲染一致的文件
+       才能落进副本。找不到匹配指纹（或还没记录过指纹）一律进 unresolved 提示重渲，绝不拿当前目录
+       另一版的 MP4 冒充这一版。 */
+    const mid=motionIdOf(src);
+    const baeBytes=mid?data.get('.film/motion/'+mid+'.bae'):undefined;
+    if (mid && baeBytes) {
+      const baeSha=createHash('sha256').update(baeBytes).digest('hex');
+      const expected=motionRenders?.get(baeSha) ?? record ?? null;
+      const item={src,target,record:expected,ext:extname(target).toLowerCase(),from:null};
+      if (expected && await ordinary(source,path)) {
+        const fp=await fingerprint(path).catch(()=>null);
+        if (fp && fp.sha===expected.sha && (!expected.size || fp.size===expected.size)) item.from=path;
+      }
+      items.push(item);
+      return;
+    }
     const item={src,target,record,ext:extname(target).toLowerCase(),from:null};
     if (await ordinary(source,path) && (!record || (await fingerprint(path).catch(()=>null))?.sha===record.sha))
       item.from=path;
