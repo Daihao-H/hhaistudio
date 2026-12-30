@@ -7358,8 +7358,10 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               </>)}
               <ExportTray ref={exportTrayRef} projectId={projectId} onError={toast.showError} />
               {/* Canvas and editor switch only through the single arrow buttons below: no duplicate Canvas pill
-                  tab next to them. 三个入口一份逻辑：主界面给「← 画布」「← 动效」，画布页给「← 动效」「返回主界面」，
-                  动效页给「← 画布」「返回主界面」—— 两页直接互跳，不用先回主界面（1.1.44 只能单向进出）。 */}
+                  tab next to them. 三个入口一份逻辑：主界面给「← 画布」「← 动效」，画布页给「← 剪辑」「← 动效」「返回主界面」，
+                  动效页给「← 画布」「返回主界面」—— 两页直接互跳，不用先回主界面（1.1.44 只能单向进出）。
+                  画布页那枚「← 剪辑」（QA B20）是给"从画布回剪辑"一条看得见的路：以前只有「返回主界面」+「← 动效」点两次，
+                  画布页的布局弹层也不列剪辑/音频/交付，于是看上去像回不去。 */}
               {!CANVAS_HIDDEN && !satellitePanel ? (
                 <>
                   {workspacePage === 'canvas' || motionOpen ? (
@@ -7372,12 +7374,20 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                           <ArrowLeft size={14} />{t('workspacePages.canvas')}
                         </button>
                       ) : (
-                        <button type="button" data-motion-back
-                          title={t('motion.entry')} aria-label={t('motion.entry')}
-                          onClick={() => openMotion(true)}
-                          className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
-                          <ArrowLeft size={14} />{t('motion.entry')}
-                        </button>
+                        <>
+                          <button type="button" data-back-edit
+                            title={t('workspacePages.edit')} aria-label={t('workspacePages.edit')}
+                            onClick={() => showPage('edit')}
+                            className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                            <ArrowLeft size={14} />{t('workspacePages.edit')}
+                          </button>
+                          <button type="button" data-motion-back
+                            title={t('motion.entry')} aria-label={t('motion.entry')}
+                            onClick={() => openMotion(true)}
+                            className="flex h-[32px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-[var(--border)] bg-[var(--bg-field)] px-2.5 text-[12px] font-semibold text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)]">
+                            <ArrowLeft size={14} />{t('motion.entry')}
+                          </button>
+                        </>
                       )}
                       <button type="button" data-back-home
                         title="返回主界面" aria-label="返回主界面"
