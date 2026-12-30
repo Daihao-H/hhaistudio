@@ -161,6 +161,19 @@ function readMake(n) {
     ...(projectPath(o.markup) ? { markup: o.markup } : {}),
     ...(o.count === 2 || o.count === 4 ? { count: o.count } : {}),
     ...(short(o.voice) ? { voice: o.voice } : {}),
+    /* 图生图/多图参考的幅度：不写进白名单，保存时会被掐掉，重开工程参数就悄悄回默认 */
+    ...(typeof o.strength === 'number' && o.strength > 0 && o.strength <= 1 ? { strength: o.strength } : {}),
+    ...(typeof o.refStrength === 'number' && o.refStrength >= 0.5 && o.refStrength <= 2 ? { refStrength: o.refStrength } : {}),
+    /* 扩图（outpaint）：往哪边长、长多少、原图多大（画布按素材真实尺寸记下来，服务端按它算补多少像素） */
+    ...(['left', 'right', 'top', 'bottom', 'horizontal', 'vertical', 'all'].includes(/** @type {string} */ (o.expand)) ? { expand: o.expand } : {}),
+    ...(typeof o.expandPct === 'number' && o.expandPct >= 10 && o.expandPct <= 100 ? { expandPct: Math.round(o.expandPct) } : {}),
+    ...(typeof o.expandBase === 'string' && /^\d{1,5}x\d{1,5}$/.test(o.expandBase) ? { expandBase: o.expandBase } : {}),
+    /* 本地视频的加速器档位与 LoRA 强度；Ideogram 的 Magic Prompt / Snapback；种子 */
+    ...(short(o.accel) ? { accel: o.accel } : {}),
+    ...(typeof o.loraStrength === 'number' && o.loraStrength >= 0.5 && o.loraStrength <= 1.3 ? { loraStrength: o.loraStrength } : {}),
+    ...(o.magic === true ? { magic: true } : {}),
+    ...(o.snapback === true ? { snapback: true } : {}),
+    ...(typeof o.seed === 'number' && Number.isInteger(o.seed) && o.seed >= 0 && o.seed <= 2147483647 ? { seed: o.seed } : {}),
   };
   const versions = (Array.isArray(n.versions) ? n.versions : []).filter(projectPath).slice(-VERSIONS_MAX);
   const fields = {

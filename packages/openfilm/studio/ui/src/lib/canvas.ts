@@ -61,6 +61,8 @@ export interface CanvasNode {
  */
 export const MAKE_KINDS = ['image', 'video', 'sfx', 'music', 'tts', 'seed-audio'] as const;
 export type MakeKind = typeof MAKE_KINDS[number];
+/** 扩图（outpaint）能往哪边长：面板给左/右/上/下/四周，另两个是给契约留的写法 */
+export const EXPAND_SIDES = ['left', 'right', 'top', 'bottom', 'horizontal', 'vertical', 'all'] as const;
 
 /**
  * What a tool node does (the two jobs the AI page had and the canvas now holds): `upscale` takes the picture or the
@@ -327,6 +329,19 @@ function readMake(n: Record<string, unknown>): Omit<CanvasNode, 'id' | 'x' | 'y'
     ...(str(o.mask) ? { mask: o.mask as string } : {}),
     ...(str(o.markup) ? { markup: o.markup as string } : {}),
     ...(str(o.voice) ? { voice: o.voice as string } : {}),
+    /* 图生图/多图参考的幅度：重开工程后还在，不然参数被悄悄打回默认 */
+    ...(num(o.strength) ? { strength: o.strength } : {}),
+    ...(num(o.refStrength) ? { refStrength: o.refStrength } : {}),
+    /* 扩图（outpaint）：往哪边长、长多少、原图多大。只认六个方向，别的值当没设 */
+    ...(EXPAND_SIDES.find((s) => s === o.expand) ? { expand: o.expand as MakeOptions['expand'] } : {}),
+    ...(num(o.expandPct) ? { expandPct: o.expandPct } : {}),
+    ...(str(o.expandBase) ? { expandBase: o.expandBase as string } : {}),
+    /* 加速器与 LoRA 强度：本地视频那档「基座 × 加速器」的配方 */
+    ...(str(o.accel) ? { accel: o.accel as string } : {}),
+    ...(num(o.loraStrength) ? { loraStrength: o.loraStrength } : {}),
+    /* Ideogram 的两个开关：开了就得记住，不然重开又变默认 */
+    ...(o.magic === true ? { magic: true as const } : {}),
+    ...(o.snapback === true ? { snapback: true as const } : {}),
     /* 种子：留着它，这一版的做法就能被复现（同一个种子给出同一张） */
     ...(num(o.seed) && o.seed >= 0 && o.seed <= 2147483647 ? { seed: o.seed } : {}),
   };
