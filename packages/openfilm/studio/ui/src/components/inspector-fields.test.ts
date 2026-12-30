@@ -71,3 +71,12 @@ test('a disabled number field keeps its buttons, disabled, so a step cannot be c
   assert.match(markup, /aria-label="Rotation \+"[^>]*disabled/);
   assert.match(markup, /aria-label="Rotation −"[^>]*disabled/);
 });
+
+test('a slider that names its neutral hands it to the number as the Alt default; an unnamed one just fills from the low end', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(fileURLToPath(new URL('./inspector-fields.tsx', import.meta.url)), 'utf8');
+  /* Alt + a press in the number puts the named neutral back — the same value a double-click on the slider goes to, so
+     the two gestures on one row agree (a loudness reads 0 dB again, not the −60 dB end of its range) */
+  assert.match(source, /\{\.\.\.\(neutralGiven != null \? \{ def: neutralGiven \} : \{\}\)\}/);
+  assert.match(source, /const neutral = neutralGiven \?\? min;/);
+});

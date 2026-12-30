@@ -789,14 +789,14 @@ export function MetricField({
  * double-click puts it back to neutral. The number beside it takes everything a number field takes.
  */
 export function SliderField({
-  label, value, min, max, neutral = min, step = 1, unit, fieldMin, fieldMax, fieldWidth = 56, onPreview, onCommit, onRevert, disabled, placeholder,
+  label, value, min, max, neutral: neutralGiven, step = 1, unit, fieldMin, fieldMax, fieldWidth = 56, onPreview, onCommit, onRevert, disabled, placeholder,
 }: {
   label: string;
   value: number | undefined | Mixed;
   /** The slider's range; the number may go further (`fieldMin` / `fieldMax`). */
   min: number;
   max: number;
-  /** As is: where a double-click puts it, and where its fill starts. */
+  /** As is: where a double-click puts it, and where its fill starts. Named, it is also what Alt + a press in the number puts back. */
   neutral?: number;
   step?: number;
   unit?: string;
@@ -811,6 +811,8 @@ export function SliderField({
   placeholder?: string;
 }) {
   const mixed = value === MIXED;
+  /* a named neutral doubles as the number's default (Alt + a press); an unnamed one is just the low end of the fill */
+  const neutral = neutralGiven ?? min;
   const num = typeof value === 'number' ? value : undefined;
   const [slide, setSlide] = React.useState<number | null>(null);
   const shown = Math.min(max, Math.max(min, slide ?? num ?? neutral));
@@ -873,6 +875,7 @@ export function SliderField({
         min={fieldMin ?? min}
         max={fieldMax ?? max}
         disabled={disabled}
+        {...(neutralGiven != null ? { def: neutralGiven } : {})}
         {...(placeholder ? { placeholder } : {})}
         onCommit={onCommit}
         {...(onPreview ? { onPreview } : {})}
