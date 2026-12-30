@@ -160,14 +160,24 @@ async function projectKey(root) {
  * The whole read-work → write-stored step holds the per-motion lock, and `base-sha` advances on success only,
  * so a failed write never marks dirty work as clean.
  */
-export async function storeFromWork(root, id, workRoot = motionWorkRoot()) {
+export async function storeFromWork(root, id, workRoot = motionWorkRoot(), opts = {}) {
   return withLock(root, id, async () => {
     const work = await workPath(root, id, workRoot);
     const bytes = await readBytesOrNull(work.file);
     if (!bytes) throw Error('动效工作副本已不存在，请重新打开');
+    const storedPath = join(root, '.film', 'motion', id + '.bae');
+    const currentStored = await readBytesOrNull(storedPath);
+    const currentSha = currentStored ? bytesHash(currentStored) : null;
+    const expectedBase = opts.expectedBaseSha !== undefined && opts.expectedBaseSha !== null && opts.expectedBaseSha !== '' ? String(opts.expectedBaseSha) : null;
+    /* #03 基线条件写：镜像打开之后工程里的 .bae 被别处改过（恢复版本 / 另一处写入），拒绝让旧基线的同步盲盖过去。
+       用户看过冲突提示后显式点重试（force:true）才允许以当前草稿为准覆盖。 */
+    if (opts.force !== true && expectedBase !== null && currentSha !== expectedBase) {
+      throw Object.assign(Error('工程里的动效存档已被别处更新，本次旧同步未覆盖；未同步草稿已保留在工作副本，确认后点「重试」以当前草稿为准覆盖'), { code: 'MOTION_BASE_CHANGED' });
+    }
     const stored = await writeMotionInner(root, id, bytes);
-    await writeBaseMark(work.dir, bytesHash(bytes));
-    return stored;
+    const sha = bytesHash(bytes);
+    await writeBaseMark(work.dir, sha);
+    return { ...stored, baseSha: sha };
   });
 }
 
@@ -201,36 +211,36 @@ export async function openMotion(root, id, workRoot = motionWorkRoot(), opts = {
     if (opts.overwrite === true) {
       if (storedBytes) {
         await putStored(storedBytes);
-        return { id, dir: work.dir, file: work.file, state: 'overwritten', recovered: false };
+        return { id, dir: work.dir, file: work.file, state: 'overwritten', recovered: false, baseSha: bytesHash(storedBytes) };
       }
-      return { id, dir: work.dir, file: work.file, state: 'empty', recovered: false };
+      return { id, dir: work.dir, file: work.file, state: 'empty', recovered: false, baseSha: null };
     }
 
     if (!workBytes) {
       if (storedBytes) {
         await putStored(storedBytes);
-        return { id, dir: work.dir, file: work.file, state: 'created', recovered: false };
+        return { id, dir: work.dir, file: work.file, state: 'created', recovered: false, baseSha: bytesHash(storedBytes) };
       }
-      return { id, dir: work.dir, file: work.file, state: 'empty', recovered: false };
+      return { id, dir: work.dir, file: work.file, state: 'empty', recovered: false, baseSha: null };
     }
 
     const workSha = bytesHash(workBytes);
     if (!storedBytes) {
       // Stored copy was removed behind our back: the work copy may be the only surviving draft — keep it.
-      return { id, dir: work.dir, file: work.file, state: 'work-only', recovered: true, pendingWork: true };
+      return { id, dir: work.dir, file: work.file, state: 'work-only', recovered: true, pendingWork: true, baseSha: null };
     }
     const storedSha = bytesHash(storedBytes);
     if (workSha === storedSha) {
       if (mark !== storedSha) await writeBaseMark(work.dir, storedSha);
-      return { id, dir: work.dir, file: work.file, state: 'clean', recovered: false };
+      return { id, dir: work.dir, file: work.file, state: 'clean', recovered: false, baseSha: storedSha };
     }
     if (mark && workSha === mark) {
       // Work copy is just an untouched mirror of an older stored version — safe to refresh.
       await putStored(storedBytes);
-      return { id, dir: work.dir, file: work.file, state: 'refreshed', recovered: false };
+      return { id, dir: work.dir, file: work.file, state: 'refreshed', recovered: false, baseSha: storedSha };
     }
     // Work copy differs from baseline: unsynced edits (or legacy unknown baseline). Preserve, never clobber.
-    return { id, dir: work.dir, file: work.file, state: 'unsynced-work', recovered: true, pendingWork: true };
+    return { id, dir: work.dir, file: work.file, state: 'unsynced-work', recovered: true, pendingWork: true, baseSha: storedSha };
   });
 }
 

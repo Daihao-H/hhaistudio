@@ -40,9 +40,10 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   motion: {
     list: () => ipcRenderer.invoke('desktop:motion:list'),
     create: (projectId) => ipcRenderer.invoke('desktop:motion:create', { projectId }),
-    open: (id, projectId) => ipcRenderer.invoke('desktop:motion:open', { id: typeof id === 'string' ? id : '', projectId }),
-    store: (id, projectId) => ipcRenderer.invoke('desktop:motion:store', { id: typeof id === 'string' ? id : '', projectId }),
+    open: (id, projectId, opts) => ipcRenderer.invoke('desktop:motion:open', { id: typeof id === 'string' ? id : '', projectId, overwrite: opts?.overwrite === true }),
+    store: (id, projectId, opts) => ipcRenderer.invoke('desktop:motion:store', { id: typeof id === 'string' ? id : '', projectId, expectedBaseSha: typeof opts?.expectedBaseSha === 'string' ? opts.expectedBaseSha : undefined, force: opts?.force === true }),
     discard: (id, projectId) => ipcRenderer.invoke('desktop:motion:discard', { id: typeof id === 'string' ? id : '', projectId }),
+    remove: (id, projectId) => ipcRenderer.invoke('desktop:motion:remove', { id: typeof id === 'string' ? id : '', projectId }),
     render: (opts) => ipcRenderer.invoke('desktop:motion:render', opts ?? null),
   },
   /* part of the window as a JPEG (base64), for a reference's picture: null when it could not be taken */
@@ -167,6 +168,14 @@ contextBridge.exposeInMainWorld('openfilmNative', {
     tools: () => ipcRenderer.invoke('desktop:bae:mcp-tools'),
     mcp: (tool, args) => ipcRenderer.invoke('desktop:bae:mcp', { tool, args: args ?? {} }),
     config: () => ipcRenderer.invoke('desktop:bae:mcp-config'),
+    /* 无窗口帧流：BAE 不开窗口，画面由页面 canvas 贴、输入回注；菜单/AI 下命令走 streamCommand */
+    streamOpen: (opts) => ipcRenderer.invoke('desktop:bae:stream-open', opts ?? {}),
+    streamState: () => ipcRenderer.invoke('desktop:bae:stream-state'),
+    streamInput: (events) => ipcRenderer.invoke('desktop:bae:stream-input', events ?? []),
+    streamResize: (asked) => ipcRenderer.invoke('desktop:bae:stream-resize', asked ?? {}),
+    streamCommand: (id, params) => ipcRenderer.invoke('desktop:bae:stream-command', { id, params: params ?? {} }),
+    streamMenu: () => ipcRenderer.invoke('desktop:bae:stream-menu'),
+    streamClose: () => ipcRenderer.invoke('desktop:bae:stream-close'),
     onChange: on('desktop:bae'),
   },
 

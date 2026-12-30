@@ -41,6 +41,15 @@ export function inHostPanel(target: EventTarget | null): boolean {
   return Boolean(el && typeof el.closest === 'function' && el.closest('[data-studio-host-panel], [data-studio-canvas]'));
 }
 
+/**
+ * Whether an event happened over the embedded BAE frame stream (`data-motion-stream`): its keys belong to BAE,
+ * so the Studio's own timeline/transport shortcuts must leave them alone (undo, paste, play, save…).
+ */
+export function inMotionStream(target: EventTarget | null): boolean {
+  const el = elementOf(target);
+  return Boolean(el && typeof el.closest === 'function' && el.closest('[data-motion-stream]'));
+}
+
 function elementOf(target: EventTarget | null): HTMLElement | null {
   if (!target || !('nodeType' in target)) return null;
   const node = target as Node;

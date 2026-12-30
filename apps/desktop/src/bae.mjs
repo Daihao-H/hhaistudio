@@ -35,6 +35,9 @@ import { fileURLToPath } from 'node:url';
 import { app, dialog, screen } from 'electron';
 import { compsOf, frameInPixels, locateBae, readEndpoint, runningPid } from './bae-paths.mjs';
 
+/* BAE 的界面语言（它读 BAE_LANG）：软件说中文，动效引擎里也是中文；要临时换语言改这个环境变量即可 */
+const baeLang = () => String(process.env.HHAI_BAE_LANG ?? 'zh').trim() || 'zh';
+
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const localAppData = () => process.env.LOCALAPPDATA ?? join(app.getPath('home'), 'AppData', 'Local');
 
@@ -237,6 +240,7 @@ export function createBaeService({ dataDir, log, getWindow }) {
       windowsHide: false,
       env: {
         ...process.env,
+        BAE_LANG: baeLang(),
         ...(bridgeUrl ? { HHAI_MOTION_BRIDGE_URL: bridgeUrl, HHAI_MOTION_BRIDGE_TOKEN: bridgeToken, HHAI_MOTION_BRIDGE_FILE: bridgeFile } : {}),
       },
     });
@@ -612,6 +616,135 @@ export function createBaeService({ dataDir, log, getWindow }) {
     return target;
   }
 
+  /* ── 无窗口帧流（--ui-stream）：BAE 不再开原生窗口，画面与输入走本机 HTTP，由页面里的 canvas 接住 ── */
+  let streamRun = null;
+
+  function streamNow() {
+    return streamRun ? { url: streamRun.url, width: streamRun.width, height: streamRun.height, running: !streamRun.child.killed } : null;
+  }
+
+  /**
+   * 起一个「没有窗口」的 BAE：进程照跑，界面离屏画好交给我们。
+   * @param {{ width?: number, height?: number, fps?: number }} opts 画面按物理像素给
+   */
+  async function streamOpen(opts = {}) {
+    if (!ready) return { ok: false, error: found.exe ? 'no-helper' : 'no-bae' };
+    if (streamRun && !streamRun.child.killed) {
+      return { ok: true, ...streamNow() };
+    }
+    const width = Math.max(320, Math.round(Number(opts.width) || 1600));
+    const height = Math.max(240, Math.round(Number(opts.height) || 1000));
+    const fps = Math.max(1, Math.round(Number(opts.fps) || 30));
+    const stream = createWriteStream(sessionLog, { flags: 'a' });
+    stream.write(`\n=== bae --ui-stream ${new Date().toISOString()} ===\n`);
+    const args = ['--ui-stream=0', '--ui-size', `${width}x${height}`, '--ui-fps', String(fps)];
+    // 工作副本工程路径作为裸尾参：后端 options_from_args 解析成 project，启动即打开。
+    if (opts.project) args.push(String(opts.project));
+    const child = spawn(found.exe, args, {
+      cwd: dirname(found.exe),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: { ...process.env, BAE_LANG: baeLang() },
+    });
+    let url = '';
+    let buffered = '';
+    const readyUrl = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('BAE 帧流没起来（30 秒没给地址）')), 30000);
+      child.stdout.on('data', (chunk) => {
+        const text = chunk.toString();
+        buffered += text;
+        const match = /ui-stream: (http:\/\/\S+)/.exec(buffered);
+        if (match && !url) {
+          url = match[1].trim();
+          clearTimeout(timer);
+          resolve(url);
+        }
+      });
+      child.stderr.on('data', (chunk) => stream.write(chunk));
+      child.on('error', (error) => { clearTimeout(timer); reject(error); });
+      child.on('exit', (code) => { clearTimeout(timer); if (!url) reject(new Error(`BAE 帧流退出 ${code}`)); });
+    });
+    child.stdout.pipe(stream, { end: false });
+    streamRun = { child, stream, url: '', width, height, fps };
+    try {
+      streamRun.url = await readyUrl;
+    } catch (error) {
+      try { child.kill(); } catch { /* noop */ }
+      streamRun = null;
+      say(`stream failed ${error?.message ?? error}`);
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    child.on('exit', (code) => {
+      say(`stream exited ${code}`);
+      if (streamRun?.child === child) streamRun = null;
+      broadcast({ type: 'stream-closed', code });
+    });
+    say(`stream up ${streamRun.url} ${width}x${height}@${fps}`);
+    return { ok: true, ...streamNow() };
+  }
+
+  /** 事件数组（物理像素坐标）→ /ui/input。 */
+  async function streamInput(events) {
+    if (!streamRun?.url || !Array.isArray(events) || events.length === 0) return { ok: false };
+    try {
+      const answer = await fetch(`${streamRun.url}/ui/input`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(events),
+      });
+      return { ok: answer.ok };
+    } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+  }
+
+  async function streamResize(width, height, scale) {
+    if (!streamRun?.url) return { ok: false };
+    streamRun.width = Math.max(320, Math.round(Number(width) || streamRun.width));
+    streamRun.height = Math.max(240, Math.round(Number(height) || streamRun.height));
+    try {
+      const answer = await fetch(`${streamRun.url}/ui/resize`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ width: streamRun.width, height: streamRun.height, scale: Number(scale) || 1 }),
+      });
+      return { ok: answer.ok };
+    } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+  }
+
+  /** 宿主菜单、AI 面板下命令：{ id, params } —— 和 BAE 自己的菜单走同一条 Invocation。 */
+  async function streamCommand(id, params) {
+    if (!streamRun?.url) return { ok: false, error: '帧流不在' };
+    const body = Array.isArray(id) ? id : [{ id: String(id ?? ''), params: params ?? {} }];
+    try {
+      const answer = await fetch(`${streamRun.url}/ui/command`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return { ok: answer.ok };
+    } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+  }
+
+  /** BAE 自己注册的菜单树（真内嵌时没有系统菜单栏）：{ menus: [...] }，交给软件自己的菜单栏画。 */
+  async function streamMenu() {
+    if (!streamRun?.url) return { ok: false, error: '帧流不在' };
+    try {
+      const answer = await fetch(`${streamRun.url}/ui/menu`, { cache: 'no-store' });
+      if (!answer.ok) return { ok: false, error: String(answer.status) };
+      return { ok: true, ...(await answer.json()) };
+    } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+  }
+
+  function streamClose() {
+    if (!streamRun) return state();
+    const { child } = streamRun;
+    void fetch(`${streamRun.url}/ui/quit`, { method: 'POST' }).catch(() => {});
+    setTimeout(() => { try { child.kill(); } catch { /* noop */ } }, 1500).unref?.();
+    streamRun = null;
+    attached = false;
+    visible = false;
+    return state();
+  }
+
   /** 页面订阅状态（主进程广播用）。 */
   function subscribe(listener) { notify = typeof listener === 'function' ? listener : () => {}; }
 
@@ -631,5 +764,5 @@ export function createBaeService({ dataDir, log, getWindow }) {
     attached = false;
   }
 
-  return { state, open, prewarm, frame, show, hide, close, pickRenders, pickProject, listComps, render, syncTo, activeProject, stamp, sync, mcp, mcpTools, mcpConfig, mcpEndpoint, writeMcpConfig, subscribe, dispose, ready, logPath: sessionLog };
+  return { state, open, prewarm, frame, show, hide, close, pickRenders, pickProject, listComps, render, syncTo, activeProject, stamp, sync, mcp, mcpTools, mcpConfig, mcpEndpoint, writeMcpConfig, subscribe, dispose, ready, logPath: sessionLog, streamOpen, streamState: streamNow, streamInput, streamResize, streamCommand, streamMenu, streamClose };
 }

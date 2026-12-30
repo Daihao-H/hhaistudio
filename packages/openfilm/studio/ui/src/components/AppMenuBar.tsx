@@ -29,10 +29,13 @@ export type MenuBarItem = {
   checked?: boolean;
   run?: () => void;
 };
-export type MenuBarEntry = MenuBarItem | { separator: true; id: string };
+export type MenuBarEntry =
+  | MenuBarItem
+  | { separator: true; id: string }
+  | { heading: string; id: string };
 export type MenuBarGroup = { id: string; label: string; items: readonly MenuBarEntry[] };
 
-const isItem = (entry: MenuBarEntry): entry is MenuBarItem => !('separator' in entry);
+const isItem = (entry: MenuBarEntry): entry is MenuBarItem => !('separator' in entry) && !('heading' in entry);
 
 export function AppMenuBar({ groups, layer = 10060 }: { groups: readonly MenuBarGroup[]; layer?: number }) {
   const [open, setOpen] = React.useState<string | null>(null);
@@ -114,7 +117,9 @@ export function AppMenuBar({ groups, layer = 10060 }: { groups: readonly MenuBar
           )}>
           <div ref={(el) => { panels.current.set(group.id, el); }} data-app-menu-panel={group.id} role="menu"
             aria-label={group.label} className={styles.menu} onKeyDown={panelKeyDown(group)}>
-            {group.items.map((entry) => (isItem(entry) ? (() => {
+            {group.items.map((entry) => 'heading' in entry ? (
+              <div key={entry.id} role="heading" aria-level={3} className={styles.heading}>{entry.heading}</div>
+            ) : isItem(entry) ? (() => {
               /* a group with a tick in it gives every row the tick's column, so the labels line up */
               const ticking = group.items.some((other) => isItem(other) && other.checked !== undefined);
               return (
@@ -134,7 +139,7 @@ export function AppMenuBar({ groups, layer = 10060 }: { groups: readonly MenuBar
                   {entry.shortcut ? <span className={styles.shortcut}>{entry.shortcut}</span> : null}
                 </button>
               );
-            })() : <div key={entry.id} role="separator" className={styles.separator} />))}
+            })() : <div key={entry.id} role="separator" className={styles.separator} />)}
           </div>
         </Popover>
       ))}

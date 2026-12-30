@@ -14,4 +14,6 @@
 .tick { display:inline-flex; width:12px; flex-shrink:0; align-items:center; justify-content:center; color:var(--accent); }
 .shortcut { flex-shrink:0; color:var(--text-faint); font-size:11px; font-variant-numeric:tabular-nums; }
 .separator { height:1px; margin:4px 8px; background:var(--border); }
+/* 分区小标题：软件段与动效段之间的不可点行（不可聚焦、不进键盘导航） */
+.heading { margin:6px 9px 2px; font-size:11px; line-height:1.2; color:var(--text-faint); letter-spacing:.04em; white-space:nowrap; }
 @media (prefers-reduced-motion: reduce) { .trigger,.row { transition:none; } }

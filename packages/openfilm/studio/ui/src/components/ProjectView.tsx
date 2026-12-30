@@ -176,6 +176,7 @@ import { ProjectTabs } from './ProjectTabs';
 import tabStyles from './ProjectTabs.module.css';
 import { AppMenu } from './AppMenu';
 import { AppMenuBar, type MenuBarGroup } from './AppMenuBar';
+import { mergeMotionMenus, useMotionMenu } from './motion/motionMenu';
 import { ConfirmDialog } from './ConfirmDialog';
 import { UpdateButton, WebUpdateButton } from './UpdateButton';
 import { MediaPool, type ImportProgress } from './MediaPool';
@@ -253,7 +254,7 @@ import { compactScale, type MgTransform, type NodeOverride, type OverridePivot, 
 import { usePreviewPrefs, usePreviewResolution, writePreviewResolution } from '@/lib/preview-prefs';
 import { useGuides } from '@/lib/guide-prefs';
 import { useTabbedFocus } from './use-tabbed-focus';
-import { isTextField, isTypingTarget } from './typing-target';
+import { isTextField, isTypingTarget, inMotionStream } from './typing-target';
 
 /** How far a caption track's translation sits above it (% of the frame): about a line. */
 const TRANSLATION_LIFT_PCT = 7;
@@ -648,6 +649,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const [motionOpen, setMotionOpen] = React.useState(false);
   const [motionKept, setMotionKept] = React.useState(false);
   React.useEffect(() => { if (motionOpen) setMotionKept(true); }, [motionOpen]);
+  /* 供 window 上的快捷键监听（effect 依赖里没有 motionOpen）读当前是否在动效页 */
+  const motionOpenRef = React.useRef(false);
+  React.useEffect(() => { motionOpenRef.current = motionOpen; }, [motionOpen]);
   /* 这一页现在对着工程里的哪一条动效（.film/motion/<id>）：时间轴上双击一条动效片段就落在这里，
      空着是原来那种「随便开一份 BAE 工程」；换工程就清掉，免得对着别的工程的动效 */
   const [motionId, setMotionId] = React.useState<string | null>(null);
@@ -830,6 +834,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     const press = (event: KeyboardEvent) => {
       const el = event.target as HTMLElement | null;
       if (event.defaultPrevented || event.repeat || keyAction(event) !== 'work-mode' || isTypingTarget(el) || el?.closest?.('[role="dialog"]')) return;
+      if (motionOpenRef.current && inMotionStream(el)) return;
       /* a dialog of the canvas's open (a redraw, a library): it has the keys until it closes */
       if (document.querySelector('[data-studio-canvas] [role="dialog"]')) return;
       event.preventDefault();
@@ -941,6 +946,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     const toggle = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (event.defaultPrevented || event.repeat || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey || event.key.toLowerCase() !== 'm' || isTypingTarget(target) || target?.closest?.('[role="dialog"]')) return;
+      if (motionOpenRef.current && inMotionStream(target)) return;
       event.preventDefault();
       if (stageExternal) void stageNative.close();
       else void stageNative.open(projectId);
@@ -1658,6 +1664,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
       if (keyAction(event) !== 'play-pause') return;
       const el = event.target as HTMLElement | null;
       if (isTypingTarget(el) || el?.closest('[role="dialog"]')) return;
+      if (motionOpenRef.current && inMotionStream(el)) return;
       if (!previewTargetRef.current) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -4329,6 +4336,13 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     if (audioRequest && libraryOpen) setAudioRequest(null);
   }, [audioRequest, libraryOpen]);
   const insetStyle = ({ inset }: typeof dockGeometry): React.CSSProperties => ({ marginLeft: inset.left, marginRight: inset.right, marginBottom: inset.bottom });
+  /* 动效页：对话开着时像主界面那样给它让位——对话停靠成一列还是浮着，都按它实际占的矩形算，
+     BAE 从它的边上开始，不再被盖住（内嵌流的 canvas 由 MotionStream 的 ResizeObserver 跟着 resize） */
+  const chatClear: React.CSSProperties | null = workspaceLayout.chat
+    ? (workspacePrefs.chatSide === 'right'
+        ? { marginRight: Math.max(0, Math.round(workspaceViewport.width - chatLibraryRect.left)) }
+        : { marginLeft: Math.max(0, Math.round(chatLibraryRect.left + chatLibraryRect.width)) })
+    : null;
   const layersRoom = rowWidth - (inspectorShown ? inspectorShownWidth : 0) - MIN_VIEWER - 16;
   const layersShownWidth = editFree?.panels.layers?.width ?? (rowWidth ? Math.min(layersWidth, layersRoom) : layersWidth);
   const layersFit = Boolean(editFree) || !rowWidth || layersShownWidth >= 180;
@@ -6844,7 +6858,10 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   const onKeyRef = React.useRef<(event: KeyboardEvent) => void>(() => {});
   React.useEffect(() => {
     if (stagePage) return undefined;
-    const onKey = (event: KeyboardEvent) => keyNowRef.current(event);
+    const onKey = (event: KeyboardEvent) => {
+      if (motionOpenRef.current && inMotionStream(event.target)) return;
+      keyNowRef.current(event);
+    };
     onKeyRef.current = onKey;
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -7148,6 +7165,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 's') return;
+      if (motionOpenRef.current && inMotionStream(event.target)) return;
       event.preventDefault();
       if (event.shiftKey) saveAsNow();
       else saveNow();
@@ -7155,11 +7173,13 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [saveAsNow, saveNow]);
+  /* 动效页真内嵌时，BAE 的菜单树（见 MotionView 与 motion/motionMenu）挂进软件自己的菜单栏 */
+  const motionMenus = useMotionMenu();
   const appMenuGroups = React.useMemo<MenuBarGroup[]>(() => {
     /* 视图菜单列全部工作页（素材/剪辑/合成/调色/音频/交付/画布），不止画布：这是画布页上唯一不先
        「返回主界面」也能换页的地方（QA B12） */
     const pages: WorkspacePage[] = [...WORKSPACE_PAGES];
-    return [
+    const base: MenuBarGroup[] = [
       {
         id: 'file',
         label: t('menuBar.file'),
@@ -7285,7 +7305,13 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
         ],
       },
     ];
-  }, [addBloodFilmNow, addMarkerNow, askPasteAttrs, checkForUpdates, clipboard.length, copiedAttrs, copyAttrs, copyClipsNow, cutClips,
+    /* 动效页真内嵌时 BAE 没有系统菜单栏：把它的菜单并进来，点一条直接下发到它的引擎。
+       离开动效页时 BAE 的整棵菜单全部撤掉（同名组里的动效段也不保留），菜单回到软件原样。 */
+    return mergeMotionMenus(base, motionMenus, (action, params) => {
+      const bae = (window as unknown as { openfilmNative?: { bae?: { streamCommand?: (id: string, params?: Record<string, unknown>) => Promise<unknown> } } }).openfilmNative?.bae;
+      void bae?.streamCommand?.(action, (params ?? undefined) as Record<string, unknown> | undefined);
+    }, { motionOnly: motionOpen });
+  }, [motionOpen, motionMenus, addBloodFilmNow, addMarkerNow, askPasteAttrs, checkForUpdates, clipboard.length, copiedAttrs, copyAttrs, copyClipsNow, cutClips,
     editPrefs.inspector, editPrefs.mixer, editPrefs.scopes, editPrefs.timeline, flipSwitch, fullscreen, importFolderNow,
     documentHost,
     importMediaNow, libraryOpen, newProjectFromMenu, onLeave, openExportCenter, openHistory, pasteClipsNow,
@@ -8083,7 +8109,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               离开时用 visibility/opacity 一起藏：React 卸载会连 BAE 的原生窗口一起留在屏幕上（1.1.44 的 bug）。 */}
           {motionKept || motionOpen ? (
             <div data-workspace-motion className="relative z-[2] flex min-h-0 min-w-0 bg-[var(--dock-line)]" aria-hidden={!motionOpen} inert={!motionOpen}
-              style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(editFree ? null : insetStyle(editDock)), ...(motionOpen ? null : { visibility: 'hidden', opacity: 0, zIndex: 0 }) }}>
+              style={{ gridArea: 'main', paddingTop: DOCK_GAP, ...(chatClear ?? (editFree ? null : insetStyle(editDock))), ...(motionOpen ? null : { visibility: 'hidden', opacity: 0, zIndex: 0 }) }}>
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
                 <MotionView shown={motionOpen} motionId={motionId} projectId={projectId} onMotionChange={setMotionId} onPlaceMotion={placeMotionClip} onPlaceOnTimeline={placeMotionRender} onSyncMotion={syncMotionRender} onNotice={(message) => toast.show(message)} onError={(message) => toast.showError(message)} />
               </div>

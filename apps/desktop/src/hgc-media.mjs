@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {mkdir,open} from 'node:fs/promises';
-import {dirname} from 'node:path';
+import {dirname,join} from 'node:path';
 import {recoverMedia} from './hgc-sequence.mjs';
 import fs from 'node:fs/promises';
 
@@ -62,6 +62,27 @@ export async function packMedia(db,root,data) {
     } finally { await f.close(); }
   },data);
   if (missing.length) throw Error('无法完整收集素材 '+missing.slice(0,5).join('、'));
+  /* 内部动效成片留档（.film/motion-renders/<sha>.mp4）：一并打进便携包，恢复早期动效源时能换回它那一版的 MP4。 */
+  const archiveDir = join(root, '.film', 'motion-renders');
+  const entries = await fs.readdir(archiveDir).catch(() => []);
+  for (const name of entries) {
+    if (!/^[0-9a-f]{64}\.mp4$/i.test(name)) continue;
+    const path = join(archiveDir, name);
+    const stat = await fs.lstat(path).catch(() => null);
+    if (!stat?.isFile()) continue;
+    const key = `.film/motion-renders/${name}`;
+    const f = await open(path, 'r');
+    try {
+      const hash = createHash('sha256');
+      let i = 0, size = 0;
+      for await (const bytes of f.createReadStream({ highWaterMark: chunk, autoClose: false })) {
+        insert.run(key, i++, bytes);
+        hash.update(bytes);
+        size += bytes.length;
+      }
+      record.run(key, size, hash.digest('hex'));
+    } finally { await f.close(); }
+  }
 }
 
 export async function unpackMedia(db,root,data) {

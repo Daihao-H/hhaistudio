@@ -2670,6 +2670,20 @@ async function start() {
   /* 预热：只拉起进程不挂窗口（回来点「动效」时省掉启动那几秒）；页面在工程空闲时自己调 */
   ipcMain.handle('desktop:bae:prewarm', baeGuard(() => bae.prewarm()));
   ipcMain.handle('desktop:bae:close', baeGuard(() => bae.close()));
+  /* 无窗口帧流：BAE 不开窗口，画面与输入走本机 HTTP，页面用 canvas 接住 */
+  ipcMain.handle('desktop:bae:stream-open', baeGuard((opts) => bae.streamOpen(opts ?? {})));
+  ipcMain.handle('desktop:bae:stream-state', baeGuard(() => bae.streamState()));
+  ipcMain.handle('desktop:bae:stream-input', baeGuard((events) => bae.streamInput(events ?? [])));
+  ipcMain.handle('desktop:bae:stream-resize', baeGuard((asked) => {
+    const { width, height, scale } = asked ?? {};
+    return bae.streamResize(width, height, scale);
+  }));
+  ipcMain.handle('desktop:bae:stream-command', baeGuard((asked) => {
+    const { id, params } = asked ?? {};
+    return bae.streamCommand(id, params);
+  }));
+  ipcMain.handle('desktop:bae:stream-menu', baeGuard(() => bae.streamMenu()));
+  ipcMain.handle('desktop:bae:stream-close', baeGuard(() => bae.streamClose()));
   /* 选一张它渲出来的成片/序列（页面导进工程，落在时间轴上） */
   ipcMain.handle('desktop:bae:pick', baeGuard(async () => bae.pickRenders(), []));
   ipcMain.handle('desktop:bae:pick-project', baeGuard(async () => bae.pickProject()));
@@ -2741,7 +2755,7 @@ async function start() {
     try {
       const { openMotion } = await import('./motion-store.mjs');
       const expectedId = typeof payload?.projectId === 'string' && payload.projectId ? payload.projectId : undefined;
-      return { ok: true, ...(await openMotion(await currentProjectRoot(expectedId), String(payload?.id ?? ''))) };
+      return { ok: true, ...(await openMotion(await currentProjectRoot(expectedId), String(payload?.id ?? ''), undefined, { overwrite: payload?.overwrite === true })) };
     } catch (error) { return { ok: false, error: reason(error) }; }
   });
   /* BAE 存过了：工作副本写回工程目录，再立刻记进 Project.hgc，时间轴那条动效就更新了 */
@@ -2751,13 +2765,13 @@ async function start() {
       const { storeFromWork } = await import('./motion-store.mjs');
       const expectedId = typeof payload?.projectId === 'string' && payload.projectId ? payload.projectId : undefined;
       const root = await currentProjectRoot(expectedId);
-      const stored = await storeFromWork(root, String(payload?.id ?? ''));
+      const stored = await storeFromWork(root, String(payload?.id ?? ''), undefined, { expectedBaseSha: payload?.expectedBaseSha, force: payload?.force === true });
       // 存完落快照前复核没切工程，避免把 A 工程的状态记进刚切过去的 B 工程
       await currentProjectRoot(expectedId);
       const { saveHgc } = await import('./hgc.mjs');
       const saved = await saveHgc(root);
-      return { ok: true, bytes: stored.bytes, revision: saved.revision };
-    } catch (error) { return { ok: false, error: reason(error) }; }
+      return { ok: true, bytes: stored.bytes, revision: saved.revision, baseSha: stored.baseSha };
+    } catch (error) { return { ok: false, conflict: error?.code === 'MOTION_BASE_CHANGED', error: reason(error) }; }
   });
   ipcMain.handle('desktop:motion:discard', async (event, payload) => {
     if (!fromPage(event)) return { ok: false, error: 'denied' };
@@ -2766,6 +2780,20 @@ async function start() {
       const expectedId = typeof payload?.projectId === 'string' && payload.projectId ? payload.projectId : undefined;
       await discardWork(await currentProjectRoot(expectedId), String(payload?.id ?? ''));
       return { ok: true };
+    } catch (error) { return { ok: false, error: reason(error) }; }
+  });
+  /* 移除一条动效（≠ 丢弃草稿）：删工程里的 .bae、把工作副本改名归档保留字节，并把删除后的状态存进 Project.hgc */
+  ipcMain.handle('desktop:motion:remove', async (event, payload) => {
+    if (!fromPage(event)) return { ok: false, error: 'denied' };
+    try {
+      const { removeMotion } = await import('./motion-store.mjs');
+      const expectedId = typeof payload?.projectId === 'string' && payload.projectId ? payload.projectId : undefined;
+      const root = await currentProjectRoot(expectedId);
+      await removeMotion(root, String(payload?.id ?? ''));
+      await currentProjectRoot(expectedId);
+      const { saveHgc } = await import('./hgc.mjs');
+      const saved = await saveHgc(root);
+      return { ok: true, revision: saved.revision };
     } catch (error) { return { ok: false, error: reason(error) }; }
   });
   /* 把动效渲成时间轴能播的那条素材：固定文件名 assets/motion/<id>.mp4，重渲一次时间轴那条就换内容、剪辑点不动。
@@ -2791,7 +2819,7 @@ async function start() {
         const { fingerprint } = await import('./hgc-relink.mjs');
         const fp = await fingerprint(done.out);
         const { recordMotionRender } = await import('./hgc.mjs');
-        await recordMotionRender(root, { baeSha, motionId: id, mp4Sha: fp.sha, size: fp.size });
+        await recordMotionRender(root, { baeSha, motionId: id, mp4Sha: fp.sha, size: fp.size, mp4Path: done.out });
       } catch { /* 指纹记录失败不影响渲染产物本身；恢复时会按缺失提示重渲 */ }
       return { ok: true, out: done.out, comp: done.comp, ms: done.ms };
     } catch (error) { return { ok: false, error: reason(error) }; }

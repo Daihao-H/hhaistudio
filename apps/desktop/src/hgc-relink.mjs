@@ -79,7 +79,8 @@ export async function planMedia(source,data,records,searchMoved,motionRenders) {
   const items=[];
   const handled=new Set();
   const key=path=>process.platform==='win32'?path.toLowerCase():path;
-  const unresolved=await recoverMedia(null,source,data.get('film.html'),async(src,path)=>{
+  const addItem=async(src,path)=>{
+    if (items.some((i)=>i.src===src)) return;
     const record=records.get(src);
     const target=relative(source,path);
     handled.add(key(path));
@@ -91,10 +92,19 @@ export async function planMedia(source,data,records,searchMoved,motionRenders) {
     if (mid && baeBytes) {
       const baeSha=createHash('sha256').update(baeBytes).digest('hex');
       const expected=motionRenders?.get(baeSha) ?? record ?? null;
-      const item={src,target,record:expected,ext:extname(target).toLowerCase(),from:null};
+      const item={src,target,record:expected,ext:extname(target).toLowerCase(),from:null,mid:true,archived:false};
       if (expected && await ordinary(source,path)) {
         const fp=await fingerprint(path).catch(()=>null);
         if (fp && fp.sha===expected.sha && (!expected.size || fp.size===expected.size)) item.from=path;
+      }
+      /* 固定名 assets/motion/<id>.mp4 已被新版覆盖时，回工程内部留档 .film/motion-renders/<expected.sha>.mp4 找这一版的字节 */
+      if (!item.from && expected?.sha) {
+        const archPath=join(source,'.film','motion-renders',String(expected.sha).toLowerCase()+'.mp4');
+        const fp=await fingerprint(archPath).catch(()=>null);
+        if (fp && fp.sha===expected.sha && (!expected.size || fp.size===expected.size)) {
+          item.from=archPath;
+          item.archived=true;
+        }
       }
       items.push(item);
       return;
@@ -103,7 +113,15 @@ export async function planMedia(source,data,records,searchMoved,motionRenders) {
     if (await ordinary(source,path) && (!record || (await fingerprint(path).catch(()=>null))?.sha===record.sha))
       item.from=path;
     items.push(item);
-  },data);
+  };
+  const unresolved=await recoverMedia(null,source,data.get('film.html'),async(src,path)=>{ await addItem(src,path); });
+  /* 兜底保护：film.html 无法被 sourcesOf 解析（自定义页面等）时 recoverMedia 不回调 visit，目录树兜底仍不能原样拷入未核验的新版动效成片 */
+  for (const name of data.keys()) {
+    const m=/^\.film\/motion\/([^/\\]+)\.bae$/.exec(name);
+    if (!m) continue;
+    const mp4Rel=`assets/motion/${m[1]}.mp4`;
+    if (!items.some((i)=>i.src===mp4Rel)) await addItem(mp4Rel,join(source,'assets','motion',m[1]+'.mp4'));
+  }
   if (searchMoved) await search(source,items.filter(i=>i.record && !i.from));
   let bytes=0n;
   for (const item of items) {
@@ -132,12 +150,18 @@ export async function planMedia(source,data,records,searchMoved,motionRenders) {
     }
   }
   return {bytes,collect,include,async copy(root){
-    for (const {src,target,record,from} of items) {
-      if (!from || !await ordinary(source,from)) { unresolved.push(src); continue; }
+    for (const {src,target,record,from,archived,mid} of items) {
+      if (!from || (!archived && !await ordinary(source,from))) { unresolved.push(src); continue; }
       const out=join(root,target);
       await mkdir(dirname(out),{recursive:true});
       await copyFile(from,out,constants.COPYFILE_EXCL);
       if (record && (await fingerprint(out)).sha!==record.sha) throw Error('恢复时素材内容发生变化 '+src);
+      /* 恢复出来的副本也带上这份验证过的成片留档，之后再次恢复早期版本仍能直接拿到 */
+      if (mid && record?.sha) {
+        const archOut=join(root,'.film','motion-renders',String(record.sha).toLowerCase()+'.mp4');
+        await mkdir(dirname(archOut),{recursive:true});
+        await copyFile(from,archOut,constants.COPYFILE_EXCL).catch((e)=>{ if(e.code!=='EEXIST') throw e; });
+      }
     }
     return unresolved;
   }};

@@ -227,10 +227,19 @@ export const INSTRUCTIONS = agentInstructions();
  * made is HHAIStudio's skills' (openfilm/skills coreSkills), which Pi lists after it and the agent reads when a task
  * needs one. `edit` false: the person turned HHAIStudio's `edit` off, so the prompt does not send the agent to it.
  */
+/** Built-in Pi has native tools bae_tools / bae_call wired straight to BAE (no MCP config, no bash quoting, reconnects itself). */
+export const OWN_BAE_INSTRUCTIONS = `## The motion page (BAE)
+
+Control BAE directly with your native tools \`bae_tools\` (find tools and their inputSchema) and \`bae_call\` (run one
+tool as { name, arguments }) — never write MCP configs or hand this to an external AI. Start with
+\`bae_call\` on \`stage_describe\` { detail: "brief" }; build in batches with \`command_batch\` (comp_create, layer_create,
+key_set, key_ease). For motion (titles, lower thirds) build in BAE, not film.html, and tell the person to click
+动效's 同步到主界面 (or 引擎渲染) to place it on the timeline; do not render it yourself.`;
+
 export function ownAgentPrompt({ edit = true, bae = false } = {}) {
   const read = readFileSync(new URL('./agent-prompt.md', import.meta.url), 'utf8').trim();
   const prompt = edit ? read : read.replace(/: read `edit` before you make or change a film\./, '.');
-  return `${prompt}\n\n## Pointing at Studio\n\n${STUDIO_REFERENCES}${bae ? `\n\n${BAE_INSTRUCTIONS}` : ''}`;
+  return `${prompt}\n\n## Pointing at Studio\n\n${STUDIO_REFERENCES}${bae ? `\n\n${OWN_BAE_INSTRUCTIONS}` : ''}`;
 }
 
 /**
@@ -1414,7 +1423,7 @@ export class AgentSession {
     /* its skills and MCP servers: its maker's, HHAIStudio's skills, and the person's own only those let in (agent-skills.mjs) */
     const skills = this.opts.skills
       ? await sessionSkills(this.opts.agent, { cwd: this.opts.cwd, env: shell, ...this.opts.skills }).catch(() => null) : null;
-    if (harness) own.OPENFILM_PI = JSON.stringify({ agentDir: harness.home, models: harness.models, model: harness.model, systemPrompt: ownAgentPrompt({ edit: skills?.piSkills?.names.includes('edit') ?? true, bae: Boolean(baeNow) }), skills: skills?.piSkills ?? null });
+    if (harness) own.OPENFILM_PI = JSON.stringify({ agentDir: harness.home, models: harness.models, model: harness.model, systemPrompt: ownAgentPrompt({ edit: skills?.piSkills?.names.includes('edit') ?? true, bae: Boolean(baeNow) }), skills: skills?.piSkills ?? null, baeMcp: baeNow ? { url: baeNow.url, token: baeNow.token } : null });
     /* Developer mode: the agent's own logging switch, so the turn log has what its model got; none when the person
        set its telemetry themselves (agent-logs.mjs) */
     this.logging = this.opts.logDir && cli && !this.spec.adapter

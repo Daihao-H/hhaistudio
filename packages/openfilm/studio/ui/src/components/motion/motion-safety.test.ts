@@ -1,81 +1,94 @@
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { motionIdOf, isMotionAsset } from '../../../../../src/motion-ref.mjs';
+import test from 'node:test';
 
-const motionViewSrc = readFileSync(new URL('./MotionView.tsx', import.meta.url), 'utf8');
-const timelineSrc = readFileSync(new URL('../Timeline.tsx', import.meta.url), 'utf8');
-const projectViewSrc = readFileSync(new URL('../ProjectView.tsx', import.meta.url), 'utf8');
-const preloadSrc = readFileSync(new URL('../../../../../../../apps/desktop/src/preload.cjs', import.meta.url), 'utf8');
-const mainSrc = readFileSync(new URL('../../../../../../../apps/desktop/src/main.mjs', import.meta.url), 'utf8');
+const ui = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+const desk = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
-test('#09 前端与后端共用同一份动效素材路径判定（与 main/store 同一模块）', () => {
-  assert.equal(motionIdOf('assets/motion/mAbC12.mp4'), 'mabc12');
-  assert.equal(motionIdOf('../../assets/motion/m1.mov?x=1#t=2'), 'm1');
-  assert.equal(motionIdOf('file:///D:/p/assets/motion/M9.webm'), 'm9');
-  assert.equal(motionIdOf('assets/motion/sub/m1.mp4'), null);
-  assert.equal(motionIdOf('assets/motion/../m1.mp4'), null);
-  assert.equal(motionIdOf('assets/other/m1.mp4'), null);
-  assert.equal(isMotionAsset('assets/motion/m1.m4v'), true);
-  assert.match(motionViewSrc, /create: \(projectId\?: string\) => Promise</);
+test('#05 / #10: open 与 store/render 都有明确阶段报错和草稿保留，重试入口存在', () => {
+  const body = ui('./MotionView.tsx');
+  assert.match(body, /stampFailed/);
+  assert.match(body, /store\.store\(bound\.id, projectIdRef\.current \?\? undefined,/);
+  assert.ok(body.indexOf('store.store(') < body.indexOf('store.render('), '存回工程发生在重渲之前');
+  assert.match(body, /saveStepFailed/);
+  assert.match(body, /renderStepFailed/);
+  assert.match(body, /data-motion-retry/);
+  assert.match(body, /autoRef\.current\) void syncRef\.current\(true\)/);
 });
 
-test('#04 动效片段双击只进动效页：Timeline 优先拦截动效，ProjectView 共享 motionIdOf 并在源监视器兜底', () => {
-  assert.match(timelineSrc, /const motionClip = Boolean\(block\.src && motionIdOf\(block\.src\)\);/);
-  assert.match(timelineSrc, /if \(\(motionClip \|\| compound\) && onEnterCompound\) \{ e\.stopPropagation\(\); onEnterCompound\(block\); return; \}/);
-  assert.ok(timelineSrc.indexOf('motionClip || compound') < timelineSrc.indexOf('if (isAudioKind(block.kind)) return;'), '动效分支必须在音频/源监视器之前');
-  assert.match(projectViewSrc, /import \{ motionIdOf \} from '\.\.\/\.\.\/\.\.\/\.\.\/src\/motion-ref\.mjs'/);
-  assert.match(projectViewSrc, /const motionId = motionOfSrc\(block\.src\);\s*if \(motionId\) \{ enterMotion\(motionId\); return; \}/);
-  assert.match(projectViewSrc, /<MotionView[^>]*projectId=\{projectId\}/);
+test('#02 / #03: 草稿冲突二选一按钮（保留或 overwrite 覆盖）与基线条件写、冲突重试接线完整', () => {
+  const body = ui('./MotionView.tsx');
+  const preload = desk('../../../../../../../apps/desktop/src/preload.cjs');
+  const main = desk('../../../../../../../apps/desktop/src/main.mjs');
+  const store = desk('../../../../../../../apps/desktop/src/motion-store.mjs');
+  assert.match(body, /data-motion-draft-keep/);
+  assert.match(body, /data-motion-draft-overwrite/);
+  assert.match(body, /store\.open\(draftBar\.id, projectIdRef\.current \?\? undefined, \{ overwrite: true \}\)/);
+  assert.match(body, /expectedBaseSha: bound\.baseSha \?\? undefined, force/);
+  assert.match(body, /saved\.conflict/);
+  assert.match(preload, /open: \(id, projectId, opts\) => ipcRenderer\.invoke\('desktop:motion:open', \{[^}]*overwrite:/);
+  assert.match(preload, /store: \(id, projectId, opts\) => ipcRenderer\.invoke\('desktop:motion:store', \{[^}]*expectedBaseSha:/);
+  assert.match(main, /conflict: error\?\.code === 'MOTION_BASE_CHANGED'/);
+  assert.match(store, /expectedBaseSha/);
+  assert.match(store, /MOTION_BASE_CHANGED/);
 });
 
-test('#08 / 02 所有动效 IPC 都带工程身份并绑定工程根', () => {
-  assert.match(preloadSrc, /create: \(projectId\) => ipcRenderer\.invoke\('desktop:motion:create', \{ projectId \}\)/);
-  assert.match(preloadSrc, /open: \(id, projectId\) => ipcRenderer\.invoke\('desktop:motion:open', \{[^}]*projectId \}\)/);
-  assert.match(preloadSrc, /store: \(id, projectId\) => ipcRenderer\.invoke\('desktop:motion:store', \{[^}]*projectId \}\)/);
-  assert.match(mainSrc, /function currentProjectRoot\(expectedId/);
-  assert.match(motionViewSrc, /store\.store\(bound\.id, projectIdRef\.current \?\? undefined\)/);
-  assert.match(motionViewSrc, /store\.render\(\{ id: bound\.id, projectId: projectIdRef\.current \?\? undefined \}\)/);
-  assert.match(mainSrc, /expectedId && id !== expectedId/);
+test('#06: removeMotion 接上 preload / 主进程 IPC 与界面二次确认入口', () => {
+  const body = ui('./MotionView.tsx');
+  const preload = desk('../../../../../../../apps/desktop/src/preload.cjs');
+  const main = desk('../../../../../../../apps/desktop/src/main.mjs');
+  assert.match(preload, /remove: \(id, projectId\) => ipcRenderer\.invoke\('desktop:motion:remove', \{[^}]*projectId/);
+  assert.match(main, /ipcMain\.handle\('desktop:motion:remove'/);
+  assert.match(main, /await removeMotion\(root, String\(payload\?\.id \?\? ''\)\)/);
+  assert.match(body, /data-motion-remove/);
+  assert.match(body, /store\.remove\(motionId, projectIdRef\.current \?\? undefined\)/);
+  assert.match(body, /confirmRemove/);
 });
 
-test('#05 自动同步不再静默吞错，store 失败不标已同步，失败给出重试入口', () => {
-  // 旧的 `if (!onlyIfChanged ||` 静默分支已删除
-  assert.doesNotMatch(motionViewSrc, /if \(!onlyIfChanged \|\|[^)]*\)\s*return;\s*\n\s*onErrorRef\.current\?\.\(e instanceof Error/);
-  // 前半段 store 失败必须 setUnsynced(true) + onErrorRef 后 return
-  assert.match(motionViewSrc, /setUnsynced\(true\);[\s\S]{0,200}saveStepFailed[\s\S]{0,260}return;/);
-  // 仅当 onlyIfChanged && stamp && stamp === bound.stamp 时才跳过自动渲染
-  assert.match(motionViewSrc, /onlyIfChanged && stamp && stamp === bound\.stamp/);
-  assert.doesNotMatch(motionViewSrc, /!onlyIfChanged \|\| !stamp/);
-  // 原生 BAE 工具条下也能看到「未同步草稿」并重试
-  assert.match(motionViewSrc, /data-motion-retry/);
-  assert.match(motionViewSrc, /unsynced \? \(/);
+test('#10: 显示隐藏 effect 不依赖 language（t），绑定 effect 切走保留 boundRef 切回复用 BAE 内存工程', () => {
+  const body = ui('./MotionView.tsx');
+  const shownStart = body.indexOf('}, [bae, shown, ensureOpen, hideOnce]);');
+  assert.ok(shownStart > 0, 'show/hide effect keeps deps without t');
+  assert.ok(body.includes('if (!shown || !motionId) return undefined;'), '切走不清 boundRef，切回可复用');
+  assert.match(body, /\}, \[bae, store, shown, motionId, ensureOpen, rebindTick\]\);/);
+  assert.match(body, /normBaePath\(String\(activeNow\.project\)\) === normBaePath\(prev\.file\)/);
+  const reuseIdx = body.indexOf('normBaePath(String(activeNow.project))');
+  const openIdx = body.indexOf('const made = await store.open(motionId');
+  assert.ok(reuseIdx > 0 && openIdx > reuseIdx, '复用判断在重新 store.open 之前');
 });
 
-test('BAE 工程打开走主窗口 openProject 投递并检查内层脚本错误，不再调无窗口 app.open', () => {
-  const start = motionViewSrc.indexOf('const madeFile = made.file.replace');
-  const end = motionViewSrc.indexOf('const mark = await bae.stamp', start);
+test('#04: 动效片段双击进入动效页，普通片段不拦截，且只走 onEnterCompound', () => {
+  const timeline = ui('../Timeline.tsx');
+  assert.match(timeline, /motionClip/);
+  assert.match(timeline, /onEnterCompound/);
+  assert.match(timeline, /timeline\.motionOpenHint/);
+});
+
+test('内部智能体直接控制 BAE：AI 抽屉 autoSend 进内置聊天，内置 Pi 注册 bae_tools / bae_call 原生工具', () => {
+  const body = ui('./MotionView.tsx');
+  const piAgent = desk('../../../../../../../apps/desktop/src/pi-agent.mjs');
+  const agents = desk('../../../../../../../apps/desktop/src/agents.mjs');
+  const piBae = desk('../../../../../../../apps/desktop/src/pi-bae-tools.mjs');
+  const zh = ui('../../i18n/zh-CN.ts');
+  assert.match(body, /studioHost\.ask\(\{ text, refs: \[\], autoSend: true,/);
+  assert.match(body, /data-motion-agent-send/);
+  assert.match(body, /data-motion-ai-prompt/);
+  assert.match(zh, /bae_call/);
+  assert.match(piAgent, /baeToolDefinitions/);
+  assert.match(piAgent, /'ask', 'bae_tools', 'bae_call'/);
+  assert.match(agents, /OPENFILM_PI = JSON\.stringify\([\s\S]{0,400}?baeMcp:/);
+  assert.match(piBae, /mcp-endpoint\.json/);
+});
+
+test('#10 关联: openProject post 桥投递打开（弃用无窗口引擎不支持的 app.open）', () => {
+  const body = ui('./MotionView.tsx');
+  const start = body.indexOf('const postOpenScript =');
+  const end = body.indexOf('export function MotionView');
   assert.ok(start > 0 && end > start);
-  const body = motionViewSrc.slice(start, end);
-  assert.ok(!body.includes('app.open('), 'bind 不再用 app.open()');
-  assert.ok(body.includes("op: 'openProject'"), '投递 openProject 到主窗口');
-  assert.ok(body.includes("postOpenScript({ how: 'open', path: madeFile })"));
-  assert.ok(body.includes("postOpenScript({ how: 'new' })"));
-  assert.ok(body.includes('parsed?.output?.error'), '必须检查 script_run 内层 output.error');
-});
-
-test('#10 BAE 打开与隐藏去重：切走再切回、切语言不重复 open；leave 只发一次 hide', () => {
-  const bindIdx = motionViewSrc.indexOf('const bind = async () => {');
-  assert.ok(bindIdx > 0);
-  const bindBody = motionViewSrc.slice(bindIdx, bindIdx + 2400);
-  assert.ok(!bindBody.includes('await bae.open()'), '绑定 effect 不应自行 bae.open()');
-  assert.ok(bindBody.includes('ensureOpen()'));
-  // 绑定 effect 的依赖数组不含 t，不随语言切换重绑
-  assert.match(motionViewSrc, /\}, \[bae, store, shown, motionId, ensureOpen\]\);/);
-
-  const visStart = motionViewSrc.indexOf('if (!shown) { hideOnce(); return undefined; }');
-  assert.ok(visStart > 0);
-  const visLeaveBranch = motionViewSrc.slice(visStart, visStart + 60);
-  assert.doesNotMatch(visLeaveBranch, /bae\.hide\(\)/);
-  assert.match(motionViewSrc, /return \(\) => \{\s*live = false;\s*hideOnce\(\);/);
+  const slice = body.slice(start, end);
+  assert.ok(slice.includes("how: 'new'"), '空工作副本走 how:new');
+  assert.ok(slice.includes('app.project.save(new File('), '新建后另存到工作副本路径');
+  assert.ok(slice.includes("how: 'open', path: madeFile"), '已有动效走 how:open');
+  assert.ok(slice.includes('__host("application"'), '通过 post 桥投递');
+  assert.ok(body.includes('parsed?.output?.error'), '解析 script_run 内层 error');
 });

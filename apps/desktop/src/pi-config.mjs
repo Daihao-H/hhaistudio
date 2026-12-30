@@ -174,6 +174,8 @@ export function toolCall(name, args) {
     case 'edit': return { kind: 'edit', title: `Edit ${path}`, rawInput: { path } };
     case 'write': return { kind: 'edit', title: `Write ${path}`, rawInput: { path } };
     case 'ask': return { kind: 'other', title: String(a.questions?.[0]?.question ?? 'Ask'), rawInput: a };
+    case 'bae_tools': return { kind: 'search', title: `BAE 工具${a.query ? ' · ' + String(a.query) : Array.isArray(a.names) ? ' · ' + a.names.join(', ') : ''}`, rawInput: a };
+    case 'bae_call': return { kind: 'other', title: `BAE · ${String(a.name ?? '')}`, rawInput: a };
     case 'grep': case 'find': case 'ls': return { kind: 'search', title: `${name} ${String(a.pattern ?? a.path ?? '')}`.trim(), rawInput: a };
     default: return { kind: 'other', title: name, rawInput: a };
   }

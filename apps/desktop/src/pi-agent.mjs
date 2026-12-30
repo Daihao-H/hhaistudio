@@ -33,6 +33,7 @@ import { DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, c
 import { Agent, install, setGlobalDispatcher } from 'undici';
 import { agentSessionsDir, openLog } from './chat-store.mjs';
 import { IMAGE_BUDGET, THINKING, TOO_LARGE, WAIT_MINUTES, contextUsed, effortOption, fitImages, modelOption, modelsJson, providerOf, retryNotice, stopReason, toolCall, toolContent } from './pi-config.mjs';
+import { baeToolDefinitions, createBaeMcpClient } from './pi-bae-tools.mjs';
 
 /* stdout is the protocol's: anything else Pi or a library prints goes to stderr */
 console.log = console.info = console.warn = console.debug = (...args) => process.stderr.write(`${args.map(String).join(' ')}\n`);
@@ -150,6 +151,12 @@ async function open(client, cwd, resumeId) {
         pi.on('context_with_system', (event) => { pending = { startedAt: Date.now(), messages: event.messages }; });
       } },
       { name: 'openfilm-ask', hidden: true, factory: (pi) => pi.registerTool(askTool(client, () => sessionId)) },
+      /* 动效（BAE）原生直控：内置智能体自带 bae_tools / bae_call，直接调 BAE 的 MCP，不用外部 AI、不用写 MCP 配置文件。
+         每次调用现读端点文件，会话开着时 BAE 后启动或重启也能连上。 */
+      { name: 'openfilm-bae', hidden: true, factory: (pi) => {
+        const client = createBaeMcpClient({ initial: config.baeMcp ?? null });
+        for (const tool of baeToolDefinitions(client)) pi.registerTool(tool);
+      } },
     ],
   });
   await resourceLoader.reload();
@@ -157,7 +164,7 @@ async function open(client, cwd, resumeId) {
   const { session } = await createAgentSession({
     cwd, agentDir: config.agentDir, modelRuntime, model: piModel(startModel, startEffort),
     ...(startEffort !== 'auto' ? { thinkingLevel: startEffort } : {}),
-    resourceLoader, sessionManager, settingsManager, tools: ['read', 'bash', 'edit', 'write', 'ask'],
+    resourceLoader, sessionManager, settingsManager, tools: ['read', 'bash', 'edit', 'write', 'ask', 'bae_tools', 'bae_call'],
   });
   /* a request refused as too large is one Pi tries again (its retry: once, the failed attempt left out of what is sent)
      when it held pictures to leave out; Pi neither retries a 413 nor, but for Anthropic's own words, compacts for it */

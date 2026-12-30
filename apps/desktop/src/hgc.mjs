@@ -1,10 +1,10 @@
 // HGC compatibility stage. The project directory stays authoritative.
 import { createHash } from 'node:crypto';
-import { lstat, readFile, readdir, open, mkdtemp, mkdir, writeFile, cp, realpath, rename } from 'node:fs/promises';
+import { lstat, readFile, readdir, open, mkdtemp, mkdir, writeFile, cp, realpath, rename, unlink, rm } from 'node:fs/promises';
 import { dirname, join, extname, relative, isAbsolute, sep } from 'node:path';
 import { sequenceOf, materialize, sourcesOf, partPath, motionPath, maxParts, maxMotions } from './hgc-sequence.mjs';
 import { packMedia, unpackMedia, includesBoards, portableBytes, requireHgcSpace } from './hgc-media.mjs';
-import {identifyMedia,planMedia} from './hgc-relink.mjs';
+import {identifyMedia,planMedia,fingerprint} from './hgc-relink.mjs';
 import {encodeSnapshot,decodeSnapshot} from './hgc-codec.mjs';
 
 const files = ['film.html', '.film/settings.json', '.film/subtitles.json',
@@ -261,6 +261,18 @@ export async function exportPortable(root, parent, target = undefined) {
     db.exec('BEGIN IMMEDIATE');
     db.prepare('INSERT INTO revisions(at,digest,payload) VALUES(?,?,?)').run(new Date().toISOString(),hash(data),encodeSnapshot(data));
     await packMedia(db,root,parts);
+    const hgcPath = join(root,'Project.hgc');
+    if (await lstat(hgcPath).catch(() => null)) {
+      const sourceDb = await database(hgcPath, false);
+      try {
+        if (sourceDb.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='motion_render'").get()) {
+          const mm = new Map();
+          for (const r of sourceDb.prepare('SELECT bae_sha,motion_id,mp4_sha,size FROM motion_render').iterate())
+            mm.set(r.bae_sha, { sha: r.mp4_sha, size: r.size, motionId: r.motion_id });
+          insertMotionRenders(db, mm);
+        }
+      } finally { sourceDb.close(); }
+    }
     if (!data.equals(await snapshot(root))) throw Error('打包期间工程已修改');
     db.exec('COMMIT');
   } finally { db.close(); }
@@ -320,9 +332,9 @@ async function readRevision(file,id,digest) {
       for (const item of db.prepare('SELECT src,size,sha FROM media_identity WHERE revision=?').iterate(identityBase(db,id)))
         identities.set(item.src,item);
     }
-    if (!embedded && db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='motion_render'").get()) {
-      for (const r of db.prepare('SELECT bae_sha,mp4_sha,size FROM motion_render').iterate())
-        motionRenders.set(r.bae_sha,{sha:r.mp4_sha,size:r.size});
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='motion_render'").get()) {
+      for (const r of db.prepare('SELECT bae_sha,motion_id,mp4_sha,size FROM motion_render').iterate())
+        motionRenders.set(r.bae_sha,{sha:r.mp4_sha,size:r.size,motionId:r.motion_id});
     }
     if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sequences' AND type='table'").get())
       sequence=db.prepare('SELECT document FROM sequences WHERE revision=? AND exact=1 AND length(document)<=?').get(id,limit)?.document;
@@ -358,12 +370,57 @@ function insertMotionRenders(db, map) {
   for (const [baeSha, r] of map) stmt.run(baeSha, r.motionId ?? '', r.sha, r.size ?? 0, at);
 }
 
-/** Remember which verified MP4 render belongs to a specific `.film/motion/<id>.bae` content hash. */
-export async function recordMotionRender(root, { baeSha, motionId, mp4Sha, size }) {
+/** Internal verified render archive inside the project: `.film/motion-renders/<mp4Sha>.mp4`. */
+async function archiveRenderBlob(root, sha, fromPath) {
+  const dir = join(root, '.film', 'motion-renders');
+  await mkdir(dir, { recursive: true });
+  const dest = join(dir, sha.toLowerCase() + '.mp4');
+  if (await lstat(dest).catch(() => null)) return dest;
+  const tmp = `${dest}.${process.pid}.${Date.now()}.partial`;
+  try {
+    await writeFile(tmp, await readFile(fromPath), { flag: 'wx' });
+    await rename(tmp, dest);
+  } finally {
+    await rm(tmp, { force: true }).catch(() => {});
+  }
+  return dest;
+}
+
+/** Read a verified blob back out of a portable .hgc's embedded_media / media_chunks. */
+function readEmbeddedBlob(db, key, expected) {
+  try {
+    const row = db.prepare('SELECT size,digest FROM embedded_media WHERE src=? AND length(digest)=64').get(key);
+    if (!row || !Number.isSafeInteger(row.size) || row.size < 0) return null;
+    const chunks = db.prepare('SELECT idx,bytes FROM media_chunks WHERE src=? ORDER BY idx').all(key);
+    const parts = [];
+    let size = 0;
+    for (let i = 0; i < chunks.length; i += 1) {
+      if (chunks[i].idx !== i) return null;
+      size += chunks[i].bytes.length;
+      if (size > row.size) return null;
+      parts.push(chunks[i].bytes);
+    }
+    const buf = Buffer.concat(parts);
+    if (buf.length !== row.size || hash(buf) !== row.digest) return null;
+    if (expected && (hash(buf) !== expected.sha || (expected.size && buf.length !== expected.size))) return null;
+    return buf;
+  } catch { return null; }
+}
+
+/** Remember which verified MP4 render belongs to a specific `.film/motion/<id>.bae` content hash, and archive its bytes. */
+export async function recordMotionRender(root, { baeSha, motionId, mp4Sha, size, mp4Path }) {
   if (!baeSha || !mp4Sha) return;
   const db = await database(join(root, 'Project.hgc'), true);
   try { insertMotionRenders(db, new Map([[baeSha, { motionId, sha: mp4Sha, size }]])); }
   finally { db.close(); }
+  /* 把这一版成片字节留档到工程内部（固定名 assets/motion/<id>.mp4 被后续版本覆盖后，旧版本恢复仍能找到自己的 MP4）。 */
+  const src = mp4Path || (motionId ? join(root, 'assets', 'motion', motionId + '.mp4') : '');
+  if (src) {
+    try {
+      const fp = await fingerprint(src);
+      if (fp.sha === mp4Sha) await archiveRenderBlob(root, mp4Sha, src);
+    } catch { /* 留档失败不推翻已记录映射；恢复时按缺失提示重渲 */ }
+  }
 }
 
 const labels=['时间线','工程设置','字幕样式','标记','混音','多机位','图形模板','配音预设','画布'];
@@ -431,7 +488,35 @@ export async function restoreHgc(file, id, digest, report = { unresolved: [], st
     await mkdir(join(root, '.film'));
     if (embedded) {
       const media = await database(file,false);
-      try { await unpackMedia(media,root,data); }
+      try {
+        await unpackMedia(media,root,data);
+        /* 动效成片防错配：若便携包导出时固定名 MP4 已是另一版，按当前恢复 .bae 的渲染指纹从内部留档 blob 换回。 */
+        const htmlText = data.get('film.html')?.toString('utf8') ?? '';
+        for (const name of [...data.keys()].filter((n) => motionPath(n))) {
+          const id = name.slice('.film/motion/'.length, -'.bae'.length);
+          const mp4Rel = `assets/motion/${id}.mp4`;
+          if (!htmlText.includes(mp4Rel)) continue;
+          const expected = motionRenders?.get(hash(data.get(name))) ?? null;
+          if (!expected) continue;
+          const outPath = join(root, 'assets', 'motion', id + '.mp4');
+          const have = await fingerprint(outPath).catch(() => null);
+          if (have && have.sha === expected.sha && (!expected.size || have.size === expected.size)) {
+            await archiveRenderBlob(root, expected.sha, outPath).catch(() => {});
+            continue;
+          }
+          const blob = readEmbeddedBlob(media, `.film/motion-renders/${expected.sha.toLowerCase()}.mp4`, expected);
+          if (blob) {
+            await mkdir(dirname(outPath), { recursive: true });
+            const tmpOut = `${outPath}.restore.partial`;
+            await writeFile(tmpOut, blob);
+            await rename(tmpOut, outPath);
+            await archiveRenderBlob(root, expected.sha, outPath).catch(() => {});
+          } else {
+            await unlink(outPath).catch((e) => { if (e.code !== 'ENOENT') throw e; });
+            if (!report.unresolved.includes(mp4Rel)) report.unresolved.push(mp4Rel);
+          }
+        }
+      }
       finally { media.close(); }
     } else if (plan) {
       if (plan.collect) await cp(join(source,'assets'), join(root,'assets'), {
