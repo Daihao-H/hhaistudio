@@ -4777,7 +4777,10 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
           width: '100%',
           height: h,
           /* no background here: it would scroll with the content (see laneSkins) */
-          filter: track.hidden ? 'grayscale(1)' : undefined,
+          /* a hidden row shows grayed; a muted *sound* row keeps its colour and dims — its sound is out, its clips are
+             still there to work on (the head's VolumeX alone was too easy to miss). A picture row's mute is only its own
+             sound, so its picture is left alone. */
+          filter: track.hidden ? 'grayscale(1)' : track.muted && track.kind === 'audio' ? 'opacity(0.55)' : undefined,
           /* the row with a lifted clip goes on top, or the rows below would cover the floating clip */
           zIndex: liftingHere ? 50 : undefined,
         }}
