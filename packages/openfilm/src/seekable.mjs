@@ -120,9 +120,17 @@ export async function copyNeed(file, { plays, slow = true } = {}) {
   return slowly ? { why: 'slow', fps: slowly.fps, w: slowly.w, h: slowly.h, alpha: false } : null;
 }
 
-/** Where `file`'s copy is kept in `root`'s cache, by the file's version: the path without its extension. */
-const copyBase = (/** @type {string} */ file, /** @type {string} */ root, /** @type {import('node:fs').Stats} */ stat) =>
-  join(root, '.film', 'cache', 'seek', hash(Buffer.from(`${VERSION}\0${file}\0${stat.size}\0${stat.mtimeMs}`)));
+/**
+ * Where `file`'s copy is kept in `root`'s cache, by the file's version: the path without its extension. The file is
+ * named by its place in the project, not its place on the disk (a seek copy was 517 MB for one video): a copy of the
+ * project, same sources at the same paths inside it, finds them. `legacy` is the name an older version gave it (the
+ * absolute path), kept so those caches still count.
+ */
+const copyBase = (/** @type {string} */ file, /** @type {string} */ root, /** @type {import('node:fs').Stats} */ stat, /** @type {boolean} */ legacy = false) => {
+  const inside = relative(root, file);
+  const place = legacy || inside.startsWith('..') || /^[a-zA-Z]:/.test(inside) ? file : inside;
+  return join(root, '.film', 'cache', 'seek', hash(Buffer.from(`${VERSION}\0${place}\0${stat.size}\0${stat.mtimeMs}`)));
+};
 
 /** @type {Map<string, { copy: string | null, at: number }>} what madeCopy found, by file and version */
 const found = new Map();
@@ -138,7 +146,11 @@ export function madeCopy(file, root) {
   const hit = found.get(key);
   if (hit && (hit.copy ? existsSync(hit.copy) : Date.now() - hit.at < 2000)) return hit.copy;
   const base = copyBase(file, root, stat);
-  const copy = [`${base}.mp4`, `${base}.webm`].find((f) => existsSync(f)) ?? null;
+  const copy = [`${base}.mp4`, `${base}.webm`].find((f) => existsSync(f))
+    ?? (() => {
+      const old = copyBase(file, root, stat, true);
+      return [`${old}.mp4`, `${old}.webm`].find((f) => existsSync(f)) ?? null;
+    })();
   found.set(key, { copy, at: Date.now() });
   return copy;
 }
@@ -223,6 +235,8 @@ export async function seekableCopies(files, root, { signal, plays, slow = true, 
   outDir(root, 'seek');
   /* two at a time: on the processor each one keeps several cores busy; on the graphics chip it leaves them free */
   const queue = [...new Set(files)];
+  /** A copy's names beside `base`: a master's copy is not the preview's (kept apart), and an alpha's is a WebM. */
+  const names = (/** @type {string} */ base) => [fine ? `${base}${FINE}` : `${base}.mp4`, `${base}.webm`];
   const worker = async () => {
     for (let file = queue.shift(); file; file = queue.shift()) {
       if (signal?.aborted) return;
@@ -231,7 +245,7 @@ export async function seekableCopies(files, root, { signal, plays, slow = true, 
       const base = copyBase(file, root, stat);
       /* madeCopy finds it from now on, without waiting out a miss it remembers */
       const known = (/** @type {string} */ copy) => { copies.set(file, copy); if (!copy.endsWith(FINE)) found.set(`${root}\0${file}\0${stat.size}\0${stat.mtimeMs}`, { copy, at: Date.now() }); };
-      const made = [fine ? `${base}${FINE}` : `${base}.mp4`, `${base}.webm`].find((f) => existsSync(f));
+      const made = [...names(base), ...(copyBase(file, root, stat, true) === base ? [] : names(copyBase(file, root, stat, true)))].find((f) => existsSync(f));
       if (made) { known(made); continue; }
       const need = await copyNeed(file, { plays, slow });
       if (!need) continue;

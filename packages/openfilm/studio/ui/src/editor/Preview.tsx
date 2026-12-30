@@ -104,6 +104,11 @@ type Props = {
    * picture drawn last stays, dimmed and said to be updating, or, with none, the viewer says it is updating.
    */
   waiting?: boolean;
+  /**
+   * A proxy for footage the film plays is being made (studio/server/proxies.mjs): a film that could not load a clip's
+   * video because this browser does not decode it is waiting for that, not broken — said as a wait, not as a failure.
+   */
+  preparing?: boolean;
   /** How playing went, about once a second while it plays. */
   onPlayed?(report: PlayedReport): void;
   /** The clips as placed, again: a page opened for the first time said its own length and size (the rest is as it was). */
@@ -132,7 +137,13 @@ const SEEK_GAP_MS = 60;
 const PLAY_SILENT_MS = 2500;
 const PLAY_STUCK_MS = 7000;
 
-export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folder, stage, time, fps, onInfo, onKey, onError, onPlayed, onSpans, onUndecoded, onShown, waiting = false, children }, ref) {
+/** A film that failed because a clip's video is one this browser does not decode (src/timeline.mjs' `loaded`). */
+const waitingForProxy = (message: string) => message.includes("this browser can't play its video");
+/** The file that failure names, as the message has it: `clip "id" (assets/a.mp4): this browser can't play its video` */
+const fileNameIn = (message: string) =>
+  (/\(([^()]+)\): this browser can't play its video/.exec(message)?.[1] ?? '').split('/').pop() ?? '';
+
+export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folder, stage, time, fps, onInfo, onKey, onError, onPlayed, onSpans, onUndecoded, onShown, waiting = false, preparing = false, children }, ref) {
   const t = useT();
   const origin = new URL(folder).origin;
   const [frames, setFrames] = useState<Frame[]>([{ key: 1, ready: false }]);
@@ -685,6 +696,14 @@ export const Preview = forwardRef<PreviewHandle, Props>(function Preview({ folde
           </span>
         ) : updating ? (
           <div className="cover" role="status" data-preview-updating=""><span className="text-sweep">{t('project.previewUpdating')}</span></div>
+        ) : error && preparing && waitingForProxy(error) ? (
+          /* footage this browser does not decode, its proxy still being made: waiting, not broken */
+          <div className="cover" role="status" data-preview-preparing="">
+            <div className="max-w-[360px] text-center text-[13px] leading-relaxed text-white/70">
+              <p className="text-sweep">{t('project.previewPreparingWait')}</p>
+              <p className="mt-1.5 text-[11px] text-white/45">{t('project.previewPreparingWhy').replace('{file}', fileNameIn(error))}</p>
+            </div>
+          </div>
         ) : error ? (
           <div className="cover" role="alert">
             <div className="max-w-[420px] text-[13px] leading-relaxed text-white/70">

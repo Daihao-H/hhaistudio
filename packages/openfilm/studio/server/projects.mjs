@@ -16,8 +16,8 @@
  */
 import { moveToTrash } from './trash.mjs';
 import { randomBytes } from 'node:crypto';
-import { constants, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { appendFile, copyFile, cp, link, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { EMPTY_FILM } from './film.mjs';
@@ -327,6 +327,42 @@ function folderName(/** @type {string} */ name) {
 
 const DUPLICATE_SKIP = new Set(['id', '.gitignore', 'cache', ...PROJECT_PARTS]);
 
+/* Cache folders a copy keeps, linked rather than made again: a proxy is minutes of encoding (a 4K clip's was 172 MB
+   made over half a minute) and a seek copy the whole video again, both written once and never changed after. The rest
+   of `.film/cache` (frames, posters, waves, probe…) is rebuilt from the media in seconds and left behind. */
+const CARRY_CACHE = ['proxies', 'seek'];
+
+/**
+ * Give a copy the expensive derived files its source already has, as links where the two share a volume (no bytes
+ * written, nothing to wait for) and as plain copies where they do not. Whatever cannot be carried is made again when
+ * it is next asked for, so every failure here is silent.
+ * @param {string} source @param {string} copy
+ */
+async function carryCache(/** @type {string} */ source, /** @type {string} */ copy) {
+  const film = join(copy, TOOL_DIR);
+  /* the copy's `.film` must be its own folder: writing through a link would write into the project it came from */
+  let own = false;
+  try { own = !lstatSync(film).isSymbolicLink() && lstatSync(film).isDirectory(); } catch { return; }
+  if (!own) return;
+  let shared = false;
+  try { shared = statSync(source).dev === statSync(copy).dev; } catch { return; }
+  for (const name of CARRY_CACHE) {
+    let files;
+    try { files = await readdir(join(source, TOOL_DIR, 'cache', name)); } catch { continue; }
+    await mkdir(join(copy, TOOL_DIR, 'cache', name), { recursive: true });
+    for (const file of files) {
+      /* a half-made one (`.part.mp4`) is not a cache: it is what a stopped run left, and it is made again */
+      if (file.endsWith('.part.mp4')) continue;
+      const target = join(copy, TOOL_DIR, 'cache', name, file);
+      if (existsSync(target)) continue;
+      try {
+        if (shared) await link(join(source, TOOL_DIR, 'cache', name, file), target);
+        else await copyFile(join(source, TOOL_DIR, 'cache', name, file), target);
+      } catch { /* made again when it is needed */ }
+    }
+  }
+}
+
 /** True for a relative path still inside its starting folder (including the folder itself). */
 function staysInside(/** @type {string} */ back) {
   return !isAbsolute(back) && back.split(sep)[0] !== '..';
@@ -377,6 +413,7 @@ export async function duplicateProject(/** @type {string} */ id, /** @type {stri
       },
     });
     await rebaseCopyLinks(source.path, staging);
+    await carryCache(source.path, staging);
     if (projectMissing(staging)) throw new ProjectError('The project’s film could not be copied.', 409);
     await mkdir(join(staging, TOOL_DIR), { recursive: true });
     await writeFile(join(staging, TOOL_DIR, '.gitignore'), '*\n');

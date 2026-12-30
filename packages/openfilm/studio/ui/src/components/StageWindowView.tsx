@@ -20,6 +20,8 @@ type Props = {
   stage: { w: number; h: number };
   fps: number;
   waiting: boolean;
+  /** A proxy for footage the film plays is being made: a film that could not load it is waiting, not broken. */
+  preparing?: boolean;
   onInfo: (info: FilmInfo) => void;
   onKey?: (event: KeyboardEvent) => void;
   onError?: (message: string | null) => void;
@@ -30,7 +32,7 @@ type Props = {
 };
 
 /** The stage window's chrome goes once the pointer rests: the picture is what the window is for. */
-export function StageWindowView({ projectId, preview, folder, stage, fps, waiting, onInfo, onKey, onError, onPlayed, onSpans, onUndecoded, onShown }: Props) {
+export function StageWindowView({ projectId, preview, folder, stage, fps, waiting, preparing, onInfo, onKey, onError, onPlayed, onSpans, onUndecoded, onShown }: Props) {
   const text = useStageText();
   const [shown, setShown] = React.useState<HostPlayhead | null>(null);
   const [zoom, setZoom] = React.useState(1);
@@ -136,7 +138,7 @@ export function StageWindowView({ projectId, preview, folder, stage, fps, waitin
       ) : null}
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <div className="absolute inset-0" style={{ transform: zoom === 1 ? undefined : `scale(${zoom})`, transformOrigin: 'center' }}>
-          <Preview ref={preview} folder={folder} stage={stage} time={() => now} fps={fps} waiting={waiting} onInfo={onInfo} onKey={onKey} onError={onError} onPlayed={onPlayed} onSpans={onSpans} onUndecoded={onUndecoded} onShown={onShown}>
+          <Preview ref={preview} folder={folder} stage={stage} time={() => now} fps={fps} waiting={waiting} preparing={preparing} onInfo={onInfo} onKey={onKey} onError={onError} onPlayed={onPlayed} onSpans={onSpans} onUndecoded={onUndecoded} onShown={onShown}>
             <div className="pointer-events-none absolute right-3 top-3 rounded-[6px] bg-black/55 px-2 py-1 text-[11px] tracking-wide text-white/80" data-stage-hint>
               {text('monitor')} · {text('monitorHint')}
             </div>

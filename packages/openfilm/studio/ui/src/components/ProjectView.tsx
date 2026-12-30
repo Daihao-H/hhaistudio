@@ -5995,6 +5995,9 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
     }
     return null;
   }, [proxies, timelineTracks, timeMs]);
+  /** A proxy being made (or asked for) for the film's footage: a film that fails to load one of those can't-play
+      videos is waiting for it, and the viewer says so instead of showing the browser's own words. */
+  const proxyPending = React.useMemo(() => Object.values(proxies).some((p) => p.state === 'waiting' || p.state === 'making'), [proxies]);
   const relinkCandidates = React.useCallback((src: string): string[] => {
     const name = src.split('/').pop()?.toLowerCase();
     return name ? (rawListing?.files ?? []).filter((f) => f.path.split('/').pop()?.toLowerCase() === name && f.path !== src).map((f) => f.path) : [];
@@ -7278,7 +7281,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   /* the picture in a window of its own (W2): this page is the picture alone — no timeline, panels, library or stage
      select is mounted here, and the film is not edited from it */
   if (stagePage) {
-    return <StageWindowView projectId={projectId} preview={preview} folder={folder} stage={shownStage} fps={exactRate(projectFps)} waiting={agentWorking}
+    return <StageWindowView projectId={projectId} preview={preview} folder={folder} stage={shownStage} fps={exactRate(projectFps)} waiting={agentWorking} preparing={proxyPending}
       onInfo={onInfo} onError={setPreviewError} onPlayed={onPlayed} onUndecoded={onUndecoded}
       onSpans={(next) => setInfo((had) => (had ? { ...had, spans: next } : had))}
       onShown={() => setPageShown((n) => n + 1)} />;
@@ -7620,7 +7623,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                           height: `${(frameBox.inner.h / frameBox.h) * 100}%`,
                         }}>
                           <Preview ref={preview} folder={folder} stage={shownStage} time={() => player.current.time()} fps={exactRate(projectFps)}
-                            onInfo={onInfo} onKey={previewKey} onError={setPreviewError} onPlayed={onPlayed} onUndecoded={onUndecoded} waiting={agentWorking}
+                            onInfo={onInfo} onKey={previewKey} onError={setPreviewError} onPlayed={onPlayed} onUndecoded={onUndecoded} waiting={agentWorking} preparing={proxyPending}
                             onSpans={(next) => setInfo((had) => (had ? { ...had, spans: next } : had))}
                             onShown={() => setPageShown((n) => n + 1)}>
                             {/* the guides over the picture: Studio's own page, never inside the film's frame, so an

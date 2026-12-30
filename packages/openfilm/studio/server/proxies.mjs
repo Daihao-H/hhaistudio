@@ -17,7 +17,7 @@
 import { ffmpegPrograms } from '../../src/ffmpeg-bin.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { clipKind } from '../../src/film-doc.mjs';
 import { colorTagsOf, encoders, encodingProgram, h264ColorTags, hardwareEncoder, hardwareOptions, onTheChip } from '../../src/encoders.mjs';
@@ -77,19 +77,37 @@ export function proxySize(/** @type {number} */ w, /** @type {number} */ h, /** 
 }
 
 /**
- * Where `rel`'s proxy at `height` is kept: named by the file itself (so it stays its proxy when the file is renamed or
- * moved) and its version (so a changed file gets a new one).
+ * Where `rel`'s proxy at `height` is kept: named by the file's version — its size and time, not where it sits — so it
+ * stays its proxy when the file or the whole project is renamed, moved or copied. `legacy` is the name an older
+ * version gave it (that one counted the file's place on the disk), looked for so those caches still count.
  */
 function proxyFile(/** @type {string} */ root, /** @type {string} */ rel, /** @type {number} */ height) {
   const abs = readable(root, rel);
   const info = statSync(abs);
-  const name = createHash('sha1').update(`${VERSION}\0${info.dev}:${info.ino}\0${info.size}\0${Math.round(info.mtimeMs)}\0${height}`).digest('hex').slice(0, 20);
-  return { abs, out: join(root, TOOL_DIR, 'cache', 'proxies', `${name}.mp4`) };
+  const dir = join(root, TOOL_DIR, 'cache', 'proxies');
+  const sha = (/** @type {string} */ key) => `${createHash('sha1').update(key).digest('hex').slice(0, 20)}.mp4`;
+  const version = `${VERSION}\0${info.size}\0${Math.round(info.mtimeMs)}\0${height}`;
+  return { abs, out: join(dir, sha(version)), legacy: join(dir, sha(`${VERSION}\0${info.dev}:${info.ino}\0${info.size}\0${Math.round(info.mtimeMs)}\0${height}`)) };
+}
+
+/**
+ * A proxy found under the name an older version gave it is given its own name too, as a second link to the same
+ * bytes (no copy, one call): a copy of this project then carries the name a copy can find, instead of the one that
+ * counted the file's place on the disk.
+ */
+function adopt(/** @type {string} */ out, /** @type {string} */ legacy) {
+  try { linkSync(legacy, out); } catch { /* one is being made, or the link is refused: the old name still counts */ }
 }
 
 /** The proxy of `rel` at `height`, when it is made; else null. */
 export function readyProxy(/** @type {string} */ root, /** @type {string} */ rel, /** @type {number} */ height) {
-  try { const { out } = proxyFile(root, rel, height); return existsSync(out) ? out : null; } catch { return null; }
+  try {
+    const { out, legacy } = proxyFile(root, rel, height);
+    if (existsSync(out)) return out;
+    if (!existsSync(legacy)) return null;
+    adopt(out, legacy);
+    return existsSync(out) ? out : legacy;
+  } catch { return null; }
 }
 
 /**
@@ -198,12 +216,14 @@ export async function ensureProxies(root, rels, height, { on = true, undecoded: 
     if (!(Number(facts.width) > 0 && Number(facts.height) > 0)) continue;
     let file;
     try { file = proxyFile(root, rel, height); } catch { continue; }
-    const { abs, out } = file;
+    const { abs, out, legacy } = file;
     if (told.includes(rel)) undecoded.add(abs);
     const needed = undecoded.has(abs);
     if (!needed && !(on && heavy(facts))) continue;
     const mark = needed ? { needed: /** @type {const} */ (true) } : {};
-    if (existsSync(out)) { states[rel] = { state: 'ready', ...mark }; continue; }
+    /* made already (under its own name, or the one an older version gave it, taken on under its own name now) */
+    if (!existsSync(out) && existsSync(legacy)) adopt(out, legacy);
+    if (existsSync(out) || existsSync(legacy)) { states[rel] = { state: 'ready', ...mark }; continue; }
     /* asked for once; one that failed (footage ffmpeg cannot read) is said, not tried again and again */
     let job = jobs.get(out);
     if (!job) {
