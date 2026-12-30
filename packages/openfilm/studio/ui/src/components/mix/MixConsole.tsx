@@ -59,8 +59,6 @@ function blank(id: string, name?: string): Channel {
 
 const db = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 10) / 10}`;
 
-/* 竖条里的窄输入：九列宽度的通道条（152 px）放不下常规 11 px 输入框 */
-const MINI = 'h-5 w-full select-text rounded border border-[var(--border)] bg-[var(--bg-input,var(--bg-panel))] px-0.5 text-[10px] text-[var(--text)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]';
 const FADER_MIN = -60;
 const FADER_MAX = 12;
 /* 推子旁的刻度，和 Cubase 通道条一样贴着轨道走 */
@@ -81,7 +79,7 @@ function Fader({ value, aria, onCommit }: { value: number; aria: string; onCommi
     return Math.round((FADER_MAX - unit * (FADER_MAX - FADER_MIN)) * 2) / 2;
   };
   return (
-    <div className="flex h-[130px] shrink-0 items-stretch gap-1">
+    <div className="flex min-h-[160px] flex-1 items-stretch gap-1">
       <div ref={track} role="slider" tabIndex={0} aria-label={aria} aria-orientation="vertical"
         aria-valuemin={FADER_MIN} aria-valuemax={FADER_MAX} aria-valuenow={Math.round(value * 10) / 10}
         aria-valuetext={`${db(value)} dB`}
@@ -189,6 +187,9 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
   const [saving, setSaving] = React.useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   const [newBus,setNewBus]=React.useState<string|null>(null);
   const [removing,setRemoving]=React.useState<string|null>(null);
+  /* 右侧通道设置面板：点哪条通道的哪个模块就在这开哪一页；再点同一个槽位收起 */
+  const [panel,setPanel]=React.useState<{ which: 'tracks'|'buses'|'master'; id: string; module: MixModule } | null>(null);
+  const [latch,setLatch]=React.useState<MixLatch>(null);
   const [retry,setRetry]=React.useState(0);
   const scrollToBus=React.useRef<string|null>(null);
   const scroller=React.useRef<HTMLDivElement>(null);
@@ -352,11 +353,16 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
   };
 
   const strip = (channel: Channel, which: 'tracks' | 'buses' | 'master', title: string) => (
-    <Strip key={`${which}:${channel.id}`} channel={channel} which={which} title={title} buses={chain!.buses}
+    <Strip key={`${which}:${channel.id}`} channel={channel} which={which} title={title}
       onRemove={which==='buses' ? ()=>setRemoving(channel.id) : undefined}
-      currentMs={currentMs} durationMs={Math.round((chain?.duration ?? 0)*1000)} t={t}
+      currentMs={currentMs} t={t} latch={latch}
+      activeModule={panel && panel.id === channel.id ? panel.module : null}
+      onOpenModule={(kind) => setPanel((open) => open && open.id === channel.id && open.module === kind ? null : { which, id: channel.id, module: kind })}
       onPatch={(fn) => patch(which, channel.id, fn)} />
   );
+  const panelChannel = panel && chain
+    ? (panel.which === 'master' ? chain.master : panel.which === 'buses' ? chain.buses.find((b) => b.id === panel.id) : chain.tracks.find((tr) => tr.id === panel.id))
+    : undefined;
 
   const shell = (
     <div {...(embedded
@@ -401,15 +407,26 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
           <Loader2 size={16} className="animate-spin" />{t('mix.loading')}
         </div>
       ) : (
-        <div ref={scroller} className="min-h-0 flex-1 overflow-auto px-2 py-2">
-          {/* h-full 而不是 min-h-full：通道条高度锁定在面板高度上，展开的机架自己在条内滚动，推子永远露在底部 */}
-          <div className="flex h-full items-stretch gap-2">
-            {chain.tracks.map((track) => strip(track, 'tracks', t('mix.tracks')))}
-            <div className="w-px shrink-0 self-stretch" style={{ background: 'var(--border)' }} />
-            {chain.buses.map((bus) => strip(bus, 'buses', t('mix.buses')))}
-            <div className="w-px shrink-0 self-stretch" style={{ background: 'var(--border)' }} />
-            {strip(chain.master, 'master', t('mix.master'))}
+        <div className="flex min-h-0 flex-1 items-stretch">
+          <div ref={scroller} className="min-h-0 min-w-0 flex-1 overflow-auto px-2 py-2">
+            {/* h-full 而不是 min-h-full：通道条高度锁定在面板高度上，推子吃满剩余高度 */}
+            <div className="flex h-full items-stretch gap-2">
+              {chain.tracks.map((track) => strip(track, 'tracks', t('mix.tracks')))}
+              <div className="w-px shrink-0 self-stretch" style={{ background: 'var(--border)' }} />
+              {chain.buses.map((bus) => strip(bus, 'buses', t('mix.buses')))}
+              <div className="w-px shrink-0 self-stretch" style={{ background: 'var(--border)' }} />
+              {strip(chain.master, 'master', t('mix.master'))}
+            </div>
           </div>
+          {panel && panelChannel ? (
+            <div className="min-h-0 shrink-0 border-l py-2 pr-2 pl-2" style={{ borderColor: 'var(--border)' }}>
+              <ChannelPanel channel={panelChannel} which={panel.which} module={panel.module} buses={chain.buses}
+                currentMs={currentMs} durationMs={Math.round((chain.duration ?? 0) * 1000)} t={t}
+                latch={latch} setLatch={setLatch}
+                onPatch={(fn) => patch(panel.which, panel.id, fn)}
+                onClose={() => setPanel(null)} />
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -450,43 +467,54 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
   return embedded ? shell : createPortal(shell, document.body);
 }
 
-function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch, onRemove }: {
-  durationMs:number;
+type MixLane = 'gainAutomation' | 'panAutomation';
+/** 通道条上的四个模块槽位；参数不在条上展开，点开在右侧面板里编辑 */
+type MixModule = 'eq' | 'dynamics' | 'sends' | 'automation';
+/** 一条通道的自动化录写开关：同一时刻只允许一条通道在录（像录音待命） */
+type MixLatch = { id: string; lane: MixLane; on: boolean } | null;
+
+/** 在 `atMs` 处写入自动化点（导出侧把 gain 当偏移、pan 当绝对值，与旧逻辑一致） */
+function automationPoint(c: Channel, key: MixLane, atMs: number, input?: number): void {
+  const at = Math.max(0, Math.round(atMs));
+  const value = input === undefined
+    ? automationAt(c[key], at, key === 'gainAutomation' ? 0 : c.pan)
+    : key === 'gainAutomation' ? Math.max(-96, Math.min(24, input - c.gainDb)) : input;
+  const points = c[key];
+  const old = points.find((p) => p.atMs === at);
+  if (old) old.value = value;
+  else { points.push({ atMs: at, value }); points.sort((a, b) => a.atMs - b.atMs); }
+}
+
+function Strip({ channel, which, title, currentMs, t, onPatch, onRemove, latch, activeModule, onOpenModule }: {
   onRemove?:()=>void;
   channel: Channel;
   which: 'tracks' | 'buses' | 'master';
   title: string;
-  buses: Channel[];
   currentMs: number;
   t: (key: string) => string;
   onPatch: (fn: (c: Channel) => void) => void;
+  latch: MixLatch;
+  /** 这个通道正在右侧面板里编辑的模块（高亮） */
+  activeModule: MixModule | null;
+  onOpenModule: (kind: MixModule) => void;
 }) {
-  const from = which === 'buses' ? channel.id : null;
-  const available = sendTargets(buses,from,channel.sends);
-  const [lane,setLane] = React.useState<'gainAutomation'|'panAutomation'>('gainAutomation');
-  const [record,setRecord] = React.useState(false);
+  const mine = latch && latch.id === channel.id ? latch : null;
+  const lane: MixLane = mine?.lane ?? 'gainAutomation';
+  const record = Boolean(mine?.on);
   const writeGain = record && lane === 'gainAutomation';
   const writePan = record && lane === 'panAutomation';
+  const point = (c: Channel, key: MixLane, input?: number) => automationPoint(c, key, currentMs, input);
   const gain = channel.gainDb + (writeGain ? automationAt(channel.gainAutomation,currentMs,0) : 0);
   const pan = writePan ? automationAt(channel.panAutomation,currentMs,channel.pan) : channel.pan;
-  const point = (c:Channel, key:typeof lane, input?:number) => {
-    const atMs = Math.max(0,Math.round(currentMs));
-    // The export mixer adds gain offsets but treats pan as absolute.
-    const value = input === undefined
-      ? automationAt(c[key], atMs, key === 'gainAutomation' ? 0 : c.pan)
-      : key === 'gainAutomation' ? Math.max(-96,Math.min(24,input - c.gainDb)) : input;
-    const points = c[key];
-    const old = points.find(p => p.atMs === atMs);
-    if (old) old.value = value;
-    else { points.push({atMs,value}); points.sort((a,b) => a.atMs - b.atMs); }
-  };
   const toggle = (key: 'mute' | 'solo') => onPatch((c) => { c[key] = !c[key]; });
-  const num = (value: string, fallback: number) => {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : fallback;
-  };
-  const moduleBox = 'rounded-[6px] border text-[10px] text-[var(--text-faint)]';
   const dynOn = [channel.compressor, channel.gate, channel.limiter].filter(Boolean).length;
+  /* 只在通道条上留四个"槽位"：和专业混音台一样，参数不在条上展开，点开才在右侧面板里编辑 */
+  const slots: { kind: MixModule; label: string; badge: string; live: boolean }[] = [
+    { kind: 'eq', label: t('mix.eq'), badge: `${channel.eq.length}/6`, live: channel.eq.length > 0 },
+    { kind: 'dynamics', label: t('mix.dynamics'), badge: `${dynOn}/3`, live: dynOn > 0 },
+    ...(which === 'master' ? [] : [{ kind: 'sends' as MixModule, label: t('mix.sends'), badge: String(channel.sends.length), live: channel.sends.length > 0 }]),
+    { kind: 'automation', label: t('mix.automation'), badge: String(channel[lane].length), live: record },
+  ];
   return (
     <div data-bus={which==='buses' ? channel.id : undefined}
       className="flex h-full w-[152px] shrink-0 flex-col gap-1 rounded-[6px] border p-1.5"
@@ -501,183 +529,24 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
           className="rounded-[6px] p-0.5 hover:bg-[var(--bg-hover)]" onClick={onRemove}><Trash2 size={10}/></button>}
       </div>
 
-      {/* 模块区：像 Cubase 的通道条机架一样自己滚动，推子区永远钉在底部不动 */}
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
-      <details className={moduleBox} style={{ borderColor: 'var(--border)' }} data-mix-module="eq">
-        <summary className="flex cursor-pointer items-center gap-1 px-1 py-0.5">
-          <span className="flex-1">{t('mix.eq')}</span>
-          <span className="tabular-nums">{channel.eq.length}/6</span>
-          <button type="button" aria-label={t('mix.addBand')} disabled={channel.eq.length >= 6}
-            onClick={(e) => { e.preventDefault(); onPatch((c) => { if (c.eq.length < 6) c.eq.push({ type: 'peaking', freq: 1000, q: 0.707, gainDb: 0 }); }); }}
-            className="grid h-4 w-4 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-            <Plus size={10} />
+      {/* 模块槽位：一行一个，读数在右，开着的有小圆点；参数去右侧面板里编辑 */}
+      <div className="space-y-0.5" data-mix-slots="">
+        {slots.map((slot) => (
+          <button key={slot.kind} type="button" data-mix-slot={slot.kind}
+            aria-pressed={activeModule === slot.kind}
+            aria-label={`${slot.label} ${channel.id}`}
+            onClick={() => onOpenModule(slot.kind)}
+            className="flex h-[18px] w-full items-center gap-1 rounded-[4px] border px-1 text-[9px] outline-none transition hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)] aria-pressed:bg-[var(--bg-hover)]"
+            style={{ borderColor: 'var(--border)', color: activeModule === slot.kind ? 'var(--text)' : 'var(--text-faint)' }}>
+            <span className="h-[5px] w-[5px] shrink-0 rounded-full"
+              style={{ background: slot.live ? 'var(--accent)' : 'transparent', boxShadow: slot.live ? 'none' : 'inset 0 0 0 1px var(--border)' }} />
+            <span className="min-w-0 flex-1 truncate text-left">{slot.label}</span>
+            <span className="tabular-nums">{slot.badge}</span>
           </button>
-        </summary>
-        <div className="px-1 pb-1">
-          {channel.eq.map((band, i) => (
-            <div key={i} className="mt-1 space-y-0.5">
-              <div className="flex items-center gap-0.5">
-                <select className={MINI} value={band.type} aria-label={t('mix.eq')}
-                  onChange={(e) => onPatch((c) => { c.eq[i].type = e.target.value as EqType; })}>
-                  {EQ_TYPES.map((type) => <option key={type} value={type}>{t(`mix.eqType.${type}`)}</option>)}
-                </select>
-                <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.eq.splice(i, 1); })}
-                  className="grid h-5 w-4 shrink-0 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-                  <Trash2 size={9} />
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-0.5">
-                <label className="flex min-w-0 flex-col gap-0.5 text-[8px]">
-                  <span>{t('mix.freq')}</span>
-                  <input className={MINI} type="number" min={20} max={20000} step={10} value={Math.round(band.freq * 100) / 100}
-                    aria-label={`freq ${channel.id}`} title={`${t('mix.freq')} 20–20000 Hz`}
-                    onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onPatch((c) => { c.eq[i].freq = clamp(n, 20, 20000); }); }} />
-                </label>
-                <label className="flex min-w-0 flex-col gap-0.5 text-[8px]">
-                  <span>{t('mix.q')}</span>
-                  <input className={MINI} type="number" min={0.1} max={20} step={0.1} value={Math.round(band.q * 100) / 100}
-                    aria-label={`Q ${channel.id}`} title={`${t('mix.q')} 0.1–20`}
-                    onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onPatch((c) => { c.eq[i].q = clamp(n, 0.1, 20); }); }} />
-                </label>
-                <label className="flex min-w-0 flex-col gap-0.5 text-[8px]">
-                  <span>{t('mix.gainDb')}</span>
-                  <input className={MINI} type="number" min={-24} max={24} step={0.5} value={Math.round(band.gainDb * 100) / 100}
-                    aria-label={`gain ${channel.id}`} title={`${t('mix.gainDb')} −24…+24 dB`}
-                    onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onPatch((c) => { c.eq[i].gainDb = clamp(n, -24, 24); }); }} />
-                </label>
-              </div>
-            </div>
-          ))}
-        </div>
-      </details>
-
-      <details className={moduleBox} style={{ borderColor: 'var(--border)' }} data-mix-module="dynamics">
-        <summary className="flex cursor-pointer items-center gap-1 px-1 py-0.5">
-          <span className="flex-1">{t('mix.dynamics')}</span>
-          <span className="tabular-nums">{dynOn}/3</span>
-        </summary>
-        <div className="space-y-0.5 px-1 pb-1">
-      <DyncModule title={t('mix.compressor')} enabled={!!channel.compressor}
-        onToggle={(on) => onPatch((c) => {
-          c.compressor = on ? { thresholdDb: -18, ratio: 4, attackMs: 10, releaseMs: 250, kneeDb: 6, makeupDb: 0 } : null;
-        })}>
-        {channel.compressor ? (
-          <>
-            <ParamField label={t('mix.threshold')} unit="dB" min={-80} max={-0.1} step={0.5} value={channel.compressor.thresholdDb}
-              aria="compressor threshold" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.thresholdDb = v; })} />
-            <ParamField label={t('mix.ratio')} min={1} max={20} step={0.1} value={channel.compressor.ratio}
-              aria="compressor ratio" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.ratio = v; })} />
-            <ParamField label={t('mix.attack')} unit="ms" min={0.1} max={2000} step={1} value={channel.compressor.attackMs}
-              aria="compressor attack" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.attackMs = v; })} />
-            <ParamField label={t('mix.release')} unit="ms" min={1} max={10000} step={10} value={channel.compressor.releaseMs}
-              aria="compressor release" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.releaseMs = v; })} />
-            <ParamField label={t('mix.knee')} unit="dB" min={0} max={24} step={0.5} value={channel.compressor.kneeDb ?? 6}
-              aria="compressor knee" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.kneeDb = v; })} />
-            <ParamField label={t('mix.makeup')} unit="dB" min={0} max={24} step={0.5} value={channel.compressor.makeupDb ?? 0}
-              aria="compressor makeup" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.makeupDb = v; })} />
-          </>
-        ) : null}
-      </DyncModule>
-
-      <DyncModule title={t('mix.gate')} enabled={!!channel.gate}
-        onToggle={(on) => onPatch((c) => {
-          c.gate = on ? { thresholdDb: -45, attackMs: 5, releaseMs: 120 } : null;
-        })}>
-        {channel.gate ? (
-          <>
-            <ParamField label={t('mix.threshold')} unit="dB" min={-96} max={0} step={0.5} value={channel.gate.thresholdDb}
-              aria="gate threshold" onCommit={(v) => onPatch((c) => { if (c.gate) c.gate.thresholdDb = v; })} />
-            <ParamField label={t('mix.attack')} unit="ms" min={0.1} max={2000} step={1} value={channel.gate.attackMs}
-              aria="gate attack" onCommit={(v) => onPatch((c) => { if (c.gate) c.gate.attackMs = v; })} />
-            <ParamField label={t('mix.release')} unit="ms" min={1} max={10000} step={10} value={channel.gate.releaseMs}
-              aria="gate release" onCommit={(v) => onPatch((c) => { if (c.gate) c.gate.releaseMs = v; })} />
-          </>
-        ) : null}
-      </DyncModule>
-
-      <DyncModule title={t('mix.limiter')} enabled={!!channel.limiter}
-        onToggle={(on) => onPatch((c) => {
-          c.limiter = on ? { ceilingDb: -1, releaseMs: 60 } : null;
-        })}>
-        {channel.limiter ? (
-          <>
-            <ParamField label={t('mix.ceiling')} unit="dB" min={-30} max={0} step={0.1} value={channel.limiter.ceilingDb}
-              aria="limiter ceiling" onCommit={(v) => onPatch((c) => { if (c.limiter) c.limiter.ceilingDb = v; })} />
-            <ParamField label={t('mix.release')} unit="ms" min={1} max={1000} step={5} value={channel.limiter.releaseMs}
-              aria="limiter release" onCommit={(v) => onPatch((c) => { if (c.limiter) c.limiter.releaseMs = v; })} />
-          </>
-        ) : null}
-      </DyncModule>
-        </div>
-      </details>
-
-      {which === 'master' ? null : (
-        <details className={moduleBox} style={{ borderColor: 'var(--border)' }} data-mix-module="sends">
-          <summary className="flex cursor-pointer items-center gap-1 px-1 py-0.5">
-            <span className="flex-1">{t('mix.sends')}</span>
-            <span className="tabular-nums">{channel.sends.length}</span>
-            <button type="button" aria-label={t('mix.addSend')} disabled={!available.length}
-              onClick={(e) => { e.preventDefault(); onPatch((c) => { const bus = available[0]; if (bus) c.sends.push({ busId: bus.id, levelDb: -12, preFader: false }); }); }}
-              className="grid h-4 w-4 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-              <Plus size={10} />
-            </button>
-          </summary>
-          <div className="px-1 pb-1">
-          {channel.sends.map((send, i) => (
-            <div key={i} className="mt-0.5 space-y-0.5">
-              <div className="flex items-center gap-0.5">
-                <select className={MINI} value={send.busId} aria-label={t('mix.sends')}
-                  onChange={(e) => { const v = e.target.value; onPatch((c) => { c.sends[i].busId = v; }); }}>
-                  {sendTargets(buses,from,channel.sends,i).map((bus) => <option key={bus.id} value={bus.id}>{bus.name ?? bus.id}</option>)}
-                </select>
-                <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.sends.splice(i, 1); })}
-                  className="grid h-5 w-4 shrink-0 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-                  <Trash2 size={9} />
-                </button>
-              </div>
-              <div className="flex items-center gap-1">
-                <input className={MINI} type="number" step={0.5} min={-60} max={12} value={send.levelDb} aria-label="send dB"
-                  onChange={(e) => { const v = num(e.target.value, -12); onPatch((c) => { c.sends[i].levelDb = clamp(v, -60, 12); }); }} />
-                <label title={t('mix.preFader')} className="flex shrink-0 items-center gap-0.5 text-[8px] text-[var(--text-faint)]">
-                  <input type="checkbox" checked={send.preFader} onChange={(e) => { const on = e.target.checked; onPatch((c) => { c.sends[i].preFader = on; }); }} />pre
-                </label>
-              </div>
-            </div>
-          ))}
-          </div>
-        </details>
-      )}
-
-      <details className={`${moduleBox} mt-auto`} style={{ borderColor: 'var(--border)' }} open={false}>
-        <summary className="flex cursor-pointer items-center gap-1 px-1 py-0.5">
-          <span className="flex-1">{t('mix.automation')}</span>
-          <span className="tabular-nums">{channel[lane].length}</span>
-        </summary>
-        <div className="px-1 pb-1">
-          <AutomationCurve key={lane} points={channel[lane]} gain={lane==='gainAutomation'} currentMs={currentMs} durationMs={durationMs}
-            onChange={points=>onPatch(c=>{c[lane]=points;})}/>
-          <div className="mt-0.5 flex items-center gap-1">
-            <button type="button" title={t('mix.automation')} aria-pressed={record} onClick={() => setRecord(!record)}
-              className="rounded-[6px] px-1 font-semibold aria-pressed:bg-red-600 aria-pressed:text-white">●</button>
-            <select aria-label={t('mix.automation')} className="h-5 min-w-0 flex-1 rounded border bg-[var(--bg-field)] px-0.5 text-[9px]" value={lane}
-              onChange={e => setLane(e.target.value === 'panAutomation' ? 'panAutomation' : 'gainAutomation')}>
-              <option value="gainAutomation">{t('mix.gain')}</option>
-              <option value="panAutomation">{t('mix.pan')}</option>
-            </select>
-            <button type="button" onClick={() => onPatch(c => point(c,lane))} className="h-5 shrink-0 rounded-[6px] border px-1 text-[9px] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]" style={{ borderColor: 'var(--border)' }}>
-              {t('mix.addPoint')}
-            </button>
-            <button type="button" aria-label={t('mix.clear')} onClick={() => onPatch((c) => { c[lane] = []; })}
-              className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-              <Trash2 size={9} />
-            </button>
-          </div>
-        </div>
-      </details>
+        ))}
       </div>
-
-      {/* 推子区（Cubase 通道条的下半段）：声像旋钮 → 电平读数 → 竖推子 + 刻度 → M/S */}
-      <div className="shrink-0 space-y-0.5">
+      {/* 推子区（Cubase 通道条的下半段）：声像旋钮 → 电平读数 → 竖推子（吃满剩余高度）→ M/S */}
+      <div className="flex min-h-0 flex-1 flex-col gap-0.5">
       <div className="flex items-center gap-1 text-[9px] text-[var(--text-faint)]">
         <Knob value={pan} min={-1} max={1} aria={`${t('mix.pan')} ${channel.id}`} text={pan === 0 ? 'C' : pan.toFixed(2)}
           onCommit={(v) => { onPatch((c) => { if (writePan) point(c,'panAutomation',v); else c.pan = v; }); }} />
@@ -700,6 +569,214 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
       </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * 通道设置面板（右侧停靠）：点通道条上的模块槽位打开，参数都在这里编辑。
+ * 专业混音台就是这么分工的——条上只给读数与开关，旋钮和数值放到单独的面板，条本身留高度给推子。
+ */
+function ChannelPanel({ channel, which, module, buses, currentMs, durationMs, t, onPatch, latch, setLatch, onClose }: {
+  channel: Channel;
+  which: 'tracks' | 'buses' | 'master';
+  module: MixModule;
+  buses: Channel[];
+  currentMs: number;
+  durationMs: number;
+  t: (key: string) => string;
+  onPatch: (fn: (c: Channel) => void) => void;
+  latch: MixLatch;
+  setLatch: (next: MixLatch) => void;
+  onClose: () => void;
+}) {
+  const from = which === 'buses' ? channel.id : null;
+  const available = sendTargets(buses, from, channel.sends);
+  const mine = latch && latch.id === channel.id ? latch : null;
+  const lane: MixLane = mine?.lane ?? 'gainAutomation';
+  const record = Boolean(mine?.on);
+  const setLane = (next: MixLane) => setLatch({ id: channel.id, lane: next, on: Boolean(mine?.on) });
+  const setRecord = (on: boolean) => setLatch({ id: channel.id, lane, on });
+  const num = (value: string, fallback: number) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const field = 'flex h-6 w-full select-text rounded border border-[var(--border)] bg-[var(--bg-input,var(--bg-panel))] px-1 text-[11px] text-[var(--text)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]';
+  const label = t(`mix.${module}`);
+  return (
+    <aside data-mix-panel={module}
+      className="flex w-[300px] shrink-0 flex-col overflow-hidden rounded-[6px] border"
+      style={{ borderColor: 'var(--border)' }}>
+      <div className="flex h-7 shrink-0 items-center gap-1.5 border-b px-2" style={{ borderColor: 'var(--border)' }}>
+        <span className="text-[11px] font-medium">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--text-faint)]" title={channel.id}>
+          {channel.name ?? channel.id.split('/').pop() ?? channel.id}
+        </span>
+        <button type="button" aria-label={t('mix.close')} onClick={onClose}
+          className="grid h-5 w-5 place-items-center rounded-[6px] text-[var(--text-muted)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+          <X size={12} />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2 text-[11px]">
+        {module === 'eq' ? (
+          <>
+            <div className="flex items-center gap-1">
+              <span className="flex-1 text-[var(--text-faint)]">{t('mix.eq')} · {channel.eq.length}/6</span>
+              <button type="button" aria-label={t('mix.addBand')} disabled={channel.eq.length >= 6}
+                onClick={() => onPatch((c) => { if (c.eq.length < 6) c.eq.push({ type: 'peaking', freq: 1000, q: 0.707, gainDb: 0 }); })}
+                className="inline-flex h-5 items-center gap-1 rounded-[6px] border px-1.5 outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                style={{ borderColor: 'var(--border)' }}><Plus size={10} />{t('mix.addBand')}</button>
+            </div>
+            {channel.eq.length === 0 ? <p className="text-[10px] text-[var(--text-faint)]">{t('mix.noBands')}</p> : null}
+            {channel.eq.map((band, i) => (
+              <div key={i} className="space-y-1 rounded border p-1" style={{ borderColor: 'var(--border)' }}>
+                <div className="flex items-center gap-1">
+                  <select className={field} value={band.type} aria-label={`${t('mix.eq')} ${i + 1}`}
+                    onChange={(e) => onPatch((c) => { c.eq[i].type = e.target.value as EqType; })}>
+                    {EQ_TYPES.map((type) => <option key={type} value={type}>{t(`mix.eqType.${type}`)}</option>)}
+                  </select>
+                  <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.eq.splice(i, 1); })}
+                    className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  <label className="flex min-w-0 flex-col gap-0.5 text-[9px] text-[var(--text-faint)]">
+                    <span>{t('mix.freq')}</span>
+                    <input className={field} type="number" min={20} max={20000} step={10} value={Math.round(band.freq * 100) / 100}
+                      aria-label={`freq ${channel.id}`} title={`${t('mix.freq')} 20–20000 Hz`}
+                      onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onPatch((c) => { c.eq[i].freq = clamp(n, 20, 20000); }); }} />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-0.5 text-[9px] text-[var(--text-faint)]">
+                    <span>{t('mix.q')}</span>
+                    <input className={field} type="number" min={0.1} max={20} step={0.1} value={Math.round(band.q * 100) / 100}
+                      aria-label={`Q ${channel.id}`} title={`${t('mix.q')} 0.1–20`}
+                      onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onPatch((c) => { c.eq[i].q = clamp(n, 0.1, 20); }); }} />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-0.5 text-[9px] text-[var(--text-faint)]">
+                    <span>{t('mix.gainDb')}</span>
+                    <input className={field} type="number" min={-24} max={24} step={0.5} value={Math.round(band.gainDb * 100) / 100}
+                      aria-label={`gain ${channel.id}`} title={`${t('mix.gainDb')} −24…+24 dB`}
+                      onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onPatch((c) => { c.eq[i].gainDb = clamp(n, -24, 24); }); }} />
+                  </label>
+                </div>
+              </div>
+            ))}
+          </>
+        ) : null}
+
+        {module === 'dynamics' ? (
+          <>
+            <DyncModule title={t('mix.compressor')} enabled={!!channel.compressor}
+              onToggle={(on) => onPatch((c) => {
+                c.compressor = on ? { thresholdDb: -18, ratio: 4, attackMs: 10, releaseMs: 250, kneeDb: 6, makeupDb: 0 } : null;
+              })}>
+              {channel.compressor ? (
+                <>
+                  <ParamField label={t('mix.threshold')} unit="dB" min={-80} max={-0.1} step={0.5} value={channel.compressor.thresholdDb}
+                    aria="compressor threshold" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.thresholdDb = v; })} />
+                  <ParamField label={t('mix.ratio')} min={1} max={20} step={0.1} value={channel.compressor.ratio}
+                    aria="compressor ratio" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.ratio = v; })} />
+                  <ParamField label={t('mix.attack')} unit="ms" min={0.1} max={2000} step={1} value={channel.compressor.attackMs}
+                    aria="compressor attack" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.attackMs = v; })} />
+                  <ParamField label={t('mix.release')} unit="ms" min={1} max={10000} step={10} value={channel.compressor.releaseMs}
+                    aria="compressor release" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.releaseMs = v; })} />
+                  <ParamField label={t('mix.knee')} unit="dB" min={0} max={24} step={0.5} value={channel.compressor.kneeDb ?? 6}
+                    aria="compressor knee" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.kneeDb = v; })} />
+                  <ParamField label={t('mix.makeup')} unit="dB" min={0} max={24} step={0.5} value={channel.compressor.makeupDb ?? 0}
+                    aria="compressor makeup" onCommit={(v) => onPatch((c) => { if (c.compressor) c.compressor.makeupDb = v; })} />
+                </>
+              ) : null}
+            </DyncModule>
+
+            <DyncModule title={t('mix.gate')} enabled={!!channel.gate}
+              onToggle={(on) => onPatch((c) => {
+                c.gate = on ? { thresholdDb: -45, attackMs: 5, releaseMs: 120 } : null;
+              })}>
+              {channel.gate ? (
+                <>
+                  <ParamField label={t('mix.threshold')} unit="dB" min={-96} max={0} step={0.5} value={channel.gate.thresholdDb}
+                    aria="gate threshold" onCommit={(v) => onPatch((c) => { if (c.gate) c.gate.thresholdDb = v; })} />
+                  <ParamField label={t('mix.attack')} unit="ms" min={0.1} max={2000} step={1} value={channel.gate.attackMs}
+                    aria="gate attack" onCommit={(v) => onPatch((c) => { if (c.gate) c.gate.attackMs = v; })} />
+                  <ParamField label={t('mix.release')} unit="ms" min={1} max={10000} step={10} value={channel.gate.releaseMs}
+                    aria="gate release" onCommit={(v) => onPatch((c) => { if (c.gate) c.gate.releaseMs = v; })} />
+                </>
+              ) : null}
+            </DyncModule>
+
+            <DyncModule title={t('mix.limiter')} enabled={!!channel.limiter}
+              onToggle={(on) => onPatch((c) => {
+                c.limiter = on ? { ceilingDb: -1, releaseMs: 60 } : null;
+              })}>
+              {channel.limiter ? (
+                <>
+                  <ParamField label={t('mix.ceiling')} unit="dB" min={-30} max={0} step={0.1} value={channel.limiter.ceilingDb}
+                    aria="limiter ceiling" onCommit={(v) => onPatch((c) => { if (c.limiter) c.limiter.ceilingDb = v; })} />
+                  <ParamField label={t('mix.release')} unit="ms" min={1} max={1000} step={5} value={channel.limiter.releaseMs}
+                    aria="limiter release" onCommit={(v) => onPatch((c) => { if (c.limiter) c.limiter.releaseMs = v; })} />
+                </>
+              ) : null}
+            </DyncModule>
+          </>
+        ) : null}
+
+        {module === 'sends' ? (
+          <>
+            <div className="flex items-center gap-1">
+              <span className="flex-1 text-[var(--text-faint)]">{t('mix.sends')} · {channel.sends.length}</span>
+              <button type="button" aria-label={t('mix.addSend')} disabled={!available.length}
+                onClick={() => onPatch((c) => { const bus = available[0]; if (bus) c.sends.push({ busId: bus.id, levelDb: -12, preFader: false }); })}
+                className="inline-flex h-5 items-center gap-1 rounded-[6px] border px-1.5 outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                style={{ borderColor: 'var(--border)' }}><Plus size={10} />{t('mix.addSend')}</button>
+            </div>
+            {channel.sends.length === 0 ? <p className="text-[10px] text-[var(--text-faint)]">{t('mix.noSends')}</p> : null}
+            {channel.sends.map((send, i) => (
+              <div key={i} className="flex items-center gap-1">
+                <select className={field} value={send.busId} aria-label={`${t('mix.sends')} ${i + 1}`}
+                  onChange={(e) => { const v = e.target.value; onPatch((c) => { c.sends[i].busId = v; }); }}>
+                  {sendTargets(buses, from, channel.sends, i).map((bus) => <option key={bus.id} value={bus.id}>{bus.name ?? bus.id}</option>)}
+                </select>
+                <input className={`${field} w-16 shrink-0`} type="number" step={0.5} min={-60} max={12} value={send.levelDb} aria-label={`send dB ${i + 1}`}
+                  onChange={(e) => { const v = num(e.target.value, -12); onPatch((c) => { c.sends[i].levelDb = clamp(v, -60, 12); }); }} />
+                <label title={t('mix.preFader')} className="flex shrink-0 items-center gap-0.5 text-[10px] text-[var(--text-faint)]">
+                  <input type="checkbox" checked={send.preFader} onChange={(e) => { const on = e.target.checked; onPatch((c) => { c.sends[i].preFader = on; }); }} />pre
+                </label>
+                <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.sends.splice(i, 1); })}
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            ))}
+          </>
+        ) : null}
+
+        {module === 'automation' ? (
+          <>
+            <div className="flex items-center gap-1">
+              <button type="button" title={t('mix.automation')} aria-pressed={record} aria-label={t('mix.automation')} onClick={() => setRecord(!record)}
+                className="grid h-6 w-6 place-items-center rounded-[6px] border font-semibold outline-none aria-pressed:bg-red-600 aria-pressed:text-white"
+                style={{ borderColor: 'var(--border)' }}>●</button>
+              <select aria-label={t('mix.automation')} className={field} value={lane}
+                onChange={(e) => setLane(e.target.value === 'panAutomation' ? 'panAutomation' : 'gainAutomation')}>
+                <option value="gainAutomation">{t('mix.gain')} · {channel.gainAutomation.length}</option>
+                <option value="panAutomation">{t('mix.pan')} · {channel.panAutomation.length}</option>
+              </select>
+              <button type="button" onClick={() => onPatch((c) => automationPoint(c, lane, currentMs))}
+                className="h-6 shrink-0 rounded-[6px] border px-1.5 outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                style={{ borderColor: 'var(--border)' }}>{t('mix.addPoint')}</button>
+              <button type="button" aria-label={t('mix.clear')} onClick={() => onPatch((c) => { c[lane] = []; })}
+                className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] border outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                style={{ borderColor: 'var(--border)' }}>
+                <Trash2 size={11} />
+              </button>
+            </div>
+            <AutomationCurve key={lane} points={channel[lane]} gain={lane === 'gainAutomation'} currentMs={currentMs} durationMs={durationMs}
+              onChange={(points) => onPatch((c) => { c[lane] = points; })} />
+            <p className="text-[10px] text-[var(--text-faint)]">{t('mix.curveHint')}</p>
+          </>
+        ) : null}
+      </div>
+    </aside>
   );
 }
 
