@@ -1025,6 +1025,7 @@ export const ja: Words = {
     cancelHint: 'クロップを元のままにする（Esc）',
     done: '完了',
     doneHint: 'クロップを確定（Enter）',
+    needPick: '先にタイムラインで映像クリップを 1 つ選んでからクロップしてください。',
   },
   stageMask: {
     move: 'マスクを移動',

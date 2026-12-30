@@ -42,6 +42,7 @@ import {
   Redo2,
   Type,
   Scissors,
+  Crop,
   Sparkles,
   Trash2,
   Undo2,
@@ -66,7 +67,6 @@ import {
   SlidersHorizontal,
   MoreHorizontal,
   AudioWaveform,
-  AudioLines,
   ScanEye,
   MousePointer2,
 } from 'lucide-react';
@@ -1014,6 +1014,11 @@ export interface TimelineProps {
   onSeedAudio?: () => void;
   /** 双击音频片段：带上片段自己的来源记录（origin）跳到素材库对应的唯一工作台并预填参数。 */
   onSeedAudioClip?: (origin: AudioOrigin | null, clipId: string) => void;
+  /**
+   * 工具条上的「裁切」：把时间轴上选中的那一条画面片段就地裁切（比例 自由/原比例/16:9/9:16/1:1/4:3 + 取消/确定，
+   * 和剪映那套裁切一样）。监看那边要先拿到这条片段，所以这里只把 loc 递过去，由主界面去选并进入裁切。
+   */
+  onCropClip?: (loc: string) => void;
   /** The ruler's own right-click menu, at a moment (film ms): adding a marker there. */
   rulerMenu?: (atMs: number) => ContextMenuEntry[];
   /** Drawn on each row, over its clips (the clips' markers). */
@@ -1367,6 +1372,7 @@ export const Timeline = React.memo(function Timeline({
   onVideoSfx,
   onSeedAudio,
   onSeedAudioClip,
+  onCropClip,
   rulerMenu,
   trackOverlay,
   snapPointsMs,
@@ -5784,6 +5790,12 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
     [selected, tracks],
   );
 
+  /** 能裁切的那一条：正好选中一条有画面的片段（kind 'video'，含图片），且它在 film.html 里有位置。 */
+  const cropBlock = React.useMemo(() => {
+    const one = selectedBlocks.length === 1 ? selectedBlocks[0] : null;
+    return one && one.kind === 'video' && one.loc ? one : null;
+  }, [selectedBlocks]);
+
   /**
    * 「AI 音效」的范围（V3.6 D2）：入出点 → 选中的画面 → 播放头所在看得见的画面。
    * 只有时间轴知道这三样，所以范围在这里算，面板只照着画。
@@ -6675,15 +6687,22 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             <Sparkles size={16} />
           </ToolButton>
         ) : null}
-        {/* 「AI 音效」：跳到素材库唯一的音效生成工作台（紧贴「智能切分」右边，不折进「更多」）。 */}
-        {onSeedAudio ? <span data-timeline-seed-audio-entry="" className="inline-flex shrink-0">
-          <ToolButton onClick={onSeedAudio} label={t('audioGen.timelineEntry')} testId="timeline-seed-audio">
-            <AudioLines size={16} />
+        {/* 「裁切」：替换掉原来那颗「AI 音效」。选中一条画面片段后就地进入裁切（拖四角改大小、拖中间移画面，
+            比例 自由/原比例/16:9/9:16/1:1/4:3 一排，取消/确定），和剪映的裁切是一个路子。 */}
+        {onCropClip ? <span data-timeline-crop-entry="" className="inline-flex shrink-0">
+          <ToolButton
+            onClick={() => { if (cropBlock?.loc) onCropClip(cropBlock.loc); }}
+            disabled={!cropBlock}
+            label={t('stageCrop.bar')}
+            testId="timeline-crop"
+          >
+            <Crop size={16} />
           </ToolButton>
         </span> : null}
-        {/* 「画面音效」：按入出点 / 选中的画面 / 播放头处看得见的画面生成音效（V3.6 D2）。它和上一颗同属 AI 音效，
-            但吃的是画面、写的是画面音效轨，所以名字分开叫，免得两颗按钮重名。永远留在工具条上：
-            窄窗时也只是图标，名字与可访问名称都在；「更多」菜单里不再重复它。 */}
+        {/* 「画面音效」：按入出点 / 选中的画面 / 播放头处看得见的画面生成音效（V3.6 D2）。
+            工具条上原来那颗「AI 音效」已撤掉（位置换成了裁切），音频生成本身在素材库的音效工作台里，
+            双击音频片段也还去那儿；这一颗吃的是画面、写的是画面音效轨，所以留着。
+            永远留在工具条上：窄窗时也只是图标，名字与可访问名称都在；「更多」菜单里不再重复它。 */}
         {onVideoSfx ? <span className="inline-flex shrink-0" ref={videoSfxAnchorRef}>
           <ToolButton onClick={openVideoSfx} label={t('videoSfx.entry')} testId="timeline-video-sfx">
             <AudioWaveform size={16} />

@@ -1140,13 +1140,14 @@ export const zhCN: Words = {
     resetTransform: '重置变换',
   },
   stageCrop: {
-    bar: '裁剪',
+    bar: '裁切',
     free: '自由',
     original: '原始比例',
     cancel: '取消',
     cancelHint: '保持原来的裁剪（Esc）',
     done: '完成',
     doneHint: '保留这次裁剪（Enter）',
+    needPick: '先在时间轴上选中一条画面片段，再点裁切',
   },
   stageMask: {
     move: '移动蒙版',

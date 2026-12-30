@@ -1146,6 +1146,7 @@ export const en = {
     cancelHint: "Leave the crop as it was (Esc)",
     done: "Done",
     doneHint: "Keep the crop (Enter)",
+    needPick: "Pick one picture clip on the timeline first, then crop.",
   },
   stageMask: {
     move: 'Move the mask',

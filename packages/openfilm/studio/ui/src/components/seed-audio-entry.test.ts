@@ -13,34 +13,35 @@ const timeline = readFileSync(new URL('./Timeline.tsx', import.meta.url), 'utf8'
 const projectView = readFileSync(new URL('./ProjectView.tsx', import.meta.url), 'utf8');
 const libraryDrawer = readFileSync(new URL('./library/LibraryDrawer.tsx', import.meta.url), 'utf8');
 
-test('the timeline toolbar carries the AI SFX entry as one button of its own', () => {
-  assert.match(timeline, /onSeedAudio\?: \(\) => void;/);
-  assert.match(timeline, /^\s*onSeedAudio,$/m, 'the prop is destructured');
-  assert.match(timeline, /data-timeline-seed-audio-entry=""/);
-  assert.match(timeline, /testId="timeline-seed-audio"/);
-  assert.match(timeline, /label=\{t\('audioGen\.timelineEntry'\)\}/, 'the timeline calls it 「AI 音效」');
+test('the timeline toolbar no longer carries an AI SFX button: that place is 「裁切」 now', () => {
+  assert.doesNotMatch(timeline, /data-timeline-seed-audio-entry/, 'the AI SFX button is gone from the toolbar');
+  assert.doesNotMatch(timeline, /testId="timeline-seed-audio"/, 'no toolbar hook for it either');
+  assert.match(timeline, /data-timeline-crop-entry=""/, 'the crop entry stands there');
+  assert.match(timeline, /testId="timeline-crop"/);
+  assert.match(timeline, /label=\{t\('stageCrop\.bar'\)\}/, 'it reads 裁切');
   assert.doesNotMatch(timeline, /label=\{t\('audioGen\.entry'\)\}/, 'the canvas/audio-page button keeps its own name');
 });
 
-test('one name, one button: 「AI 音效」 and the picture-side entry never share a label', () => {
+test('「AI 音效」 stays one name in one place, and the crop entry is named apart from it', () => {
   const zh = readFileSync(new URL('../i18n/zh-CN.ts', import.meta.url), 'utf8');
   const value = (key: string) => zh.match(new RegExp(`${key}: '([^']+)'`))?.[1];
   assert.equal(value('timelineEntry'), 'AI 音效');
-  assert.notEqual(value('entry'), 'AI 音效', 'the two toolbar entries read differently');
+  assert.notEqual(value('entry'), 'AI 音效', 'the two audio entries read differently');
+  assert.equal(value('bar'), '裁切', 'the toolbar entry says 裁切, not 裁剪');
+  assert.ok(value('needPick'), 'crop without a picture clip says what to do');
 });
 
-test('the button sits on the toolbar itself: never inside the More menu, never behind a width breakpoint', () => {
-  const at = timeline.indexOf('data-timeline-seed-audio-entry');
+test('the crop button sits where the audio button was: right of the smart cut, left of 画面音效, outside the folding group', () => {
+  const at = timeline.indexOf('data-timeline-crop-entry');
   assert.ok(at > 0, 'the entry exists');
   const smart = timeline.indexOf('testId="smart-cut"');
   assert.ok(smart > 0 && smart < at, 'to the right of the smart cut');
   assert.doesNotMatch(timeline.slice(smart, at), /data-timeline-toolbar-lowfreq/, 'nothing folds between them');
   assert.doesNotMatch(timeline.slice(at, at + 420), /data-timeline-more-action/, 'one place for one thing: not repeated in More');
-  assert.equal(timeline.match(/data-timeline-more-action="seed-audio"/g), null, 'nothing of the sort in the More menu');
   const lowfreq = timeline.indexOf('data-timeline-toolbar-lowfreq');
   assert.ok(lowfreq > 0 && lowfreq > at, 'the entry is outside the folding group');
   const sfx = timeline.indexOf('testId="timeline-video-sfx"');
-  assert.ok(sfx > 0 && sfx > at, 'the two entries are neighbours');
+  assert.ok(sfx > 0 && sfx > at, '画面音效 still follows it');
 });
 
 test('no second Seed Audio popup panel is mounted; every entry jumps to the one library workbench', () => {

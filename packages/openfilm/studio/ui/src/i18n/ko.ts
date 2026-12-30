@@ -1022,6 +1022,7 @@ export const ko: Words = {
     cancelHint: '자르기를 원래대로 두기 (Esc)',
     done: '완료',
     doneHint: '자르기 적용 (Enter)',
+    needPick: '먼저 타임라인에서 화면 클립 하나를 선택한 뒤 자르기를 누르세요.',
   },
   stageMask: {
     move: '마스크 이동',

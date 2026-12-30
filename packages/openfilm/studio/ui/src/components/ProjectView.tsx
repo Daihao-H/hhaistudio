@@ -5095,6 +5095,19 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
   }, [fxShownLoc, playing, film.rev, compareView]);
   /* the inspector's Crop: crop mode on the picture, for the video or still in hand there */
   const startStageCrop = React.useCallback(() => { stageControl.current?.startCrop(); }, []);
+  /* 时间轴工具条的「裁切」：先把这条画面片段在监看上选中（监看要过一轮才抓得到它），抓到就进裁切；
+     3 秒还抓不到（片段锁了、或者不是画面）就给一句话，别让按钮看起来没反应。 */
+  const cropStageClip = React.useCallback((clipLoc: string) => {
+    setStageElement(null);
+    setSelectedLocs([clipLoc]);
+    const t0 = performance.now();
+    const tick = () => {
+      if (stageControl.current?.startCrop()) return;
+      if (performance.now() - t0 > 3000) { toast.show(t('stageCrop.needPick')); return; }
+      window.setTimeout(tick, 60);
+    };
+    window.setTimeout(tick, 30);
+  }, [setSelectedLocs, toast, t]);
   const editStageMask = React.useCallback((session: MaskSession | null) => { stageControl.current?.editMask(session); }, []);
   const pageChangesOf = usePageChanges(preview, filmRef);
   /* the project's files as listed now, for the pictures a picture is replaced with (a host outlives a render) */
@@ -7933,6 +7946,8 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
                     /* 「AI 音效」与双击音频片段：都跳到素材库唯一工作台并预填参数，不再弹第二套生成面板 */
                     onSeedAudio={openTimelineSfx}
                     onSeedAudioClip={openAudioClipWorkbench}
+                    /* 工具条上的「裁切」：选中一条画面片段就地裁画面（剪映那套裁切） */
+                    onCropClip={cropStageClip}
                     {...(hostHover ? { onHoverBlock: hoverBlock } : {})}
                     /* the range (I / O, ⇧-drag on the ruler, Play range) is Studio's own; referring it is the app's */
                     range={markedRange}

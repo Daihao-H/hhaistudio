@@ -1025,6 +1025,7 @@ export const es: Words = {
     cancelHint: 'Dejar el recorte como estaba (Esc)',
     done: 'Listo',
     doneHint: 'Aplicar el recorte (Intro)',
+    needPick: 'Primero selecciona un clip de imagen en la línea de tiempo y vuelve a pulsar Recorte.',
   },
   stageMask: {
     move: 'Mover la máscara',
