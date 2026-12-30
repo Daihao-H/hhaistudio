@@ -98,6 +98,8 @@ export interface MotionViewProps {
 }
 
 const BTN = 'flex h-[26px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50';
+/** 顶部那条 26px 细带里的按钮：比工具栏按钮再小一号，只占一条，不抢 BAE 的地方 */
+const BTN_SM = 'flex h-[22px] shrink-0 items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-medium text-[var(--text-muted)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text)] disabled:opacity-50';
 const BTN_PRIMARY = 'flex h-[28px] shrink-0 items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[var(--accent)] px-3 text-[12px] font-semibold text-white transition hover:brightness-110 disabled:opacity-60';
 
 export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, onError, motionId = null, onMotionChange, onPlaceMotion }: MotionViewProps) {
@@ -529,46 +531,47 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
 
   const attached = Boolean(status?.attached);
   const missing = Boolean(status && !status.ready);
+  /* 状态只在这条细带右端用一个圆点加一小段字说，不再占一行 */
+  const statusText = missing ? t('motion.notInstalled') : attached ? t('motion.embedded') : status?.running ? t('motion.startingShort') : t('motion.idle');
 
   return (
     <div data-studio-motion className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--bg-panel)]">
-      {/* 工具栏在空洞的上面：BAE 占住空洞，它自己的界面在那儿 */}
-      <div className="flex h-[38px] shrink-0 items-center gap-1 border-b border-[var(--dock-line)] px-2">
-        <span className="flex items-center gap-1.5 pr-1 text-[12px] font-semibold text-[var(--text)]">
-          <Film size={14} className="text-[var(--text-muted)]" />
-          {t('motion.title')}
-        </span>
-        <span className={`rounded-[5px] px-1.5 py-0.5 text-[10px] font-medium ${attached ? 'bg-[var(--bg-hover)] text-[var(--text-muted)]' : 'bg-[var(--bg-hover)] text-[var(--text-faint)]'}`}>
-          {missing ? t('motion.notInstalled') : attached ? t('motion.embedded') : status?.running ? t('motion.startingShort') : t('motion.idle')}
+      {/* 一条 26px 的细带：按钮全收在这一条左边，右端只剩状态点和动效记号。
+          这条带是 HTML，画不到 BAE 身上（BAE 是 bae-host 用 SetParent 挂进来的原生窗口），
+          所以它只能贴着 BAE 顶边；BAE 从这条带上一直占到底，页面里不再留空白带。
+          「动效」这个标题也去掉了：上面导航已经写着，页内不重复占一行。 */}
+      <div className="flex h-[26px] shrink-0 items-center gap-px border-b border-[var(--dock-line)] pl-1 pr-1.5">
+        {store ? (
+          <button type="button" className={BTN_SM} data-motion-create onClick={() => void createMotion()} disabled={Boolean(busy) || missing} title={t('motion.createHint')}>
+            <Film size={12} />{t('motion.create')}
+          </button>
+        ) : null}
+        <button type="button" className={BTN_SM} data-motion-import onClick={() => void pick()} disabled={Boolean(busy)} title={t('motion.import')}>
+          <Upload size={12} />{t('motion.import')}
+        </button>
+        <button type="button" className={BTN_SM} data-motion-render onClick={() => void renderProject()} disabled={Boolean(busy) || missing} title={t('motion.engine')}>
+          <Play size={12} />{t('motion.engine')}
+        </button>
+        <button type="button" className={BTN_SM} data-motion-sync onClick={() => void syncOnce(false)} disabled={Boolean(busy) || missing} title={t('motion.syncHint')}>
+          {busy === t('motion.syncing') ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}{t('motion.sync')}
+        </button>
+        <button type="button" className={`${BTN_SM} ${aiOpen ? 'bg-[var(--bg-hover)] text-[var(--text)]' : ''}`} data-motion-ai onClick={() => setAiOpen(!aiOpen)} title={t('motion.ai')}>
+          <Sparkles size={12} />{t('motion.ai')}
+        </button>
+        <button type="button" className={BTN_SM} data-motion-start onClick={() => void start()} disabled={Boolean(busy) || missing || attached} title={t('motion.start')}>
+          {busy ? <Loader2 size={12} className="animate-spin" /> : <Plug size={12} />}{t('motion.start')}
+        </button>
+        <span className="min-w-0 flex-1" />
+        <span data-motion-state title={statusText} className="flex shrink-0 items-center gap-1 text-[10px] text-[var(--text-faint)]">
+          <span className={`h-[6px] w-[6px] rounded-full ${attached ? 'bg-[var(--accent)]' : missing ? 'bg-[#d9534f]' : status?.running ? 'bg-[#e0a13a]' : 'bg-[var(--text-faint)]'}`} />
+          {statusText}
         </span>
         {/* 这一页对着工程里的一条动效时，把是哪一条写出来；双击时间轴上那条片段也会落到这里 */}
         {motionId ? (
-          <span data-motion-bound className="max-w-[220px] truncate rounded-[5px] bg-[var(--bg-hover)] px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]" title={t('motion.boundHint')}>
+          <span data-motion-bound className="ml-1 max-w-[180px] shrink-0 truncate rounded-[4px] bg-[var(--bg-hover)] px-1 py-0.5 text-[10px] text-[var(--text-muted)]" title={t('motion.boundHint')}>
             {t('motion.bound').replace('{id}', motionId)}
           </span>
         ) : null}
-        <span className="min-w-0 flex-1" />
-        {store ? (
-          <button type="button" className={BTN} data-motion-create onClick={() => void createMotion()} disabled={Boolean(busy) || missing} title={t('motion.createHint')}>
-            <Film size={13} />{t('motion.create')}
-          </button>
-        ) : null}
-        <button type="button" className={BTN} data-motion-import onClick={() => void pick()} disabled={Boolean(busy)}>
-          <Upload size={13} />{t('motion.import')}
-        </button>
-        <button type="button" className={BTN} data-motion-render onClick={() => void renderProject()} disabled={Boolean(busy) || missing}>
-          <Play size={13} />{t('motion.engine')}
-        </button>
-        <button type="button" className={BTN} data-motion-sync onClick={() => void syncOnce(false)} disabled={Boolean(busy) || missing}
-          title={t('motion.syncHint')}>
-          {busy === t('motion.syncing') ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}{t('motion.sync')}
-        </button>
-        <button type="button" className={`${BTN} ${aiOpen ? 'bg-[var(--bg-hover)] text-[var(--text)]' : ''}`} data-motion-ai onClick={() => setAiOpen(!aiOpen)}>
-          <Sparkles size={13} />{t('motion.ai')}
-        </button>
-        <button type="button" className={BTN} onClick={() => void start()} disabled={Boolean(busy) || missing || attached}>
-          {busy ? <Loader2 size={13} className="animate-spin" /> : <Plug size={13} />}{t('motion.start')}
-        </button>
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1">
