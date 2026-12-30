@@ -41,6 +41,32 @@ const BUILT_IN = [openai, google, openrouter, doubao, doubaoArk, mozartai, openf
 /** Those, then the ones the person added (added.mjs), as last read (changed in place). */
 const OWN = [...BUILT_IN];
 
+/**
+ * How long `state()` may reuse the last refresh. What a computer can make changes only when a model is installed or
+ * removed or a local service comes up, while a refresh costs seconds (voice services probed over HTTP, model weights
+ * stat'ed on the library root — 4.5 s measured on this machine, and every Settings page and library panel asked for it
+ * again). So: one scan at a time (callers arriving together share it), reused for a few seconds; anything that changes
+ * the answer calls `providerFreshnessStale()` first, so a change still shows at once.
+ */
+const FRESH_TTL_MS = 8000;
+let freshAt = 0;
+let freshRun = /** @type {Promise<Provider[]> | null} */ (null);
+
+export function providerFreshnessStale() {
+  freshAt = 0;
+}
+
+/** `freshProviders()`, unless the same answer was read moments ago or a read is already running. */
+async function freshProvidersShort() {
+  if (freshRun) return freshRun;
+  if (freshAt && Date.now() - freshAt < FRESH_TTL_MS) return OWN;
+  freshRun = freshProviders().finally(() => {
+    freshAt = Date.now();
+    freshRun = null;
+  });
+  return freshRun;
+}
+
 /** The kinds of media the person chooses a provider and model for (Settings → Services). */
 const USE_VERBS = /** @type {Verb[]} */ (['tts', 'clon', 'music', 'sfx', 'asr', 'cutout', 'image', 'image-search', 'video-search', 'video', 'translate', 'seed-audio']);
 
@@ -105,6 +131,7 @@ export const providerSettings = () => readSettings();
  */
 export async function localModelsChanged() {
   await local.refresh?.();
+  providerFreshnessStale();
   const settings = await readSettings();
   const before = JSON.stringify(settings.use);
   const next = structuredClone(settings);
@@ -155,27 +182,26 @@ export function shownChoices(settings) {
 
 /** What Settings → Services shows. Never a key: where it comes from and its last four characters. */
 async function state() {
-  await freshProviders();
+  await freshProvidersShort();
   const settings = await readSettings();
   const account = await desktopAccount();
-  return {
-    providers: OWN.map((p) => {
-      const key = providerKey(p, settings);
-      const invalid = p.id === 'openfilm' && account.connection?.status === 401;
-      /* `envKey`: the environment has one (connected or not), so connecting can use it */
-      const inEnv = envKey(p);
-      return {
-        id: p.id, name: p.name, verbs: p.verbs, models: p.models ?? {}, keysUrl: p.keysUrl, pricingUrl: p.pricingUrl, env: key?.env ?? inEnv?.env ?? p.env, envKey: Boolean(inEnv),
-        /* `keyless`: it connects without a key; connected so, it has no last four */
-        ...(p.keyless ? { keyless: true } : {}), source: invalid ? null : key?.source ?? null, last4: key?.key ? key.key.slice(-4) : null,
-        ...(invalid ? { connectionError: 'This HHAIStudio connection is no longer valid. Connect again.' } : {}),
-        /* connected by signing in (sign-in.mjs), and as whom */
-        signIn: Boolean(p.signIn), account: key?.source === 'file' ? settings.accounts[p.id] ?? null : null,
-        /* one the person added (added.mjs), not built in */
-        ...(p.added ? { added: true } : {}),
-      };
-    }),
-    /* the added services left out, and why */
+  const built = OWN.map((p) => {
+    const key = providerKey(p, settings);
+    const invalid = p.id === 'openfilm' && account.connection?.status === 401;
+    /* `envKey`: the environment has one (connected or not), so connecting can use it */
+    const inEnv = envKey(p);
+    return {
+      id: p.id, name: p.name, verbs: p.verbs, models: p.models ?? {}, keysUrl: p.keysUrl, pricingUrl: p.pricingUrl, env: key?.env ?? inEnv?.env ?? p.env, envKey: Boolean(inEnv),
+      /* `keyless`: it connects without a key; connected so, it has no last four */
+      ...(p.keyless ? { keyless: true } : {}), source: invalid ? null : key?.source ?? null, last4: key?.key ? key.key.slice(-4) : null,
+      ...(invalid ? { connectionError: 'This HHAIStudio connection is no longer valid. Connect again.' } : {}),
+      /* connected by signing in (sign-in.mjs), and as whom */
+      signIn: Boolean(p.signIn), account: key?.source === 'file' ? settings.accounts[p.id] ?? null : null,
+      /* one the person added (added.mjs), not built in */
+      ...(p.added ? { added: true } : {}),
+    };
+  });
+  const rest = {
     ...(addedProblems.size ? { addedProblems: [...addedProblems].map(([folder, problem]) => ({ folder, problem })) } : {}),
     signingIn: signInState(),
     ...shownChoices(settings),
@@ -186,6 +212,7 @@ async function state() {
     /* what the person should be told about it, in one sentence */
     librarySearchReason: remoteReason(settings),
   };
+  return { providers: built, ...rest };
 }
 
 /**
@@ -222,6 +249,8 @@ async function state() {
  * @param {{ openBrowser: (url: string) => void }} options
  */
 export async function providersRoute(req, res, parts, { openBrowser }) {
+  /* anything but a read may change what this computer can make (a key, a choice, a custom service, a sign-in) */
+  if (req.method !== 'GET') providerFreshnessStale();
   if (!parts.length && req.method === 'GET') return json(res, 200, await state());
   if (parts[0] === 'custom' && parts.length <= 2) {
     const id = parts[1] ?? null;

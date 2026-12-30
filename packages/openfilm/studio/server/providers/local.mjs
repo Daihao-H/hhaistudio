@@ -271,7 +271,24 @@ export function videoList(models = ALL.video) {
 }
 
 /** The models installed and on, by kind, and the voice engines that can run here. */
+let usableCache = /** @type {Record<string, LocalModel[]> | null} */ (null);
+let usableAt = 0;
+/**
+ * 各 kind 能不能跑＝在库根上 stat/扫目录（网盘库根一次约 300 ms）。`ready()` 每个 kind 问一次，
+ * 设置页的 `shownChoices` 又会把 12 个 kind 各问一次——实测这样叠出 3.7 s。库里的文件只在装/删模型时变，
+ * 所以结果短暂复用；`refresh()` 开头清掉它，装完模型立刻新。
+ */
+const USABLE_TTL_MS = 8000;
 function usable() {
+  const now = Date.now();
+  if (usableCache && now - usableAt < USABLE_TTL_MS) return usableCache;
+  usableCache = computeUsable();
+  usableAt = now;
+  return usableCache;
+}
+
+/** @returns {Record<string, LocalModel[]>} */
+function computeUsable() {
   /** @type {Record<string, LocalModel[]>} */
   const models = Object.fromEntries(Object.entries(ALL).map(([verb, list]) => [verb, (list ?? []).filter((m) => {
     /* an image model is a service: ComfyUI found, and its own weights in place (moss.mjs).
@@ -379,6 +396,8 @@ export default {
   models: usable(),
   ready: () => kinds(usable()).length > 0,
   refresh: async function (options) {
+    /* 库里的文件可能刚变：清掉 usable() 的短缓存，下面这次重新算 */
+    usableCache = null;
     /* the voice engines are asked about every time: they come and go with the computer, not with the library.
        Breeze TTS 2 and IndexTTS 2 are services of their own (breeze.mjs, indextts.mjs), not weights folders, so they are
        added here — the picker offers them, and `/api/providers/use` has to see them in this list or choosing one would be
