@@ -420,12 +420,18 @@ function BloodPanel({ id, data }: { id: string; data: ToolData }) {
     void api.bloodshotFilms().then((found) => { if (alive) setFilms(found.films); }, () => { if (alive) setFilms([]); });
     return () => { alive = false; };
   }, []);
+  /* 只问装着的片：节点里记着的旧模板在没有运行时的机器上是个不存在的 id，问下去只会是一条 404
+     （与检查器 GeneratorSection 同一判据，B3） */
   React.useEffect(() => {
     let alive = true;
     setParams(null);
+    if (!(films ?? []).some((one) => one.id === film)) {
+      setParams([]);
+      return () => { alive = false; };
+    }
     void api.bloodshotParams(film).then((found) => { if (alive) setParams(found.params); }, () => { if (alive) setParams([]); });
     return () => { alive = false; };
-  }, [film]);
+  }, [film, films]);
   /* what the film says unless this node was told otherwise */
   const valueOf = (p: BloodFilmParam) => bloodParamsOf(data.toolOpts)[p.name] ?? (Number.isFinite(p.default) ? p.default : p.value);
   const shownOf = (p: BloodFilmParam) => (p.unit === 'ms' ? `${Math.round(valueOf(p))} ms` : String(Number(valueOf(p).toFixed(3))));
