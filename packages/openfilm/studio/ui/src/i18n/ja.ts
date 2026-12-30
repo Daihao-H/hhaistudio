@@ -2693,6 +2693,7 @@ export const ja: Words = {
     crossfadeControls: 'クロスフェードのコントロール',
     crossfadeControlsOn: 'フェードハンドルとテンションの点を表示（ランプは常に表示）',
     crossfadeControlsOff: 'フェードハンドルとテンションの点を非表示（ランプは表示のまま）',
+    moreTools: 'ツールをもっと見る',
     timeRemapHint: 'Ctrl/⌘+クリックで点を追加 · ドラッグで時間変更 · Deleteで削除',
     timeRemapStatic: '静止画はタイムリマップできません',
     timeRemapDecode: 'メディアソースの準備ができていません',

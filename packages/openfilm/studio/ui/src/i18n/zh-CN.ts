@@ -2971,6 +2971,7 @@ export const zhCN: Words = {
     crossfadeControls: '淡化控件',
     crossfadeControlsOn: '显示淡化手柄与张力圆点；斜坡始终显示',
     crossfadeControlsOff: '隐藏淡化手柄与张力圆点；斜坡仍显示',
+    moreTools: '更多工具',
     timeRemapHint: 'Ctrl/⌘+单击打点 · 拖动改变时间 · Delete 删除',
     timeRemapStatic: '静态图片不支持时间重映射',
     timeRemapDecode: '素材尚未就绪',

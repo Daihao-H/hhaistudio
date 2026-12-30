@@ -2690,6 +2690,7 @@ export const ko: Words = {
     crossfadeControls: '크로스페이드 컨트롤',
     crossfadeControlsOn: '페이드 핸들과 텐션 점 표시(램프는 항상 표시)',
     crossfadeControlsOff: '페이드 핸들과 텐션 점 숨기기(램프는 그대로 표시)',
+    moreTools: '도구 더보기',
     timeRemapHint: 'Ctrl/⌘+클릭으로 점 추가 · 드래그해 시간 변경 · Delete로 삭제',
     timeRemapStatic: '정지 이미지는 시간 재매핑할 수 없습니다',
     timeRemapDecode: '미디어 소스가 준비되지 않았습니다',

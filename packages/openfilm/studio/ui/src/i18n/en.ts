@@ -2966,6 +2966,7 @@ export const en = {
     crossfadeControls: 'Crossfade controls',
     crossfadeControlsOn: 'Show the fade handles and the tension dots; the ramps stay either way',
     crossfadeControlsOff: 'Hide the fade handles and the tension dots; the ramps stay',
+    moreTools: 'More tools',
     timeRemapHint: 'Ctrl/⌘+click to add a point · drag to change timing · Delete to remove',
     timeRemapStatic: 'Still images cannot be time-remapped',
     timeRemapDecode: 'The media source is not ready',

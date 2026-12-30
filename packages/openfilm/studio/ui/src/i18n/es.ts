@@ -2693,6 +2693,7 @@ export const es: Words = {
     crossfadeControls: 'Controles de fundido',
     crossfadeControlsOn: 'Mostrar los tiradores de fundido y los puntos de tensión (las rampas siguen visibles)',
     crossfadeControlsOff: 'Ocultar los tiradores de fundido y los puntos de tensión (las rampas siguen visibles)',
+    moreTools: 'Más herramientas',
     timeRemapHint: 'Ctrl/⌘+clic para añadir · arrastra para cambiar el tiempo · Delete para eliminar',
     timeRemapStatic: 'Las imágenes fijas no admiten remapeo temporal',
     timeRemapDecode: 'La fuente multimedia aún no está lista',
