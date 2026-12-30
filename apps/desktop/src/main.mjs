@@ -251,6 +251,33 @@ function nudgeSurface(view) {
   }, NUDGE_AT[done]).unref?.();
 }
 
+/**
+ * 窗口等首帧画好再露出来，而不是先露一个空白底色的窗口。
+ *
+ * 2026-12-30 实测（dev，冷启动）：4.1 s 时钟窗口出现，前 0.8 s 是纯底色（均值 20、方差 5.2），4.87 s 才闪出
+ * 「我的项目」。装机版 Studio 起步更慢，这一截更长 —— 就是人说的「打开软件要反应一会」。原来 `start()` 里一
+ * `win.show()` 就露了，页面要等 Studio 服务器起来、`openTabs()`、`loadURL`、`did-finish-load` 之后才挂上视图。
+ *
+ * 所以窗口改由首页 `present()` 来露：先让隐藏的视图把首帧画进合成面（隐藏页也能画，`capturePage` 带
+ * `stayHidden`），再 `show()`。顺带把「装好却整窗黑、点一下才出画面」的那种合成面没上帧也挡在露出之前 ——
+ * 窗口亮起时 DWM 拿到的已经是一帧画好的内容。画不出来也照样露（`paintPage` 自带超时 + 这里的兜底），
+ * 绝不把窗口一直藏着。
+ */
+let windowRevealed = false;
+function revealWindowOnce(view) {
+  if (windowRevealed || !win || quitting) return;
+  windowRevealed = true;
+  const show = () => {
+    if (!win || win.isDestroyed() || quitting || win.isVisible()) return;
+    win.show();
+    win.focus?.();
+  };
+  if (!view || !view.webContents || view.webContents.isDestroyed()) { show(); return; }
+  void paintPage(view.webContents, { paintTimeoutMs: 400 }).catch(() => {}).then(show);
+  /* 隐藏的视图偶发问不到帧（节流）：1.2 s 后无论如何露出来 */
+  setTimeout(show, 1_200).unref?.();
+}
+
 let frameResize = null;
 
 function saveState() {
@@ -737,6 +764,8 @@ function presentation() {
       if (!win) return;
       revealPage(win.contentView, v, views.values());
       if (!windows) v.webContents.setBackgroundThrottling(true);
+      /* 首帧画进合成面之后才把窗口露出来（见 revealWindowOnce）：露出来时已经是一屏内容，不是一个空白底色 */
+      revealWindowOnce(v);
       /* 3 处「装好却整窗黑」都出在这里：视图挂上去了、页里已经画好了（CDP 截得到「我的项目」），可窗口的合成面一直
          不显示，动一下窗口尺寸才出来（1.1.29 装机实测：最大化与非最大化启动各 3 次全黑，点一次「还原」立刻正常）。
          全量重画一次把首帧推上去；下一帧才做，免得盖住页自己的首次布局。 */
@@ -2845,7 +2874,16 @@ async function start() {
   }
   showMenu();
 
-  win.show();
+  /* 窗口不在这里直接 show：等首页画出第一帧再露（present() → revealWindowOnce）。Studio 起不来、页面一直
+     没装上也照样要露出窗口 —— 那条兜底在 revealWindowOnce 里，这里只兜「一个页面都没 present」这一种。 */
+  if (windows) {
+    const longStop = setTimeout(() => {
+      if (win && !win.isDestroyed() && !win.isVisible()) { windowRevealed = true; win.show(); }
+    }, 12_000);
+    longStop.unref?.();
+  } else {
+    win.show();
+  }
   /* 随包带的字体在窗口显示之后装：首次装 200 MB 级的复制在 SSD 上几秒，别让它挡在窗口出来之前。
      装不上不拦启动（最坏是按系统原有字体用），耗时与结果都进 studio.log；下一次启动字体就是齐的。 */
   {
