@@ -36,6 +36,7 @@
     "./look": "./src/look.mjs",
     "./render": "./src/render.mjs",
     "./problems": "./src/problems.mjs",
+    "./motion-ref": "./src/motion-ref.mjs",
     "./spotlight-page": "./src/spotlight-page.mjs",
     "./screencast-overlay": "./src/screencast-overlay.mjs",
     "./prompt-optimizer": "./src/prompt-optimizer.mjs",

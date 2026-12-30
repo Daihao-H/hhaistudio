@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { motionPath, maxMotions } from './hgc-sequence.mjs';
 
 /** Shared clip-source matcher (same module the UI imports). */
-export { motionIdOf } from '../../../packages/openfilm/src/motion-ref.mjs';
+export { motionIdOf } from 'hhai-studio/motion-ref';
 
 /** A motion project never grows past the `.hgc` snapshot budget, so saving can always keep it inside Project.hgc. */
 export const motionLimit = 30 * 1024 * 1024;

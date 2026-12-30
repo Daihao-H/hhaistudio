@@ -3,7 +3,7 @@ import {constants} from 'node:fs';
 import {open,opendir,lstat,mkdir,copyFile} from 'node:fs/promises';
 import {dirname,join,extname,relative,sep} from 'node:path';
 import {recoverMedia} from './hgc-sequence.mjs';
-import {motionIdOf} from '../../../packages/openfilm/src/motion-ref.mjs';
+import {motionIdOf} from 'hhai-studio/motion-ref';
 
 export async function fingerprint(path) {
   const file=await open(path,'r');
