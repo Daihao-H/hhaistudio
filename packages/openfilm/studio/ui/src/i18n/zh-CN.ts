@@ -2991,6 +2991,7 @@ export const zhCN: Words = {
       sourceEnd: '素材到头了',
     },
     trackLocked: '轨道已锁定',
+    gainDot: '上下拖动改这个声音片段自己的电平',
     placePreview: {
       insert: '插入',
       overwrite: '覆盖',

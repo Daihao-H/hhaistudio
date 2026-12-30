@@ -2986,6 +2986,7 @@ export const en = {
       sourceEnd: 'End of the media',
     },
     trackLocked: 'Track locked',
+    gainDot: "Drag up or down to change this sound's own level",
     placePreview: {
       insert: 'Insert',
       overwrite: 'Overwrite',

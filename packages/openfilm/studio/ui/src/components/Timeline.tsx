@@ -5494,7 +5494,7 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                 {/* the gain dot: a sound clip's own whole-clip level, always there (unlike the fade dots), dragged up
                     and down; the automation curve, if one is loaded, moves with it instead of being overwritten */}
                 {pureSound && block.clipId && !block.cue && !track.locked && !floating && width > 12 && mode === 'select' ? (
-                  <span role="presentation" data-clip-gain-dot="" title={t('timeline.gain.dot')}
+                  <span role="presentation" data-clip-gain-dot="" title={t('timeline.gainDot')}
                     className="absolute bottom-[2px] left-1/2 z-[6] h-[9px] w-[9px] -translate-x-1/2 cursor-ns-resize rounded-full border border-white/70 bg-black/60 shadow-[0_0_2px_rgba(0,0,0,.6)] transition-transform hover:scale-125"
                     onPointerDown={(e) => startGainDot(e, block)} />
                 ) : null}
