@@ -36,7 +36,7 @@ const poster = async (id) => {
 test('a picture from this computer becomes the card, even of an empty film; taken off, the film\'s poster again', async () => {
   const project = await make('Uploaded');
   writeFileSync(join(project.path, 'film.html'), filmHtml({ tracks: [{ clips: [] }] }));
-  assert.equal((await poster(project.id)).status, 404, 'an empty film has no poster');
+  assert.equal((await poster(project.id)).status, 204, 'an empty film has no poster: no content');
   assert.equal((await listed(project.id)).cover, undefined);
 
   const set = await (await api(`/api/projects/${project.id}/cover`, { method: 'PUT', raw: PNG })).json();
@@ -49,7 +49,7 @@ test('a picture from this computer becomes the card, even of an empty film; take
   assert.deepEqual(readdirSync(join(project.path, '.film')).filter((n) => n.startsWith('cover')), ['cover.png'], 'one copy, in .film');
 
   assert.deepEqual(await (await api(`/api/projects/${project.id}/cover`, { method: 'DELETE' })).json(), { cover: null });
-  assert.equal((await poster(project.id)).status, 404, 'the film\'s own poster again');
+  assert.equal((await poster(project.id)).status, 204, 'the film\'s own poster again: none, the film is empty');
   assert.equal((await listed(project.id)).cover, undefined);
 });
 

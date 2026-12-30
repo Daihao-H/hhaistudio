@@ -90,7 +90,7 @@ test('a card (warm=0) reads a poster drawn already and draws nothing; the editor
   writeFileSync(join(project.path, 'p.html'), '<!doctype html><body style="background:#0a0"><script>window.film = { duration: 2, frame() {} };</script></body>');
   writeFileSync(join(project.path, 'film.html'), filmHtml({ tracks: [{ clips: [{ src: 'p.html' }] }] }));
   const cold = await api(`/api/projects/${project.id}/poster?warm=0`);
-  assert.equal(cold.status, 404, 'nothing drawn yet: the card is not held');
+  assert.equal(cold.status, 202, 'nothing drawn yet: the card is not held, and the console sees no 404');
   assert.equal((await cold.json()).code, 'not-drawn');
   assert.equal(existsSync(join(project.path, '.film', 'cache', 'film-poster.jpg')), false, 'the card drew nothing');
   const drawn = await firstPosterOf(project.id);
@@ -99,10 +99,10 @@ test('a card (warm=0) reads a poster drawn already and draws nothing; the editor
   assert.equal(warmed.status, 200, 'the card reads the poster drawn meanwhile');
 });
 
-test('a film that has nothing in it has no poster', async () => {
+test('a film that has nothing in it has no poster: no content, not an error', async () => {
   const { project } = await (await api('/api/projects', { method: 'POST', body: { path: join(scratch, 'Empty') } })).json();
   writeFileSync(join(project.path, 'film.html'), filmHtml({ tracks: [{ clips: [] }] }));
-  assert.equal((await api(`/api/projects/${project.id}/poster`)).status, 404);
+  assert.equal((await api(`/api/projects/${project.id}/poster`)).status, 204);
 });
 
 test('a page\'s thumbnail follows the files the page loads: a stylesheet it shares changed, it is drawn again', async () => {

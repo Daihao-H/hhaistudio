@@ -1601,17 +1601,27 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
         res.writeHead(200, { 'content-type': cover.type, 'cache-control': 'private, max-age=60', 'content-length': picture.length });
         return res.end(picture);
       }
-      /* a film with nothing in it yet has no picture to show (its card shows its own face, not a black frame) */
+      /* a film with nothing in it yet has no picture to show, and never will while it stays empty: 204 (no content)
+         rather than 404 — the card shows its own face, and a browser writes a red "Failed to load resource" into the
+         console for every 404 an `<img>` or a fetch gets, one per card on each load of the list (42 here) */
       const { doc } = await readProjectFilm(project.path);
-      if (!doc?.tracks.some((t) => t.clips.length)) throw new HttpError(404, 'the film is empty');
+      if (!doc?.tracks.some((t) => t.clips.length)) {
+        res.writeHead(204, { 'cache-control': 'private, max-age=600' });
+        return res.end();
+      }
       /* a card (`warm=0`) reads a poster drawn already and draws nothing: the list asks for every project at once,
          and drawing a film holds the editor's own requests behind it */
       const jpeg = await filmPoster(project.path, pages.folderUrl(project), { draw: url.searchParams.get('warm') !== '0' }).catch((e) => {
         throw new HttpError(e instanceof PageFrameError ? 404 : 422, String(e?.message ?? e));
       });
       if (!jpeg) {
-        /* a card: nothing drawn yet and nothing being drawn here; the film's first poster comes after it is opened */
-        if (url.searchParams.get('warm') === '0') throw new HttpError(404, 'the film\'s poster has not been drawn yet', { code: 'not-drawn' });
+        /* a card: nothing drawn yet and nothing being drawn here; the film's first poster comes after it is opened.
+           202 (accepted, not here yet) rather than 404: the card does ask again, and a 404 would put a red line in the
+           console for every project the list shows before it was ever opened */
+        if (url.searchParams.get('warm') === '0') {
+          res.writeHead(202, { 'cache-control': 'no-store', 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'the film\'s poster has not been drawn yet', code: 'not-drawn' }));
+        }
         /* its first one is still being drawn: the card asks again in a while, rather than hold a connection meanwhile */
         res.writeHead(503, { 'retry-after': '5', 'cache-control': 'no-store', 'content-type': 'application/json' });
         return res.end(JSON.stringify({ error: 'the film\'s poster is being drawn; ask again in a few seconds', code: 'drawing' }));

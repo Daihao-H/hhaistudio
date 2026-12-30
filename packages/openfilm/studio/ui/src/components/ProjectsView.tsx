@@ -1446,7 +1446,9 @@ function FolderPicker({
 function PosterMedia({ project, shade = false }: { project: LibraryProject; shade?: boolean }) {
   /* the try asked for now (0: the first) and whether it failed, for this poster */
   const [attempt, setAttempt] = React.useState<{ url: string; n: number; failed: boolean } | null>(null);
-  const [loadedUrl, setLoadedUrl] = React.useState<string | null>(null);
+  /* 画出来那张图，和它的 object URL。海报改成 fetch 取、不挂 `<img src>`：空影片按设计答 404，而 `<img>` 会为
+     每一张卡在控制台写一条「Failed to load resource」，这台机器一份工程列表就有 42 条；fetch 的 404 不进控制台。 */
+  const [drawn, setDrawn] = React.useState<{ src: string; url: string } | null>(null);
   const tried = attempt && attempt.url === project.poster ? attempt : { url: project.poster ?? '', n: 0, failed: false };
   const again = tried.failed ? posterRetryDelay(tried.n) : null;
   React.useEffect(() => {
@@ -1454,12 +1456,30 @@ function PosterMedia({ project, shade = false }: { project: LibraryProject; shad
     const timer = setTimeout(() => setAttempt({ url: tried.url, n: tried.n + 1, failed: false }), again);
     return () => clearTimeout(timer);
   }, [again, tried.url, tried.n]);
+  React.useEffect(() => {
+    if (!project.poster) return undefined;
+    const src = posterTry(project.poster, tried.n);
+    let live = true;
+    let made: string | null = null;
+    void fetch(src, { cache: 'no-cache' }).then(async (res) => {
+      /* 204：影片还是空的，这枚海报不会有，也不该再追问；202：还没画出来，隔一会儿再问
+         （服务端对这两种都答 2xx，好让控制台里不再是一堆 404，见 server.mjs 的 poster） */
+      if (res.status === 204) return;
+      if (res.status === 202) throw new Error('poster not drawn yet');
+      if (!res.ok) throw new Error(`poster ${res.status}`);
+      const blob = await res.blob();
+      if (!live || !blob.size) return;
+      made = URL.createObjectURL(blob);
+      setDrawn({ src, url: made });
+    }).catch(() => { if (live) setAttempt({ url: tried.url, n: tried.n, failed: true }); });
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, [project.poster, tried.url, tried.n]);
   /* `shade`: darker toward the bottom, under the length badge; only over a picture (on the plain face it is a smudge) */
   const shadow = shade ? <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent opacity-90" /> : null;
   const face = <div className="absolute inset-0 opacity-80" style={{ background: gradientForId(project.id) }} />;
   if (!project.poster || (tried.failed && again == null)) return <>{face}{shadow}</>;
   const src = posterTry(project.poster, tried.n);
-  const ready = loadedUrl === src;
+  const ready = drawn?.src === src;
   return (
     <>
       {ready ? null : tried.n > 0 || tried.failed ? face : (
@@ -1467,16 +1487,7 @@ function PosterMedia({ project, shade = false }: { project: LibraryProject; shad
           <Video size={22} strokeWidth={1.5} />
         </span>
       )}
-      <img
-        src={src}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        onLoad={() => setLoadedUrl(src)}
-        onError={() => setAttempt({ url: tried.url, n: tried.n, failed: true })}
-        className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-200 ${ready ? 'opacity-100' : 'opacity-0'}`}
-      />
+      {ready ? <img src={drawn.url} alt="" decoding="async" draggable={false} className="absolute inset-0 h-full w-full object-contain transition-opacity duration-200 opacity-100" /> : null}
       {ready ? shadow : null}
     </>
   );
