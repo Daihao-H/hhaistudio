@@ -3587,6 +3587,7 @@ export const es: Words = {
       retry: 'Reintentar',
       /* sus pesos se buscan en este ordenador: no hay nada que descargar */
       noWeights: 'No se encontraron los pesos en este ordenador',
+      ownWeights: 'Pesos en este ordenador · se añaden o quitan en la carpeta de modelos',
       on: 'Activado',
       off: 'Desactivado',
       turnedOff: 'Este modelo está descargado pero desactivado. Actívalo primero y vuelve a elegirlo.',

@@ -37,7 +37,7 @@ import { FILM_FILE } from '../../src/film-doc.mjs';
 import { HttpError, json, readJson } from './http.mjs';
 import { GetError, VERBS, runGet } from './get.mjs';
 import { modelBuiltIn, modelBytesHere, modelEntries, modelEntry, modelFailed, modelFetching, modelOn, modelReady, removeModel, setModelOn } from '../../src/local-models.mjs';
-import { defaultModelRoot, externalModels } from '../../src/local-weights.mjs';
+import { defaultModelRoot, externalModels, familyWeights } from '../../src/local-weights.mjs';
 import { discoverLibrary, familyKind, modelPathOf, modelProblem, scanId, scanModels as scanRegistry, scanRef } from '../../src/model-registry.mjs';
 import { findLibraryRoots, libraryFileIn, looksLikeLibrary, looksLikePromptAssets, pickLibraryRoot, rebaseToRoot, wireLibrary } from './library-wiring.mjs';
 import { mirrorPromptAssets, setPromptHome } from '../../src/prompt-optimizer.mjs';
@@ -177,7 +177,40 @@ function aceMusicEntry() {
   };
 }
 
-/** Every model, as Settings shows it: the library's, then the services of their own (ACE Music V1 Flash). */
+/**
+ * 音效与音乐里「引擎自己认文件」的两个家族（audio.cpp 跑的是盘上的 .gguf，不是资料库里的一份下载）：
+ * stable-audio（音效）、ACE-Step（音乐）。
+ *
+ * 它们从不进 local-models.json，externalModels 也不认领库根（v04 起那份清单归各 kind 的扫描），所以清单里过去
+ * 一行都没有；而 providers/local.mjs 的 usable() 早就按 familyWeights 判它们「能跑」。同一个事实两个答案：音效
+ * 面板按清单判 absent，把「生成」按死，还写着「权重不在这台电脑上」。这里补上：判据与 usable() 完全相同
+ * （familyWeights），盘上有就列，装没装只由这一处回答。
+ *
+ * `external`：没有可下载的，也没有可删的 —— 权重就是这个人的文件，增删在模型目录里做，不在设置里。
+ */
+const FAMILY_AUDIO_IDS = ['stable-audio-3-small-sfx', 'ace-step-1.5-turbo'];
+
+/** @param {Set<string>} known 清单里已有的 id（下载来的那条优先，不重复列） */
+function familyAudioEntries(known) {
+  return FAMILY_AUDIO_IDS.flatMap((id) => {
+    const about = ABOUT[id];
+    if (!about || known.has(id)) return [];
+    const weight = familyWeights(familyOf(id));
+    if (!weight) return [];
+    return [{
+      id,
+      ...about,
+      bytes: weight.bytes,
+      installed: true,
+      on: true,
+      builtIn: false,
+      external: true,
+      engine: 'audio.cpp',
+    }];
+  });
+}
+
+/** Every model, as Settings shows it: the library's, the weight families the audio engine runs, then the services of their own (ACE Music V1 Flash). */
 export function localModels() {
   const library = modelEntries().filter((m) => ABOUT[m.id]).map((m) => {
     const ready = modelReady(m);
@@ -194,7 +227,7 @@ export function localModels() {
       ...(!ready && !coming && modelFailed(m) ? { failed: true } : {}),
     };
   });
-  return [...library, aceMusicEntry()];
+  return [...library, ...familyAudioEntries(new Set(library.map((m) => m.id))), aceMusicEntry()];
 }
 
 /** 每个本地模型的许可事实（D-16「模型与许可」页）：名称、作者、来源与协议，不取决于是否已安装。 */

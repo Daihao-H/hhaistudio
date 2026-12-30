@@ -4046,6 +4046,7 @@ export const zhCN: Words = {
       retry: '重试',
       /* 权重由本机自己找：没有可下载的东西 */
       noWeights: '本机没找到权重',
+      ownWeights: '这台电脑上的权重 · 在模型目录里增删',
       on: '已启用',
       off: '已停用',
       turnedOff: '这个模型已经下载了，但没有启用。先启用它，再选它。',

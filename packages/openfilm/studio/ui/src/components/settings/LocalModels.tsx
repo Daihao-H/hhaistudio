@@ -1334,10 +1334,12 @@ function ModelPage({ model, hook, onBack }: { model: LocalModel; hook: LocalMode
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2 pt-1">
-          {model.installed ? <SettingsSwitch checked={model.on} onChange={(on) => void hook.turn(model.id, on)} label={t('settings.local.enabled')} />
-            : model.installing ? null
-              : model.external ? <span className="text-[13px] text-[var(--text-faint)]">{t('settings.local.noWeights')}</span>
-                : <SettingsButton variant="primary" onClick={() => void hook.install(model.id)}>{t(model.failed ? 'settings.local.retry' : 'settings.local.installSize').replace('{size}', sizeText(model.bytes))}</SettingsButton>}
+          {/* 自己放在盘上的权重（音效的 stable-audio、音乐的 ACE-Step）：开关与卸载都无处可写，如实说清楚 */}
+          {model.installed && model.external ? <span className="text-[13px] text-[var(--text-faint)]">{t('settings.local.ownWeights')}</span>
+            : model.installed ? <SettingsSwitch checked={model.on} onChange={(on) => void hook.turn(model.id, on)} label={t('settings.local.enabled')} />
+              : model.installing ? null
+                : model.external ? <span className="text-[13px] text-[var(--text-faint)]">{t('settings.local.noWeights')}</span>
+                  : <SettingsButton variant="primary" onClick={() => void hook.install(model.id)}>{t(model.failed ? 'settings.local.retry' : 'settings.local.installSize').replace('{size}', sizeText(model.bytes))}</SettingsButton>}
         </div>
       </div>
       {model.installing ? (
@@ -1357,9 +1359,10 @@ function ModelPage({ model, hook, onBack }: { model: LocalModel; hook: LocalMode
       </div>
       {model.installed ? (
         <div className="mt-5 flex items-center justify-between gap-3">
-          {model.builtIn ? <p className="text-[13px] text-[var(--text-faint)]">{t('settings.local.builtIn')}</p> : (
-            <SettingsButton variant="quiet" className="-ml-3.5 !text-[var(--err)]" onClick={() => void hook.remove(model.id)}>{t('settings.local.remove')}</SettingsButton>
-          )}
+          {model.builtIn ? <p className="text-[13px] text-[var(--text-faint)]">{t('settings.local.builtIn')}</p>
+            : model.external ? <p className="text-[13px] text-[var(--text-faint)]">{t('settings.local.ownWeights')}</p> : (
+              <SettingsButton variant="quiet" className="-ml-3.5 !text-[var(--err)]" onClick={() => void hook.remove(model.id)}>{t('settings.local.remove')}</SettingsButton>
+            )}
         </div>
       ) : null}
       {hook.problem ? <p className={settingsError}>{hook.problem}</p> : null}

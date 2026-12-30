@@ -4040,6 +4040,7 @@ export const en = {
       retry: 'Try again',
       /* its weights are looked for on this computer: there is nothing to download */
       noWeights: 'Weights not found on this computer',
+      ownWeights: 'Weights on this computer · add or remove them in the model folder',
       on: 'On',
       off: 'Off',
       turnedOff: 'This model is downloaded but not turned on. Turn it on first, then choose it again.',
