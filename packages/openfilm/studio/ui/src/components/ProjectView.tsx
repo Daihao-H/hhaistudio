@@ -7335,7 +7335,7 @@ function ProjectEditor({ projectId, onProject, onLeave }: {
               </Tooltip>
               {/* the edit's own: its panes, its versions, its export (the canvas has its own bars) */}
               <ProjectLayoutMenu className={TOP_BTN}
-                onlyCanvas
+                onlyCanvas={workspaceLayout.page === 'canvas'}
                 value={workspaceLayout} onChange={applyWorkspace} onReset={resetWorkspace} onSelectPage={showPage} onApplyPreset={applyPreset}
                 hasChat={Boolean(hostPanel)} viewport={workspaceViewport} timelineFitHeight={fitTimelineHeight.current} inspectorIdle={inspectorIdle} onEdit={beginLayoutEdit} layoutEditing={Boolean(layoutDraft.draft)} storageFailed={workspaceStorageFailed} />
               {canvasOpen ? null : (<>
