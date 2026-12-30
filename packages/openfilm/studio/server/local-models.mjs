@@ -43,7 +43,7 @@ import { findLibraryRoots, libraryFileIn, looksLikeLibrary, looksLikePromptAsset
 import { mirrorPromptAssets, setPromptHome } from '../../src/prompt-optimizer.mjs';
 import { familyOf, forgetScans } from './sfx-weights.mjs';
 import { readPrefs, writePrefs } from './prefs.mjs';
-import { localModelsChanged } from './providers/index.mjs';
+import { localModelsChanged, lastLocalReadyScanAt } from './providers/index.mjs';
 import { releaseAllIdle } from './gpu-lease.mjs';
 import { globalResourceBroker } from '../../src/resource-broker.mjs';
 import { landing } from './providers/common.mjs';
@@ -1133,6 +1133,7 @@ function sameScan(a, b) {
 /**
  * API-040 的全量。选中的模型文件已不在 → 写回 null 并带 selectedLost（重启回落提示的触发源）。
  * @param {string} [kind] 按 kind 取该类自己的目录/模型；省略则取旧的全局那份
+ * @param {{ fresh?: boolean }} [opts] fresh＝这一读要不要丢掉缓存重扫（设置页「重新扫描」）
  * @returns {Promise<Record<string, unknown>>}
  */
 async function foldersState(kind, opts = {}) {
@@ -1285,6 +1286,8 @@ async function foldersRoute(req, res, parts, kind) {
   if (!parts.length && req.method === 'GET') {
     const fresh = new URL(req.url ?? '', 'http://studio').searchParams.get('fresh') === '1';
     if (fresh) forgetScans();
+    /* ?fresh=1 就是设置页那个「重新扫描」：这是允许真扫库根的时机，扫完写新快照 */
+    if (fresh) await localModelsChanged({ force: true });
     return json(res, 200, await foldersState(kind, { fresh }));
   }
 
@@ -1315,6 +1318,8 @@ async function foldersRoute(req, res, parts, kind) {
     const cancel = () => abort.abort();
     res.once('close', cancel);
     const body = await discoverAndWireLibrary(root, { auto: wantsAuto, searched, signal: abort.signal }).finally(() => res.off('close', cancel));
+    /* 手动扫描/添加库根：这是允许重扫库根的时机，扫完立刻写新快照 */
+    await localModelsChanged({ force: true });
     return json(res, 200, body);
   }
 
@@ -1336,6 +1341,8 @@ async function foldersRoute(req, res, parts, kind) {
     const one = resolve(path);
     if (looksLikeLibrary(one)) {
       const body = await discoverAndWireLibrary(one);
+      /* 手动添加整个模型库：允许重扫一次，并写新快照 */
+      await localModelsChanged({ force: true });
       return json(res, 200, { ...(await foldersState(kind)), libraryScan: body });
     }
     const prefs = readPrefs();
@@ -1385,7 +1392,8 @@ async function foldersRoute(req, res, parts, kind) {
     const hit = id === null ? null : models.find((m) => m.id === id) ?? models.find((m) => sameScan(m.id, id));
     if (id !== null && !hit) throw new HttpError(404, 'no such model');
     writeKindPrefs(kind, { selected: hit ? hit.id : null }, prefs);
-    await localModelsChanged();
+    /* 换了这个 kind 用哪个文件夹模型：重扫一次库根（手动口径下这是必要的一次） */
+    await localModelsChanged({ force: true });
     return json(res, 200, await foldersState(kind));
   }
 
@@ -1401,8 +1409,10 @@ export async function localModelsRoute(req, res, parts) {
     /* Capture readiness first: a download can finish while provider settings are read. Never report a model as
        installed before the provider refresh below has had a chance to select it for its kind. */
     const models = localModels();
-    /* one that finished coming since: its kind may go to it now */
-    await localModelsChanged();
+    /* 手动口径（2026-12-30）：平时**不扫库根**，只有"上次扫描之后又有下载落盘"才补扫一次 */
+    const scanAt = lastLocalReadyScanAt();
+    const justCame = [...finished.values()].some((one) => /** @type {{ at?: number }} */ (one).at && /** @type {{ at: number }} */ (one).at > scanAt);
+    await localModelsChanged({ force: justCame });
     return json(res, 200, { models });
   }
   /* the voice engines on this computer: they are not the library's models, and they come and go with it. `indextts2`
@@ -1466,6 +1476,7 @@ export async function localModelsRoute(req, res, parts) {
     removeModel(m);
   } else throw new HttpError(404, 'no such thing');
   const models = localModels();
-  await localModelsChanged();
+  /* 装好的模型开关、卸载、下载落盘：重扫一次库根，新清单立刻可见 */
+  await localModelsChanged({ force: true });
   return json(res, 200, { models });
 }

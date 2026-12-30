@@ -129,8 +129,13 @@ export const providerSettings = () => readSettings();
  * After a Local model came, went or was turned on or off: a kind it alone can make now goes to it, and a kind it can
  * no longer make goes to what else makes it (the header's rule). Written only when that changes something.
  */
-export async function localModelsChanged() {
-  await local.refresh?.();
+/**
+ * 装/删模型、换模型目录、下载落盘之后调它：重扫库根（`force`）并重算各 kind 落到哪个服务。
+ * 只读页面（设置页、模型清单）不要调 force —— 平时读快照，不扫目录（用户口径 2026-12-30）。
+ * @param {{ force?: boolean }} [options]
+ */
+export async function localModelsChanged(options = {}) {
+  await local.refresh?.({ force: Boolean(options.force) });
   providerFreshnessStale();
   const settings = await readSettings();
   const before = JSON.stringify(settings.use);
@@ -140,6 +145,9 @@ export async function localModelsChanged() {
   fill(next);
   if (JSON.stringify(next.use) !== before) await changeSettings((s) => { s.use = next.use; });
 }
+
+/** 上次真扫库根的时刻（ms）；0＝还没扫过。给"下载刚落盘要不要重扫"这类判断用。 */
+export const lastLocalReadyScanAt = () => local.lastReadyScanAt?.() ?? 0;
 
 /**
  * Who serves `verb`: `via` (a provider id from `--via`), else the person's choice while it can. null:

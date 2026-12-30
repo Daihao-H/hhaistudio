@@ -11,7 +11,7 @@
  * refreshed.
  */
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, extname, isAbsolute, join } from 'node:path';
@@ -24,6 +24,7 @@ import { ffmpeg } from '../../../src/shared.mjs';
 import { familyOf } from '../sfx-weights.mjs';
 import { modelPathOf } from '../../../src/model-registry.mjs';
 import { readPrefs } from '../prefs.mjs';
+import { studioHome } from '../studio-home.mjs';
 import { LocalError } from '../../../src/local-errors.mjs';
 import { beginCutout, endCutout, reportCutout } from '../../../src/cutout-progress.mjs';
 import { beginTask, endTask, reportTask } from '../../../src/task-progress.mjs';
@@ -237,6 +238,9 @@ export function ideogramStepsFor(quality, explicit = undefined, env = process.en
 
 /** The engines that speak and clone voices on this computer, as they were found last time (refresh() asks again). */
 let voices = /** @type {{ id: string, name: string, kinds: string[], available: boolean }[]} */ ([]);
+/** 上次探测语音服务的时刻；60 s 内不重探（见 refresh）。 */
+let voicesAt = 0;
+const VOICES_TTL_MS = 60_000;
 /**
  * The weight file a `scan:` id names, or null: the shared registry (`src/model-registry.mjs`) resolves the id's
  * `{ root, relPath }` inside its root and refuses anything that climbs out, so this module needs no path logic of its
@@ -270,22 +274,60 @@ export function videoList(models = ALL.video) {
   });
 }
 
+/**
+ * 本机可用的模型清单（快照文件 `~/.hhai-studio/local-ready.json`）。
+ *
+ * 用户口径（2026-12-30）：**删掉"每次询问都去模型库根目录扫一遍"**，改成手动——库根只在
+ * ①设置里点「重新扫描 / 手动添加模型目录」②装/删模型之后 ③显式 `force` 这三种情况下真扫一遍，
+ * 平时回复设置页与素材面板就读这份快照，一次文件读、零次 stat/目录遍历（网盘库根一次约 300 ms）。
+ * 快照没有（全新机器、或旧版升级上来）时退回真扫一次并写盘，之后就走快照。
+ */
+const readySnapshotPath = () => join(studioHome(), 'local-ready.json');
+/** @returns {Record<string, LocalModel[]> | null} */
+function readReadySnapshot() {
+  try {
+    const held = /** @type {{ models?: unknown }} */ (JSON.parse(readFileSync(readySnapshotPath(), 'utf8')));
+    const models = held?.models;
+    return models && typeof models === 'object' && !Array.isArray(models) ? /** @type {Record<string, LocalModel[]>} */ (models) : null;
+  } catch { return null; }
+}
+/** @param {Record<string, LocalModel[]>} models */
+function writeReadySnapshot(models) {
+  try {
+    mkdirSync(studioHome(), { recursive: true });
+    writeFileSync(readySnapshotPath(), JSON.stringify({ at: new Date().toISOString(), models }));
+  } catch { /* 写不进就让下次再扫一遍，不影响这次的结果 */ }
+}
+let readySnapshot = readReadySnapshot();
+
 /** The models installed and on, by kind, and the voice engines that can run here. */
 let usableCache = /** @type {Record<string, LocalModel[]> | null} */ (null);
 let usableAt = 0;
-/**
- * 各 kind 能不能跑＝在库根上 stat/扫目录（网盘库根一次约 300 ms）。`ready()` 每个 kind 问一次，
- * 设置页的 `shownChoices` 又会把 12 个 kind 各问一次——实测这样叠出 3.7 s。库里的文件只在装/删模型时变，
- * 所以结果短暂复用；`refresh()` 开头清掉它，装完模型立刻新。
- */
+/** 内存里再压一层 8 s：同一批请求（设置页 12 个 kind、面板几处同时问）只取一次快照。 */
 const USABLE_TTL_MS = 8000;
 function usable() {
   const now = Date.now();
   if (usableCache && now - usableAt < USABLE_TTL_MS) return usableCache;
+  /* 有快照就只读快照：不 stat、不遍历目录（这条路径每次 providers 状态、每个面板都要走） */
+  if (readySnapshot) { usableCache = readySnapshot; usableAt = now; return usableCache; }
   usableCache = computeUsable();
   usableAt = now;
   return usableCache;
 }
+
+/** 真扫一遍库根（stat/遍历），把结果写成新快照。只在扫描/装删/force 时调用。 */
+let scannedAt = 0;
+function scanUsable() {
+  const fresh = computeUsable();
+  readySnapshot = fresh;
+  writeReadySnapshot(fresh);
+  usableCache = fresh;
+  usableAt = Date.now();
+  scannedAt = usableAt;
+  return fresh;
+}
+/** 上次真扫库根的时刻（ms）；0＝还没扫过。下载完成时用它判断"这次要不要重扫"。 */
+export const lastReadyScanAt = () => scannedAt;
 
 /** @returns {Record<string, LocalModel[]>} */
 function computeUsable() {
@@ -395,8 +437,10 @@ export default {
   verbs: kinds(usable()),
   models: usable(),
   ready: () => kinds(usable()).length > 0,
+  /* 上次真扫库根的时刻：下载落盘后用它判断"要不要补扫一次" */
+  lastReadyScanAt: () => scannedAt,
   refresh: async function (options) {
-    /* 库里的文件可能刚变：清掉 usable() 的短缓存，下面这次重新算 */
+    /* 库里的文件可能刚变：清掉 usable() 的短缓存，下面按需重算 */
     usableCache = null;
     /* the voice engines are asked about every time: they come and go with the computer, not with the library.
        Breeze TTS 2 and IndexTTS 2 are services of their own (breeze.mjs, indextts.mjs), not weights folders, so they are
@@ -405,7 +449,10 @@ export default {
        非语音类任务（音乐/音效/生图/视频等）开工前不需要重扫语音服务：跳过 voiceModels() 的 HTTP/端口探测（约 1–2 s），
        保留上次 voices 快照；音乐/音效模型清单 usable() 仍每次新鲜计算。语音面板或设置页不带 kind 调用时照旧全扫。 */
     const nonVoiceJob = !options?.force && ['music', 'sfx', 'image', 'video', 'asr', 'cutout'].includes(String(options?.kind ?? ''));
-    if (!nonVoiceJob) {
+    /* 语音服务（Breeze / IndexTTS）的端口探测约 1 s，同样不该每 8 s 重来一次：
+       60 s 内复用上一次的探测结果，`force`（装/删模型、手动扫描、点语音面板的刷新）时才重探。 */
+    const voicesStale = Boolean(options?.force) || !voices.length || Date.now() - voicesAt > VOICES_TTL_MS;
+    if (!nonVoiceJob && voicesStale) {
       const breeze = breezeEngine();
       const indextts = indexttsEngine();
       voices = [
@@ -413,8 +460,11 @@ export default {
         ...(breeze.available ? [breeze] : []),
         ...(indextts.available ? [indextts] : []),
       ];
+      voicesAt = Date.now();
     }
-    this.models = usable();
+    /* 手动口径：只有显式要扫（force / rescan）或还没有快照时才真扫库根；平时返回快照，零磁盘枚举。 */
+    const rescan = Boolean(options?.force) || Boolean(options?.rescan) || !readySnapshot;
+    this.models = rescan ? scanUsable() : usable();
     this.verbs = kinds(this.models);
   },
   async run(verb, args, ctx) {

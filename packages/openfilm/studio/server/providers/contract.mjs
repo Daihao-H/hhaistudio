@@ -120,9 +120,10 @@
  *   models?: Partial<Record<Verb, { id: string, name: string, spec?: ModelSpec }[]>>,
  *   checkKey?: (key: string) => void,
  *   signIn?: import('../sign-in.mjs').SignIn,
- *   refresh?: (options?: { force?: boolean, kind?: string }) => Promise<void>,
+ *   refresh?: (options?: { force?: boolean, kind?: string, rescan?: boolean }) => Promise<void>,
  *   keyless?: boolean,
  *   ready?: () => boolean,
+ *   lastReadyScanAt?: () => number,
  *   signedIn?: () => boolean,
  *   speechFormat?: 'mp3',
  *   run: (verb: Verb, args: Record<string, unknown>, ctx: RunContext) => Promise<RunResult>,
@@ -141,6 +142,8 @@
  * `keyless`: it also works with no key (a free tier), so the person can connect it with one click and add a key for
  * higher limits. Connected without one, its `key` is ''. Like every provider, it serves nothing until it is connected.
  * `ready`: it takes no key at all (Local services): connected while it can run, which it says.
+ * `lastReadyScanAt`: when the model library root was last really scanned (ms, 0 = never) — Local services scan only
+ * when asked to (a manual scan, an install or a removal), and this lets a just-finished download trigger one.
  * `signedIn`: it is connected by signing in, and the sign-in is still there (Mozart AI's session): a kept key alone
  * does not make it connected, so a key left behind after the session was lost is not shown as connected.
  * `added`: one the person added in their shared home (added.mjs), not built in; set when it is read.
