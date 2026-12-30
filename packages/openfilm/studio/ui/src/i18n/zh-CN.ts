@@ -3449,6 +3449,11 @@ export const zhCN: Words = {
       cfg: 'CFG',
       save: '保存自定义参数',
       unknown: '有些项没识别出来，已按保守值处理：',
+      unknownGpu: '显卡',
+      unknownVram: '显存',
+      unknownBackend: '运行后端',
+      unknownDisk: '磁盘',
+      unknownOther: '其他',
       detecting: '正在检测…',
       metrics: {
         title: '生成实测',

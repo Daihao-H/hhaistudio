@@ -3448,6 +3448,11 @@ export const en = {
       cfg: 'CFG',
       save: 'Save custom values',
       unknown: 'Some items were not recognised; conservative values are used: ',
+      unknownGpu: 'GPU',
+      unknownVram: 'VRAM',
+      unknownBackend: 'backend',
+      unknownDisk: 'disk',
+      unknownOther: 'other',
       detecting: 'Detecting…',
       metrics: {
         title: 'Measured generation',

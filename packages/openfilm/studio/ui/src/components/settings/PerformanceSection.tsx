@@ -80,6 +80,14 @@ export function PerformanceSection() {
     if (one.key === 'preview.user-restored') return t('settings.performance.previewRestoredReason');
     return one.text;
   };
+  /* 探测未识别项的内部字段名换成可读标签；不认识的归到「其他」，不把点号字段名直接给用户 */
+  const unknownLabel = (code: string) => {
+    if (code === 'backend') return t('settings.performance.unknownBackend');
+    if (code.startsWith('modelDisk')) return t('settings.performance.unknownDisk');
+    if (code.startsWith('gpu.vram')) return t('settings.performance.unknownVram');
+    if (code.startsWith('gpu')) return t('settings.performance.unknownGpu');
+    return t('settings.performance.unknownOther');
+  };
 
   const hw = report?.hardware;
   const profile = report?.profile;
@@ -121,7 +129,7 @@ export function PerformanceSection() {
         />
         {hw?.unknown?.length ? (
           <p className="pt-1 text-[13px] leading-relaxed text-[var(--text-faint)]">
-            {t('settings.performance.unknown')}{hw.unknown.join(', ')}
+            {t('settings.performance.unknown')}{hw.unknown.map(unknownLabel).join(', ')}
           </p>
         ) : null}
       </SettingsGroup>
