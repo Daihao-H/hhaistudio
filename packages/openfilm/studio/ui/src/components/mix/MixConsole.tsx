@@ -27,12 +27,12 @@ function ParamField({ label, unit, min, max, step, value, aria, onCommit }: {
   value: number; aria: string; onCommit: (v: number) => void;
 }) {
   return (
-    <label className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">
+    <label className="flex items-center gap-1 text-[9px] text-[var(--text-faint)]">
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      <input className={`${INPUT} w-14 tabular-nums`} type="number" min={min} max={max} step={step}
+      <input className={`${INPUT} w-11 tabular-nums`} type="number" min={min} max={max} step={step}
         value={Math.round(value * 100) / 100} aria-label={aria}
         onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onCommit(clamp(n, min, max)); }} />
-      {unit ? <span className="w-7 shrink-0 text-[9px] text-[var(--text-faint)]">{unit}</span> : null}
+      {unit ? <span className="w-5 shrink-0 text-[8px] text-[var(--text-faint)]">{unit}</span> : null}
     </label>
   );
 }
@@ -41,7 +41,7 @@ function DyncModule({ title, enabled, onToggle, children }: {
   title: string; enabled: boolean; onToggle: (on: boolean) => void; children?: React.ReactNode;
 }) {
   return (
-    <div className="space-y-0.5 rounded-[6px] border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
+    <div className="space-y-0.5 rounded border px-1 py-0.5 text-[10px]" style={{ borderColor: 'var(--border)' }}>
       <label className="flex items-center gap-1 text-[var(--text-faint)]">
         <input type="checkbox" checked={enabled} onChange={(e) => onToggle(e.target.checked)} />{title}
       </label>
@@ -59,6 +59,114 @@ function blank(id: string, name?: string): Channel {
 
 const db = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v * 10) / 10}`;
 
+/* 竖条里的窄输入：九列宽度的通道条（152 px）放不下常规 11 px 输入框 */
+const MINI = 'h-5 w-full select-text rounded border border-[var(--border)] bg-[var(--bg-input,var(--bg-panel))] px-0.5 text-[10px] text-[var(--text)] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]';
+const FADER_MIN = -60;
+const FADER_MAX = 12;
+/* 推子旁的刻度，和 Cubase 通道条一样贴着轨道走 */
+const FADER_MARKS = [12, 6, 0, -6, -12, -24, -36, -48, -60];
+
+/**
+ * 竖推子：指针上下拖动、双击回 0 dB、方向键 0.5 dB 微调（Shift ×6、Alt ÷5）。
+ * 用自绘轨道而不是 `input[type=range]`：旋转过的原生滑块在 Chromium 里命中区与刻度对不上。
+ */
+function Fader({ value, aria, onCommit }: { value: number; aria: string; onCommit: (v: number) => void }) {
+  const track = React.useRef<HTMLDivElement>(null);
+  const grabbing = React.useRef(false);
+  const pos = clamp((value - FADER_MIN) / (FADER_MAX - FADER_MIN), 0, 1);
+  const read = (clientY: number) => {
+    const box = track.current?.getBoundingClientRect();
+    if (!box || !box.height) return value;
+    const unit = clamp((clientY - box.top) / box.height, 0, 1);
+    return Math.round((FADER_MAX - unit * (FADER_MAX - FADER_MIN)) * 2) / 2;
+  };
+  return (
+    <div className="flex h-[130px] shrink-0 items-stretch gap-1">
+      <div ref={track} role="slider" tabIndex={0} aria-label={aria} aria-orientation="vertical"
+        aria-valuemin={FADER_MIN} aria-valuemax={FADER_MAX} aria-valuenow={Math.round(value * 10) / 10}
+        aria-valuetext={`${db(value)} dB`}
+        className="relative w-4 shrink-0 cursor-ns-resize touch-none rounded-full outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+        style={{ background: 'var(--bg-field)' }}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          grabbing.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          onCommit(read(e.clientY));
+        }}
+        onPointerMove={(e) => { if (grabbing.current) onCommit(read(e.clientY)); }}
+        onPointerUp={(e) => {
+          grabbing.current = false;
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+        }}
+        onPointerCancel={() => { grabbing.current = false; }}
+        onDoubleClick={() => onCommit(0)}
+        onKeyDown={(e) => {
+          const step = e.shiftKey ? 3 : e.altKey ? 0.1 : 0.5;
+          const next = e.key === 'ArrowUp' ? value + step : e.key === 'ArrowDown' ? value - step
+            : e.key === 'PageUp' ? value + 6 : e.key === 'PageDown' ? value - 6 : null;
+          if (next === null) return;
+          e.preventDefault();
+          onCommit(clamp(Math.round(next * 10) / 10, FADER_MIN, FADER_MAX));
+        }}>
+        <span className="pointer-events-none absolute bottom-0 left-1/2 w-[3px] -translate-x-1/2 rounded-full bg-[var(--accent)]"
+          style={{ height: `${pos * 100}%` }} />
+        <span className="pointer-events-none absolute left-1/2 h-[13px] w-4 -translate-x-1/2 -translate-y-1/2 rounded-[2px] border shadow-sm"
+          style={{ top: `${(1 - pos) * 100}%`, background: 'var(--text)', borderColor: 'var(--border)' }} />
+      </div>
+      <div className="relative w-6 shrink-0 text-[8px] leading-none text-[var(--text-faint)]">
+        {FADER_MARKS.map((mark) => (
+          <span key={mark} className="absolute right-0 -translate-y-1/2 tabular-nums"
+            style={{ top: `${(1 - (mark - FADER_MIN) / (FADER_MAX - FADER_MIN)) * 100}%` }}>
+            {mark > 0 ? `+${mark}` : mark}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 声像旋钮：上下拖动改值（Shift 加速、Alt 微调），双击回中，方向键微调。 */
+function Knob({ value, min, max, aria, text, onCommit }: {
+  value: number; min: number; max: number; aria: string; text: string; onCommit: (v: number) => void;
+}) {
+  const from = React.useRef<{ y: number; v: number } | null>(null);
+  const angle = clamp((value - min) / (max - min), 0, 1) * 270 - 135;
+  const perPx = (max - min) / 120;
+  const nudge = (delta: number) => onCommit(clamp(Math.round((value + delta) * 100) / 100, min, max));
+  return (
+    <div role="slider" tabIndex={0} aria-label={aria} aria-valuemin={min} aria-valuemax={max}
+      aria-valuenow={Math.round(value * 100) / 100} aria-valuetext={text}
+      className="relative h-[18px] w-[18px] shrink-0 cursor-ns-resize touch-none rounded-full border outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+      style={{ borderColor: 'var(--border)', background: 'var(--bg-field)' }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        from.current = { y: e.clientY, v: value };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const start = from.current;
+        if (!start) return;
+        const scale = e.shiftKey ? 4 : e.altKey ? 0.25 : 1;
+        onCommit(clamp(Math.round((start.v + (start.y - e.clientY) * perPx * scale) * 100) / 100, min, max));
+      }}
+      onPointerUp={(e) => {
+        from.current = null;
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+      }}
+      onPointerCancel={() => { from.current = null; }}
+      onDoubleClick={() => onCommit(clamp(0, min, max))}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 0.25 : e.altKey ? 0.01 : 0.05;
+        if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); nudge(step); }
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); nudge(-step); }
+      }}>
+      <span className="pointer-events-none absolute bottom-1/2 left-1/2 h-[6px] w-px origin-bottom"
+        style={{ background: 'var(--text-muted)', transform: `translateX(-50%) rotate(${angle}deg)` }} />
+    </div>
+  );
+}
 export function MixConsole({ open, projectId, sources, currentMs, onClose, embedded = false, onMonitor, onPopout, flushRef }: {
   open: boolean;
   projectId: string;
@@ -294,7 +402,8 @@ export function MixConsole({ open, projectId, sources, currentMs, onClose, embed
         </div>
       ) : (
         <div ref={scroller} className="min-h-0 flex-1 overflow-auto px-2 py-2">
-          <div className="flex min-h-full items-stretch gap-2">
+          {/* h-full 而不是 min-h-full：通道条高度锁定在面板高度上，展开的机架自己在条内滚动，推子永远露在底部 */}
+          <div className="flex h-full items-stretch gap-2">
             {chain.tracks.map((track) => strip(track, 'tracks', t('mix.tracks')))}
             <div className="w-px shrink-0 self-stretch" style={{ background: 'var(--border)' }} />
             {chain.buses.map((bus) => strip(bus, 'buses', t('mix.buses')))}
@@ -376,70 +485,78 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
     const n = Number(value);
     return Number.isFinite(n) ? n : fallback;
   };
+  const moduleBox = 'rounded-[6px] border text-[10px] text-[var(--text-faint)]';
+  const dynOn = [channel.compressor, channel.gate, channel.limiter].filter(Boolean).length;
   return (
-    <div data-bus={which==='buses' ? channel.id : undefined} className="flex w-[188px] shrink-0 flex-col gap-1.5 rounded-[6px] border p-1.5" style={{ borderColor: 'var(--border)' }}>
+    <div data-bus={which==='buses' ? channel.id : undefined}
+      className="flex h-full w-[152px] shrink-0 flex-col gap-1 rounded-[6px] border p-1.5"
+      style={{ borderColor: 'var(--border)' }}>
+      {/* 通道条头：名字 + 类型（Cubase 的条名在最上，模块在中间，推子在最下） */}
       <div className="flex items-center gap-1">
         <span className="min-w-0 flex-1 truncate text-[11px] font-medium" title={channel.name ?? channel.id}>
           {channel.name ?? channel.id.split('/').pop() ?? channel.id}
         </span>
+        <span className="shrink-0 text-[8px] uppercase tracking-wide text-[var(--text-faint)]">{title}</span>
         {onRemove && <button type="button" aria-label={t('mix.removeBus')+' '+channel.id}
-          className="rounded-[6px] p-1 hover:bg-[var(--bg-hover)]" onClick={onRemove}><Trash2 size={12}/></button>}
-        <span className="text-[10px] uppercase text-[var(--text-faint)]">{title}</span>
+          className="rounded-[6px] p-0.5 hover:bg-[var(--bg-hover)]" onClick={onRemove}><Trash2 size={10}/></button>}
       </div>
 
-      <label className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">{t('mix.gain')}
-        <span className="ml-auto tabular-nums text-[var(--text-muted)]">{db(gain)} dB</span>
-      </label>
-      <input type="range" min={-60} max={12} step={0.5} value={gain} aria-label={`${t('mix.gain')} ${channel.id}`}
-        onChange={(e) => { const v = Number(e.target.value); onPatch((c) => { if (writeGain) point(c,'gainAutomation',v); else c.gainDb = v; }); }}
-        className="w-full accent-[var(--accent)]" />
-      <label className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">{t('mix.pan')}
-        <span className="ml-auto tabular-nums text-[var(--text-muted)]">{pan.toFixed(2)}</span>
-      </label>
-      <input type="range" min={-1} max={1} step={0.05} value={pan} aria-label={`${t('mix.pan')} ${channel.id}`}
-        onChange={(e) => { const v = Number(e.target.value); onPatch((c) => { if (writePan) point(c,'panAutomation',v); else c.pan = v; }); }}
-        className="w-full accent-[var(--accent)]" />
-
-      <div className="flex gap-1">
-        <button type="button" aria-pressed={channel.mute} onClick={() => toggle('mute')}
-          className="h-5 flex-1 rounded-[6px] border text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-          style={{ borderColor: 'var(--border)', background: channel.mute ? 'var(--accent)' : 'transparent', color: channel.mute ? '#000' : 'var(--text-muted)' }}>M</button>
-        <button type="button" aria-pressed={channel.solo} onClick={() => toggle('solo')}
-          className="h-5 flex-1 rounded-[6px] border text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-          style={{ borderColor: 'var(--border)', background: channel.solo ? 'var(--accent)' : 'transparent', color: channel.solo ? '#000' : 'var(--text-muted)' }}>S</button>
-      </div>
-
-      <div className="rounded-[6px] border p-1" style={{ borderColor: 'var(--border)' }}>
-        <div className="flex items-center gap-1 text-[10px] text-[var(--text-faint)]">
+      {/* 模块区：像 Cubase 的通道条机架一样自己滚动，推子区永远钉在底部不动 */}
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+      <details className={moduleBox} style={{ borderColor: 'var(--border)' }} data-mix-module="eq">
+        <summary className="flex cursor-pointer items-center gap-1 px-1 py-0.5">
           <span className="flex-1">{t('mix.eq')}</span>
+          <span className="tabular-nums">{channel.eq.length}/6</span>
           <button type="button" aria-label={t('mix.addBand')} disabled={channel.eq.length >= 6}
-            onClick={() => onPatch((c) => { if (c.eq.length < 6) c.eq.push({ type: 'peaking', freq: 1000, q: 0.707, gainDb: 0 }); })}
+            onClick={(e) => { e.preventDefault(); onPatch((c) => { if (c.eq.length < 6) c.eq.push({ type: 'peaking', freq: 1000, q: 0.707, gainDb: 0 }); }); }}
             className="grid h-4 w-4 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-            <Plus size={11} />
+            <Plus size={10} />
           </button>
-        </div>
-        {channel.eq.map((band, i) => (
-          <div key={i} className="mt-1 space-y-0.5">
-            <div className="flex items-center gap-0.5">
-              <select className={INPUT} value={band.type} aria-label={t('mix.eq')}
-                onChange={(e) => onPatch((c) => { c.eq[i].type = e.target.value as EqType; })}>
-                {EQ_TYPES.map((type) => <option key={type} value={type}>{t(`mix.eqType.${type}`)}</option>)}
-              </select>
-              <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.eq.splice(i, 1); })}
-                className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-                <Trash2 size={10} />
-              </button>
+        </summary>
+        <div className="px-1 pb-1">
+          {channel.eq.map((band, i) => (
+            <div key={i} className="mt-1 space-y-0.5">
+              <div className="flex items-center gap-0.5">
+                <select className={MINI} value={band.type} aria-label={t('mix.eq')}
+                  onChange={(e) => onPatch((c) => { c.eq[i].type = e.target.value as EqType; })}>
+                  {EQ_TYPES.map((type) => <option key={type} value={type}>{t(`mix.eqType.${type}`)}</option>)}
+                </select>
+                <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.eq.splice(i, 1); })}
+                  className="grid h-5 w-4 shrink-0 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                  <Trash2 size={9} />
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-0.5">
+                <label className="flex min-w-0 flex-col gap-0.5 text-[8px]">
+                  <span>{t('mix.freq')}</span>
+                  <input className={MINI} type="number" min={20} max={20000} step={10} value={Math.round(band.freq * 100) / 100}
+                    aria-label={`freq ${channel.id}`} title={`${t('mix.freq')} 20–20000 Hz`}
+                    onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onPatch((c) => { c.eq[i].freq = clamp(n, 20, 20000); }); }} />
+                </label>
+                <label className="flex min-w-0 flex-col gap-0.5 text-[8px]">
+                  <span>{t('mix.q')}</span>
+                  <input className={MINI} type="number" min={0.1} max={20} step={0.1} value={Math.round(band.q * 100) / 100}
+                    aria-label={`Q ${channel.id}`} title={`${t('mix.q')} 0.1–20`}
+                    onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onPatch((c) => { c.eq[i].q = clamp(n, 0.1, 20); }); }} />
+                </label>
+                <label className="flex min-w-0 flex-col gap-0.5 text-[8px]">
+                  <span>{t('mix.gainDb')}</span>
+                  <input className={MINI} type="number" min={-24} max={24} step={0.5} value={Math.round(band.gainDb * 100) / 100}
+                    aria-label={`gain ${channel.id}`} title={`${t('mix.gainDb')} −24…+24 dB`}
+                    onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onPatch((c) => { c.eq[i].gainDb = clamp(n, -24, 24); }); }} />
+                </label>
+              </div>
             </div>
-            <ParamField label={t('mix.freq')} unit="Hz" min={20} max={20000} step={10} value={band.freq} aria={`freq ${channel.id}`}
-              onCommit={(v) => onPatch((c) => { c.eq[i].freq = v; })} />
-            <ParamField label={t('mix.q')} min={0.1} max={20} step={0.1} value={band.q} aria={`Q ${channel.id}`}
-              onCommit={(v) => onPatch((c) => { c.eq[i].q = v; })} />
-            <ParamField label={t('mix.gainDb')} unit="dB" min={-24} max={24} step={0.5} value={band.gainDb} aria={`gain ${channel.id}`}
-              onCommit={(v) => onPatch((c) => { c.eq[i].gainDb = v; })} />
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      </details>
 
+      <details className={moduleBox} style={{ borderColor: 'var(--border)' }} data-mix-module="dynamics">
+        <summary className="flex cursor-pointer items-center gap-1 px-1 py-0.5">
+          <span className="flex-1">{t('mix.dynamics')}</span>
+          <span className="tabular-nums">{dynOn}/3</span>
+        </summary>
+        <div className="space-y-0.5 px-1 pb-1">
       <DyncModule title={t('mix.compressor')} enabled={!!channel.compressor}
         onToggle={(on) => onPatch((c) => {
           c.compressor = on ? { thresholdDb: -18, ratio: 4, attackMs: 10, releaseMs: 250, kneeDb: 6, makeupDb: 0 } : null;
@@ -491,57 +608,96 @@ function Strip({ channel, which, title, buses, currentMs, durationMs, t, onPatch
           </>
         ) : null}
       </DyncModule>
+        </div>
+      </details>
 
       {which === 'master' ? null : (
-        <div className="rounded-[6px] border p-1 text-[10px]" style={{ borderColor: 'var(--border)' }}>
-          <div className="flex items-center gap-1 text-[var(--text-faint)]">
+        <details className={moduleBox} style={{ borderColor: 'var(--border)' }} data-mix-module="sends">
+          <summary className="flex cursor-pointer items-center gap-1 px-1 py-0.5">
             <span className="flex-1">{t('mix.sends')}</span>
+            <span className="tabular-nums">{channel.sends.length}</span>
             <button type="button" aria-label={t('mix.addSend')} disabled={!available.length}
-              onClick={() => onPatch((c) => { const bus = available[0]; if (bus) c.sends.push({ busId: bus.id, levelDb: -12, preFader: false }); })}
+              onClick={(e) => { e.preventDefault(); onPatch((c) => { const bus = available[0]; if (bus) c.sends.push({ busId: bus.id, levelDb: -12, preFader: false }); }); }}
               className="grid h-4 w-4 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-              <Plus size={11} />
+              <Plus size={10} />
             </button>
-          </div>
+          </summary>
+          <div className="px-1 pb-1">
           {channel.sends.map((send, i) => (
-            <div key={i} className="mt-0.5 flex items-center gap-0.5">
-              <select className={INPUT} value={send.busId} aria-label={t('mix.sends')}
-                onChange={(e) => { const v = e.target.value; onPatch((c) => { c.sends[i].busId = v; }); }}>
-                {sendTargets(buses,from,channel.sends,i).map((bus) => <option key={bus.id} value={bus.id}>{bus.name ?? bus.id}</option>)}
-              </select>
-              <input className={INPUT} type="number" step={0.5} value={send.levelDb} aria-label="send dB"
-                onChange={(e) => { const v = num(e.target.value, -12); onPatch((c) => { c.sends[i].levelDb = v; }); }} />
-              <label title={t('mix.preFader')} className="flex shrink-0 items-center gap-0.5 text-[10px] text-[var(--text-faint)]">
-                <input type="checkbox" checked={send.preFader} onChange={(e) => { const on = e.target.checked; onPatch((c) => { c.sends[i].preFader = on; }); }} />pre
-              </label>
-              <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.sends.splice(i, 1); })}
-                className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] text-[var(--text-faint)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-                <Trash2 size={10} />
-              </button>
+            <div key={i} className="mt-0.5 space-y-0.5">
+              <div className="flex items-center gap-0.5">
+                <select className={MINI} value={send.busId} aria-label={t('mix.sends')}
+                  onChange={(e) => { const v = e.target.value; onPatch((c) => { c.sends[i].busId = v; }); }}>
+                  {sendTargets(buses,from,channel.sends,i).map((bus) => <option key={bus.id} value={bus.id}>{bus.name ?? bus.id}</option>)}
+                </select>
+                <button type="button" aria-label={t('mix.remove')} onClick={() => onPatch((c) => { c.sends.splice(i, 1); })}
+                  className="grid h-5 w-4 shrink-0 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+                  <Trash2 size={9} />
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                <input className={MINI} type="number" step={0.5} min={-60} max={12} value={send.levelDb} aria-label="send dB"
+                  onChange={(e) => { const v = num(e.target.value, -12); onPatch((c) => { c.sends[i].levelDb = clamp(v, -60, 12); }); }} />
+                <label title={t('mix.preFader')} className="flex shrink-0 items-center gap-0.5 text-[8px] text-[var(--text-faint)]">
+                  <input type="checkbox" checked={send.preFader} onChange={(e) => { const on = e.target.checked; onPatch((c) => { c.sends[i].preFader = on; }); }} />pre
+                </label>
+              </div>
             </div>
           ))}
-        </div>
+          </div>
+        </details>
       )}
 
-      <details className="text-[10px] text-[var(--text-muted)]">
-        <summary className="cursor-pointer">{t('mix.automation')} · {t(lane==='gainAutomation'?'mix.gain':'mix.pan')}</summary>
-        <AutomationCurve key={lane} points={channel[lane]} gain={lane==='gainAutomation'} currentMs={currentMs} durationMs={durationMs}
-          onChange={points=>onPatch(c=>{c[lane]=points;})}/>
+      <details className={`${moduleBox} mt-auto`} style={{ borderColor: 'var(--border)' }} open={false}>
+        <summary className="flex cursor-pointer items-center gap-1 px-1 py-0.5">
+          <span className="flex-1">{t('mix.automation')}</span>
+          <span className="tabular-nums">{channel[lane].length}</span>
+        </summary>
+        <div className="px-1 pb-1">
+          <AutomationCurve key={lane} points={channel[lane]} gain={lane==='gainAutomation'} currentMs={currentMs} durationMs={durationMs}
+            onChange={points=>onPatch(c=>{c[lane]=points;})}/>
+          <div className="mt-0.5 flex items-center gap-1">
+            <button type="button" title={t('mix.automation')} aria-pressed={record} onClick={() => setRecord(!record)}
+              className="rounded-[6px] px-1 font-semibold aria-pressed:bg-red-600 aria-pressed:text-white">●</button>
+            <select aria-label={t('mix.automation')} className="h-5 min-w-0 flex-1 rounded border bg-[var(--bg-field)] px-0.5 text-[9px]" value={lane}
+              onChange={e => setLane(e.target.value === 'panAutomation' ? 'panAutomation' : 'gainAutomation')}>
+              <option value="gainAutomation">{t('mix.gain')}</option>
+              <option value="panAutomation">{t('mix.pan')}</option>
+            </select>
+            <button type="button" onClick={() => onPatch(c => point(c,lane))} className="h-5 shrink-0 rounded-[6px] border px-1 text-[9px] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]" style={{ borderColor: 'var(--border)' }}>
+              {t('mix.addPoint')}
+            </button>
+            <button type="button" aria-label={t('mix.clear')} onClick={() => onPatch((c) => { c[lane] = []; })}
+              className="grid h-5 w-5 shrink-0 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
+              <Trash2 size={9} />
+            </button>
+          </div>
+        </div>
       </details>
-      <div className="mt-auto flex items-center gap-1 text-[10px] text-[var(--text-faint)]">
-        <button type="button" title={t('mix.automation')} aria-pressed={record} onClick={() => setRecord(!record)}
-          className="rounded-[6px] px-1 font-semibold aria-pressed:bg-red-600 aria-pressed:text-white">●</button>
-        <select aria-label={t('mix.automation')} className="min-w-0 flex-1 bg-[var(--bg-field)]" value={lane}
-          onChange={e => setLane(e.target.value === 'panAutomation' ? 'panAutomation' : 'gainAutomation')}>
-          <option value="gainAutomation">{t('mix.gain')} · {channel.gainAutomation.length}</option>
-          <option value="panAutomation">{t('mix.pan')} · {channel.panAutomation.length}</option>
-        </select>
-        <button type="button" onClick={() => onPatch(c => point(c,lane))} className="rounded-[6px] border px-1 outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]" style={{ borderColor: 'var(--border)' }}>
-          {t('mix.addPoint')}
-        </button>
-        <button type="button" aria-label={t('mix.clear')} onClick={() => onPatch((c) => { c[lane] = []; })}
-          className="grid h-5 w-5 place-items-center rounded-[6px] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]">
-          <Trash2 size={10} />
-        </button>
+      </div>
+
+      {/* 推子区（Cubase 通道条的下半段）：声像旋钮 → 电平读数 → 竖推子 + 刻度 → M/S */}
+      <div className="shrink-0 space-y-0.5">
+      <div className="flex items-center gap-1 text-[9px] text-[var(--text-faint)]">
+        <Knob value={pan} min={-1} max={1} aria={`${t('mix.pan')} ${channel.id}`} text={pan === 0 ? 'C' : pan.toFixed(2)}
+          onCommit={(v) => { onPatch((c) => { if (writePan) point(c,'panAutomation',v); else c.pan = v; }); }} />
+        <span className="min-w-0 flex-1 truncate">{t('mix.pan')}</span>
+        <span className="tabular-nums text-[var(--text-muted)]">{pan === 0 ? 'C' : pan.toFixed(2)}</span>
+      </div>
+      <div className="flex items-center gap-1 text-[9px] text-[var(--text-faint)]">
+        <span className="flex-1">{t('mix.gain')}</span>
+        <span className="tabular-nums text-[10px] text-[var(--text)]">{db(gain)} dB</span>
+      </div>
+      <Fader value={gain} aria={`${t('mix.gain')} ${channel.id}`}
+        onCommit={(v) => { onPatch((c) => { if (writeGain) point(c,'gainAutomation',v); else c.gainDb = v; }); }} />
+      <div className="flex gap-1">
+        <button type="button" aria-pressed={channel.mute} onClick={() => toggle('mute')}
+          className="h-5 flex-1 rounded-[6px] border text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          style={{ borderColor: 'var(--border)', background: channel.mute ? 'var(--accent)' : 'transparent', color: channel.mute ? '#000' : 'var(--text-muted)' }}>M</button>
+        <button type="button" aria-pressed={channel.solo} onClick={() => toggle('solo')}
+          className="h-5 flex-1 rounded-[6px] border text-[10px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+          style={{ borderColor: 'var(--border)', background: channel.solo ? 'var(--accent)' : 'transparent', color: channel.solo ? '#000' : 'var(--text-muted)' }}>S</button>
+      </div>
       </div>
     </div>
   );

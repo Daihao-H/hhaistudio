@@ -4957,6 +4957,7 @@ export const en = {
       highshelf: 'High shelf',
     },
     compressor: 'Compressor',
+    dynamics: 'Dynamics',
     gate: 'Gate',
     limiter: 'Limiter',
     sends: 'Sends',

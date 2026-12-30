@@ -4962,6 +4962,7 @@ export const zhCN: Words = {
       highshelf: '高搁架',
     },
     compressor: '压缩',
+    dynamics: '动态',
     gate: '噪声门',
     limiter: '限制器',
     sends: '发送',
