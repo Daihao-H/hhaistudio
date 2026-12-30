@@ -1098,9 +1098,12 @@ export interface TimelineCommands {
 const SELECT_Y = 1;
 const SELECT_X = 3;
 const SELECT_HIT = 8;
-/** A fade handle's dot: this wide, its centre this far in from the clip's end, so it sits inside the selection frame. */
+/** A fade handle's dot: this wide, its centre this far in from the clip's end, so it sits inside the selection frame and
+ *  clear of the trim strip (`SELECT_HIT` 8 px of the clip's own edge): at 4 px in, the 13 px grab of the dot covered the
+ *  whole trim strip, and pressing the clip's edge to trim it changed the fade instead (QA B14). 12 px in leaves the edge
+ *  to trimming; the dot only moves further in as the fade grows. */
 const FADE_DOT = 8;
-const FADE_DOT_INSET = FADE_DOT / 2;
+const FADE_DOT_INSET = 12;
 /** The fade ⇧⌘D gives each end of the picked clips (Premiere's default audio transition). */
 const DEFAULT_FADE_MS = 500;
 /** What the app's chat points at (a pill hovered there): an accent ring and its glow, around a clip or a track's head. */
@@ -4938,7 +4941,8 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
             const bandAudio = visual && !!block.ownAudio && !block.silent;
             /* the fade handles: on the bottom of the picture (a video's, where its audio band starts; a page's or a
                still's, just inside the clip's bottom), or on the top of a sound's waveform */
-            const fadeY = soundBand ? h - AUDIO_BAND_H : visual ? h - FADE_DOT_INSET : INFO_H;
+            /* the dot stays a few px above the clip's bottom as before (FADE_DOT_INSET 只决定左右落点) */
+            const fadeY = soundBand ? h - AUDIO_BAND_H : visual ? h - 6 : INFO_H;
             const fadeTipUp = fadeY > h / 2;
             const node = (
               <div
@@ -5465,14 +5469,14 @@ const headElements = React.useMemo(() => new Map<string, { pose: string; node: R
                 {/* fade handles on the clip under the pointer, a dot just inside each end, on the bottom of its picture or
                     the top of its waveform: dragged inward, the clip fades in or out, the dot where the fade ends
                     (lib/clip-fade) */}
-                {(pointed || picked) && onEditOps && prefs.crossfadeControls && block.clipId && !block.cue && !track.locked && width > 18 && !floating && mode === 'select' && !speeding ? (['in', 'out'] as const).map((edge) => {
+                {(pointed || picked) && onEditOps && prefs.crossfadeControls && block.clipId && !block.cue && !track.locked && width > 26 && !floating && mode === 'select' && !speeding ? (['in', 'out'] as const).map((edge) => {
                   const ms = edge === 'in' ? fade[0] : fade[1];
                   const x = fadeDotX(edge, fade, width, pxPerMs, FADE_DOT_INSET);
                   const what = t(edge === 'in' ? 'inspector.fadeIn' : 'inspector.fadeOut');
                   return (
                     <span key={edge} role="presentation" data-fade-handle={edge}
                       title={t('transitions.handle').replace('{what}', what).replace('{s}', (ms / 1000).toFixed(2))}
-                      className="group/fade absolute z-[5] flex h-[13px] w-[13px] -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center"
+                      className="group/fade absolute z-[5] flex h-[11px] w-[11px] -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center"
                       style={{ left: x, top: fadeY }}
                       onPointerDown={(e) => startFade(e, block, edge)}
                     >
