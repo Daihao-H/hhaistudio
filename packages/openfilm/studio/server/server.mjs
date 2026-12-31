@@ -185,6 +185,7 @@ export function thisComputer() {
  * @param {{ port?: number, key?: string, openBrowser?: (url: string) => void, advertise?: boolean, onQuit?: () => void, stays?: boolean, editorDir?: string, working?: () => string[], askAgent?: import('./get.mjs').AskAgent, release?: (path: string) => Promise<void>, desktopFiles?: string, projectFiles?: { seed:(root:string)=>Promise<unknown>, freshCopy:(root:string)=>Promise<boolean> }, checkpoint?: (root:string)=>void }} [options]
  */
 export async function startStudio({ port = 4748, key, openBrowser = systemBrowser, advertise = false, onQuit, stays = false, editorDir = process.env.OPENFILM_TEST_EDITOR_DIR || EDITOR_DIR, working = () => [], askAgent, release, projectFiles, checkpoint, desktopFiles = DESKTOP_FILES } = {}) {
+  console.log('[studio-boot] startStudio() entered');
   /** @param {Awaited<ReturnType<typeof createProject>>} project */
   async function seedProject(project) {
     if (!projectFiles || project.warning) return project;
@@ -348,12 +349,43 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
    */
   let studioClosing = false;
   let warmRetries = 0;
+  const nvidiaDriverOkForCuda = () => new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => { if (!settled) { settled = true; resolve(ok); } };
+    let proc;
+    try { proc = spawn('nvidia-smi', ['--query-gpu=driver_version', '--format=csv,noheader'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); }
+    catch { finish(true); return; }
+    let out = '';
+    const timer = setTimeout(() => { try { proc.kill(); } catch { /* noop */ } finish(true); }, 4_000);
+    timer.unref?.();
+    proc.stdout?.on('data', (d) => { out += String(d); });
+    proc.on('error', () => { clearTimeout(timer); finish(true); });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      const version = parseFloat(String(out).trim().split(/\r?\n/)[0] ?? '');
+      if (code === 0 && Number.isFinite(version) && version < 525) { finish(false); return; }
+      finish(true);
+    });
+  });
   const warmEngines = () => {
     if (studioClosing) return;
     try {
       const prefs = readPrefs();
       if (prefs.mossWarmOnLaunch === false || prefs.mossKeepWarm === false) return;
       if (!mossFound()) return;
+      /* cu128 PyTorch 运行时要求 NVIDIA 驱动 >= 525（驱动过旧时预热只会拉起 Python 跑 2 分多钟再报 driver too old） */
+      nvidiaDriverOkForCuda().then((ok) => {
+        if (!ok) {
+          console.log('[moss] warm at launch skipped: NVIDIA driver < 525 cannot run the bundled cu128 runtime');
+          return;
+        }
+        void warmEnginesBody();
+      });
+    } catch (e) { console.error('[moss] warm at launch failed', e) }
+  };
+  const warmEnginesBody = () => {
+    if (studioClosing) return;
+    try {
       const busy = musicEditBusy() || leaseHeld() || ((inferenceGate.snapshot?.().active ?? []).length > 0);
       if (busy) {
         if (++warmRetries <= 15) setTimeout(warmEngines, 20_000).unref?.();
@@ -1700,7 +1732,9 @@ export async function startStudio({ port = 4748, key, openBrowser = systemBrowse
       refuse('404 Not Found');
     })().catch(() => refuse('500 Internal Server Error'));
   });
+  console.log('[studio-boot] before listenLocal');
   await listenLocal(editor, port);
+  console.log(`[studio-boot] listenLocal done on ${port}`);
   /* the examples index is asked for as Studio starts, so the Examples tab has GitHub's newest when it opens */
   void listExamples().catch(() => {});
   /* the preview's budget is worked out once as Studio starts, so the film's origin knows from the first page whether the

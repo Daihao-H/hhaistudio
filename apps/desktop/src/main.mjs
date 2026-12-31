@@ -132,7 +132,7 @@ app.setPath('userData', IDENTITY.userData ?? join(app.getPath('appData'), PRODUC
 const DATA = app.getPath('userData');
 const LOGS = join(DATA, 'logs');
 mkdirSync(LOGS, { recursive: true });
-const log = (line) => { try { appendFileSync(join(LOGS, 'studio.log'), line); } catch { /* no log */ } };
+const log = (line) => { try { const raw = String(line ?? '').replace(/\n+$/, ''); appendFileSync(join(LOGS, 'studio.log'), `[${new Date().toISOString()}] ${raw.replace(/\n/g, `\n[${new Date().toISOString()}] `)}\n`); } catch { /* no log */ } };
 
 /* 动效页（BAE）：拉起那个原生程序，把它的窗口挂进我们主窗口的那一块；引擎渲染与 MCP 也从这里走 */
 const bae = createBaeService({ dataDir: DATA, log, getWindow: () => win });
@@ -1361,6 +1361,12 @@ let restartWait = 0;
 let runtimeManager = null;
 let liveEnv = null;
 let cudaRestarting = false;
+let studioStarting = false;
+let lastStudioReadyAt = 0;
+let failedRetryTimer = null;
+let failedRetryBusy = false;
+let failedAutoCount = 0;
+let lastStudioStartError = '';
 
 /** 上次或本机已安装的 CUDA 运行时：先真跑一次 `--list-devices` 验证它在这台机器当前显卡/驱动上能用，
  *  才在 Studio 启动前接上。首次启动（尚无 runtime-state.json）也从默认 cudaRoot 定位，避免先无 CUDA 启动、
@@ -1380,7 +1386,7 @@ async function verifiedCachedCudaDir() {
   } catch { /* locate best-effort */ }
   for (const dir of candidates) {
     try {
-      const checked = await probeRuntime(dir, { timeoutMs: 4_000 });
+      const checked = await probeRuntime(dir, { timeoutMs: 15_000 });
       if (checked.ok) return dir;
       log(`cached CUDA runtime at ${dir} failed device probe (${checked.reason}); not pre-applying\n`);
     } catch { /* try next candidate */ }
@@ -1399,8 +1405,82 @@ function cachedCudaDir() {
   }
 }
 
+function clearFailedView() {
+  clearTimeout(failedRetryTimer);
+  failedRetryTimer = null;
+  failedAutoCount = 0;
+  const fv = views.get('failed');
+  if (!fv) return;
+  views.delete('failed');
+  try { win?.contentView.removeChildView(fv); } catch { /* already removed */ }
+  try { if (!fv.webContents.isDestroyed()) fv.webContents.close(); } catch { /* noop */ }
+}
+
+function showFailedPage(message) {
+  if (!win || quitting) return;
+  const existing = views.get('failed');
+  if (existing && !existing.webContents.isDestroyed()) {
+    existing.setVisible(true);
+    return;
+  }
+  const v = makeView('failed');
+  v.setVisible(true);
+  void v.webContents.loadFile(here('./failed.html'), { query: { message: String(message ?? '') } });
+  win.show?.();
+  scheduleFailedAutoRetry();
+}
+
+function scheduleFailedAutoRetry() {
+  clearTimeout(failedRetryTimer);
+  if (quitting || failedAutoCount >= 8) return;
+  failedRetryTimer = setTimeout(() => {
+    failedRetryTimer = null;
+    failedAutoCount += 1;
+    void startStudioWithRetry({ auto: true });
+  }, 15_000);
+  failedRetryTimer.unref?.();
+}
+
+async function startStudioWithRetry({ manual = false } = {}) {
+  if (quitting || failedRetryBusy) return false;
+  if (studio && !views.get('failed')) return true;
+  failedRetryBusy = true;
+  clearTimeout(failedRetryTimer);
+  failedRetryTimer = null;
+  if (manual) failedAutoCount = 0;
+  const maxAttempts = manual ? 2 : 3;
+  try {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        log(`Studio start attempt ${attempt}/${maxAttempts}${manual ? ' (manual retry)' : ''}...\n`);
+        await runStudio(liveEnv);
+        log(`Studio started on attempt ${attempt}\n`);
+        return true;
+      } catch (error) {
+        lastStudioStartError = String(error?.message ?? error).slice(0, 300);
+        log(`Studio did not start (attempt ${attempt}/${maxAttempts}): ${error.stack ?? error}\n`);
+        if (attempt < maxAttempts) await new Promise((r) => setTimeout(r, attempt * 3000));
+      }
+    }
+  } finally {
+    failedRetryBusy = false;
+  }
+  if (!quitting) {
+    showFailedPage(lastStudioStartError);
+    scheduleFailedAutoRetry();
+  }
+  return false;
+}
+
+ipcMain.handle('desktop:studio:retry-start', (event) => {
+  if (views.get('failed')?.webContents !== event.sender) throw new Error('unauthorized');
+  return startStudioWithRetry({ manual: true });
+});
+
 async function runStudio(env) {
   startedAt = Date.now();
+  studioStarting = true;
+  try {
   studio = await startWindowStudio({
     onAsk: answerStudio,
     /* a project renamed: the chat's agents between turns in its folder stop (their next turn resumes them) */
@@ -1434,9 +1514,14 @@ async function runStudio(env) {
       /* stopping again and again at once: started again later each time (studio-restart.mjs) */
       restartWait = restartDelay(restartWait, Date.now() - startedAt);
       log(`Studio stopped (${code}); starting it again in ${restartWait / 1000} s\n`);
-      setTimeout(() => void runStudio(env).catch((error) => log(`Studio did not start again: ${error.message}\n`)), restartWait);
+      setTimeout(() => void runStudio(liveEnv ?? env).catch((error) => log(`Studio did not start again: ${error.message}\n`)), restartWait);
     },
   });
+  } finally {
+    studioStarting = false;
+  }
+  lastStudioReadyAt = Date.now();
+  clearFailedView();
   /* a Studio started again hears where the agents are working */
   tellWorking(localAgents?.working() ?? []);
   void ensureDesktopControlPipe().catch((e) => log(`Control pipe unavailable (fallback to HTTP): ${e?.message ?? e}\n`));
@@ -1519,7 +1604,7 @@ async function start() {
       log(`CUDA runtime ready (${dir}); Studio restarts to use it\n`);
       const restartStudio = () => {
         if (quitting) { cudaRestarting = false; return; }
-        if (!studio) { setTimeout(restartStudio, 500); return; }
+        if (!studio || studioStarting || Date.now() - lastStudioReadyAt < 15_000) { setTimeout(restartStudio, 2000); return; }
         Promise.resolve(studio.restart()).then(
           () => { cudaRestarting = false; },
           (error) => { cudaRestarting = false; log(`CUDA Studio restart failed: ${error?.message ?? error}\n`); },
@@ -2944,14 +3029,7 @@ async function start() {
   }
   /* 显卡探测与 CUDA 运行时的查找在后台进行：窗口先开，结果在状态卡片上 */
   void runtimeManager.start();
-  try {
-    await runStudio(liveEnv);
-  } catch (error) {
-    log(`Studio did not start: ${error.stack ?? error}\n`);
-    const v = makeView('failed');
-    v.setVisible(true);
-    void v.webContents.loadFile(here('./failed.html'), { query: { message: String(error.message ?? error) } });
-  }
+  void startStudioWithRetry();
 }
 
 /* a terminal's Ctrl-C, or the launcher passing one on: quit the way the menu does, so Studio writes its history */

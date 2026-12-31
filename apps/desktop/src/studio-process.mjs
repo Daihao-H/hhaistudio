@@ -31,6 +31,8 @@ import { desktopAccount } from 'hhai-studio/desktop-account';
 import { launch } from 'hhai-studio/host';
 import { runPromptOperation } from './prompt-bridge.mjs';
 
+console.log('[studio-boot] studio-process.mjs imports loaded');
+
 const parent = process.parentPort;
 const send = (message) => parent.postMessage(message);
 
@@ -119,6 +121,7 @@ const RELEASE_WAIT_MS = 5000;
 
 const port = Number(process.env.OPENFILM_STUDIO_PORT);
 try {
+  console.log('[studio-boot] calling startStudio');
   studio = await startStudio({
     port: Number.isInteger(port) ? port : 0,
     advertise: true,
@@ -133,6 +136,7 @@ try {
     /* the window's page, Studio's editor with the chat beside it (shell/), in place of the editor alone */
     ...(process.env.OPENFILM_EDITOR_DIR ? { editorDir: process.env.OPENFILM_EDITOR_DIR } : {}),
   });
+  console.log('[studio-boot] startStudio resolved, posting ready');
   send({ type: 'ready', origin: studio.origin, filmOrigin: studio.filmOrigin, key: studio.key });
 } catch (e) {
   send({ type: 'failed', code: e?.code ?? null, message: e?.message ?? String(e) });

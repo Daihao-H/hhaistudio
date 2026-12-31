@@ -202,8 +202,8 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
   const [status, setStatus] = React.useState<BaeState | null>(null);
   /* 内嵌流（无窗口）：开着时 BAE 不出现原生窗口，画面由页里的 canvas 贴、输入回注；
      原生挂接（bae-host 把 BAE 主窗口 SetParent 到这一块）整条停用。 */
-  const [streamOn, setStreamOn] = React.useState(false);
-  const streamOnRef = React.useRef(false);
+  const [streamOn, setStreamOn] = React.useState(true);
+  const streamOnRef = React.useRef(true);
   React.useEffect(() => { streamOnRef.current = streamOn; }, [streamOn]);
   /* 流模式下挂接的工作副本路径；随 streamOpen 传给 BAE，后到则补投 file.open_project。 */
   const [streamProject, setStreamProject] = React.useState<string | null>(null);
@@ -443,19 +443,7 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
     void bae.hide().then((next) => setStatus(next), () => {}).catch(() => {});
   }, [bae]);
 
-  /** 内嵌流开关：开之前先把原生那份收起来（同一份状态目录不抢），关掉再让原生挂接回来 */
-  const toggleStream = React.useCallback(async () => {
-    if (!bae) return;
-    if (!streamOnRef.current) {
-      try { await bae.hide(); } catch { /* 没挂着就没什么可收的 */ }
-      setStreamOn(true);
-    } else {
-      setStreamOn(false);
-      setHomeOpen(false);
-      setStreamProject(null);
-      try { await bae.streamClose?.(); } catch { /* 已经退了 */ }
-    }
-  }, [bae]);
+  /** 动效页只保留无窗口帧流：不提供切回窗口挂接的开关，也不会单独弹出 BAE 窗口 */
 
   /** 内嵌流：调后端 motion.show_home 切到 BAE 首页覆盖层 / 返回当前工程。 */
   const goHome = React.useCallback((open: boolean) => {
@@ -868,20 +856,12 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
         <button type="button" className={`${BTN_SM} ${aiOpen ? 'bg-[var(--bg-hover)] text-[var(--text)]' : ''}`} data-motion-ai onClick={() => setAiOpen(!aiOpen)} title={t('motion.ai')}>
           <Sparkles size={12} />{t('motion.ai')}
         </button>
+        {!streamOn ? (
         <button type="button" className={BTN_SM} data-motion-start onClick={() => void start()} disabled={Boolean(busy) || missing || attached} title={t('motion.start')}>
           {busy ? <Loader2 size={12} className="animate-spin" /> : <Plug size={12} />}{t('motion.start')}
         </button>
-        {/* 内嵌流：BAE 不开窗口，画面贴在下面这块里，软件自己的顶栏菜单不再被盖住 */}
-        <button
-          type="button"
-          className={`${BTN_SM} ${streamOn ? 'bg-[var(--bg-hover)] text-[var(--text)]' : ''}`}
-          data-motion-stream-toggle
-          onClick={() => void toggleStream()}
-          disabled={missing}
-          title={t('motion.streamHint')}
-        >
-          <Plug size={12} />{t('motion.stream')}
-        </button>
+        ) : null}
+        {/* 内嵌流始终开启：不再提供切回窗口挂接的开关 */}
         {/* 内嵌流：进 BAE 首页覆盖层 / 从首页返回当前工程 */}
         {streamOn && !homeOpen ? (
           <button type="button" className={BTN_SM} data-motion-home onClick={() => goHome(true)} title={t('motion.home')}>
@@ -907,26 +887,7 @@ export function MotionView({ shown, onPlaceOnTimeline, onSyncMotion, onNotice, o
       </div>
       ) : null}
 
-      {/* 原生补丁版正在跑时，那六枚按钮由 BAE 自己画在它的工具条里；这里只留「内嵌流」这一个开关 */}
-      {nativeBar ? (
-        <div data-motion-html-bar data-motion-html-bar-stream className="flex h-[26px] shrink-0 items-center gap-px border-b border-[var(--dock-line)] pl-1 pr-1.5">
-          <button
-            type="button"
-            className={BTN_SM}
-            data-motion-stream-toggle
-            onClick={() => void toggleStream()}
-            disabled={missing}
-            title={t('motion.streamHint')}
-          >
-            <Plug size={12} />{t('motion.stream')}
-          </button>
-          <span className="min-w-0 flex-1" />
-          <span data-motion-state title={statusText} className="flex shrink-0 items-center gap-1 text-[10px] text-[var(--text-faint)]">
-            <span className={`h-[6px] w-[6px] rounded-full ${attached ? 'bg-[var(--accent)]' : 'bg-[#e0a13a]'}`} />
-            {statusText}
-          </span>
-        </div>
-      ) : null}
+      {/* 无窗口帧流始终开启：nativeBar 恒为 false，顶栏保留首页/返回与状态 */}
 
       <div className="flex min-h-0 min-w-0 flex-1">
         <div className="relative min-h-0 min-w-0 flex-1">

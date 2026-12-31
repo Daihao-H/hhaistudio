@@ -24,7 +24,7 @@
  *   - **单实例**：BAE 自己有 bae-gui.pid 锁。已经有一个在跑的时候我们接管那一个（attach 它的 pid），
  *     而不是再起一个（再起一个只会立刻退出）。
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -197,7 +197,23 @@ export function createBaeService({ dataDir, log, getWindow }) {
     endpointTimer.unref?.();
   }
 
-  function pidNow() { return current?.pid ?? runningPid(lad) ?? null; }
+  function pidNow() {
+    if (streamRun && !streamRun.child.killed) return streamRun.child.pid;
+    return current?.pid ?? runningPid(lad) ?? null;
+  }
+
+  function pidAlive(pid) {
+    if (!pid || typeof pid !== 'number') return false;
+    try { process.kill(pid, 0); return true; } catch { return false; }
+  }
+
+  function killProcessTree(pid) {
+    if (!pidAlive(pid)) return;
+    try {
+      if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+      else process.kill(pid, 'SIGKILL');
+    } catch { /* 已经退出 */ }
+  }
 
   function state() {
     return {
@@ -218,6 +234,11 @@ export function createBaeService({ dataDir, log, getWindow }) {
 
   /** 拉起（或接管已经在跑的）BAE。 */
   async function open() {
+    /* 默认绝不开独立窗口版 BAE：open 统一走无窗口帧流（调试窗口版须显式设 HHAI_BAE_ALLOW_WINDOW=1） */
+    if (process.env.HHAI_BAE_ALLOW_WINDOW !== '1') {
+      await streamOpen();
+      return state();
+    }
     if (!ready) return { ...state(), error: found.exe ? 'no-helper' : 'no-bae' };
     if (current?.child && !current.child.killed) return state();
     const running = runningPid(lad);
@@ -268,6 +289,7 @@ export function createBaeService({ dataDir, log, getWindow }) {
    * @param {{left:number,top:number,width:number,height:number}|null} rect CSS 像素，相对窗口内容左上角
    */
   async function frame(rect) {
+    if (streamRun || process.env.HHAI_BAE_ALLOW_WINDOW !== '1') return state();
     const target = frameInPixels(rect, scaleFactor());
     if (!target) return state();
     lastFrame = target;
@@ -308,6 +330,7 @@ export function createBaeService({ dataDir, log, getWindow }) {
 
   /** 进这一页：一次做完「摆回原位 + 提到顶 + 显示 + 焦点给它」（bae-host 的原子命令）。 */
   async function show() {
+    if (streamRun || process.env.HHAI_BAE_ALLOW_WINDOW !== '1') return state();
     if (!attached) return state();
     const spot = lastFrame;
     const answer = spot
@@ -331,11 +354,8 @@ export function createBaeService({ dataDir, log, getWindow }) {
 
   /** 预热：只把进程拉起来（不挂、不显示），回来点「动效」时省掉那 2~4 秒启动。 */
   async function prewarm() {
-    if (!ready) return state();
-    if (pidNow()) return state();
-    const next = await open();
-    say('prewarm');
-    return next;
+    /* 空闲预热不再拉起无参窗口版 BAE（那是桌面弹出独立 BAE 窗口的根源） */
+    return state();
   }
 
   /** 关掉动效页：先把它还回桌面（免得卡在我们的窗口里），再让 BAE 自己收尾。 */
@@ -542,7 +562,8 @@ export function createBaeService({ dataDir, log, getWindow }) {
 
   /* ── MCP：BAE 的本地端点（Streamable HTTP，Bearer 口令） ── */
   async function mcpSession() {
-    const now = endpoint ?? readEndpoint(lad);
+    const fileNow = readEndpoint(lad);
+    const now = endpoint ?? (fileNow && (!fileNow.pid || pidAlive(fileNow.pid)) ? fileNow : null);
     if (!now) throw new Error('BAE 还没起来（没有 mcp-endpoint.json）');
     endpoint = now;
     const cached = mcpSessions.get(`${now.url}|${now.token}`);
@@ -604,7 +625,9 @@ export function createBaeService({ dataDir, log, getWindow }) {
    */
   function mcpEndpoint() {
     const now = endpoint ?? readEndpoint(lad);
-    return now ? { url: now.url, token: now.token, pid: now.pid ?? null } : null;
+    if (!now) return null;
+    if (now.pid && !pidAlive(now.pid)) return null;
+    return { url: now.url, token: now.token, pid: now.pid ?? null };
   }
 
   function writeMcpConfig(file) {
@@ -635,6 +658,17 @@ export function createBaeService({ dataDir, log, getWindow }) {
     const width = Math.max(320, Math.round(Number(opts.width) || 1600));
     const height = Math.max(240, Math.round(Number(opts.height) || 1000));
     const fps = Math.max(1, Math.round(Number(opts.fps) || 30));
+    /* 起帧流前先清掉残留的窗口版 BAE：否则独立窗口留在桌面，还占着状态目录与 mcp-endpoint.json */
+    if (current?.child && !current.child.killed) {
+      try { current.child.kill(); } catch { /* noop */ }
+      current = null;
+    }
+    const staleGui = runningPid(lad);
+    if (staleGui) {
+      say(`closing leftover windowed BAE pid ${staleGui} before stream`);
+      killProcessTree(staleGui);
+      await new Promise((r) => setTimeout(r, 800));
+    }
     const stream = createWriteStream(sessionLog, { flags: 'a' });
     stream.write(`\n=== bae --ui-stream ${new Date().toISOString()} ===\n`);
     const args = ['--ui-stream=0', '--ui-size', `${width}x${height}`, '--ui-fps', String(fps)];
@@ -674,9 +708,13 @@ export function createBaeService({ dataDir, log, getWindow }) {
       say(`stream failed ${error?.message ?? error}`);
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
+    /* 帧流 BAE 自己也起 MCP 并写 mcp-endpoint.json：盯住这个 pid，内置 AI 直接操作内嵌的这份 */
+    endpoint = null;
+    watchEndpoint(child.pid);
     child.on('exit', (code) => {
       say(`stream exited ${code}`);
       if (streamRun?.child === child) streamRun = null;
+      if (endpoint && (endpoint.pid === child.pid || !pidAlive(endpoint.pid))) endpoint = null;
       broadcast({ type: 'stream-closed', code });
     });
     say(`stream up ${streamRun.url} ${width}x${height}@${fps}`);
@@ -750,6 +788,7 @@ export function createBaeService({ dataDir, log, getWindow }) {
 
   function dispose() {
     stopTop();
+    if (streamRun?.child) { try { streamRun.child.kill(); } catch { /* noop */ } streamRun = null; }
     try { bridgeServer?.close(); } catch { /* noop */ }
     try { rmSync(bridgeFile, { force: true }); } catch { /* noop */ }
     clearInterval(endpointTimer);

@@ -21,7 +21,7 @@ import { createStopController } from './studio-restart.mjs';
 
 const ENTRY = fileURLToPath(new URL('./studio-process.mjs', import.meta.url));
 const QUIT_WAIT_MS = 10_000;
-const START_WAIT_MS = 30_000;
+const START_WAIT_MS = 90_000;
 const EXPORT_RETRY_MS = 5_000;
 
 /** Credentials cross only the private utility-process channel, never Studio's HTTP API or renderer IPC. */
@@ -104,8 +104,18 @@ function fork({ port, env, onOpen, onBrowser, onAsk, onRelease, log }) {
     const rpcClient = createRpcClient(child);
     child.stdout?.on('data', (d) => log(String(d)));
     child.stderr?.on('data', (d) => log(String(d)));
-    const timer = setTimeout(() => { child.kill(); reject(new Error('Studio did not start in time')); }, START_WAIT_MS);
     let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      /* 超时要杀整棵进程树（只 kill 父进程会留下占着端口的引擎/子进程），并置 settled 防止后续 exit/message 污染状态 */
+      try {
+        if (process.platform === 'win32' && child.pid) execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+        else child.kill();
+      } catch { try { child.kill(); } catch { /* already dead */ } }
+      log(`Studio child did not report ready within ${START_WAIT_MS / 1000}s; killed process tree (pid ${child.pid})\n`);
+      reject(new Error(`Studio did not start in time (${START_WAIT_MS / 1000}s)`));
+    }, START_WAIT_MS);
     child.on('message', (message) => {
       if (message?.type === 'ready' && !settled) {
         settled = true;
@@ -115,7 +125,8 @@ function fork({ port, env, onOpen, onBrowser, onAsk, onRelease, log }) {
         settled = true;
         clearTimeout(timer);
         reject(Object.assign(new Error(message.message), { code: message.code }));
-      } else if (message?.type === 'open') onOpen(message.url);
+      } else if (settled) return;
+      else if (message?.type === 'open') onOpen(message.url);
       else if (message?.type === 'browser' || message?.type === 'ffmpeg') onBrowser(message);
       else if (message?.type === 'ask' || message?.type === 'ask-cancel') onAsk?.(message, (answer) => child.postMessage(answer));
       /* a folder about to be renamed: what the app runs in it stops first (studio-process.mjs release) */

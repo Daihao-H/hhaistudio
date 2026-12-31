@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('openfilmNative', {
   platform: process.platform,
   /* the app: its flavour and version, the layout it kept, and ffmpeg as it is */
   hello: () => ipcRenderer.invoke('desktop:hello'),
+  retryStudio: () => ipcRenderer.invoke('desktop:studio:retry-start'),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },
   revealPath: (path) => ipcRenderer.invoke('desktop:reveal', String(path)),
   /* 把库里的真实文件拖到资源管理器 / 别的软件：在 dragstart 里调用（同步发出，主进程接住后开始系统拖放） */
