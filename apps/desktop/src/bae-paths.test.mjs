@@ -7,48 +7,50 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { baeStateDir, compsOf, frameInPixels, locateBae, readEndpoint, runningPid } from './bae-paths.mjs';
+import { MOTION_ENGINE_EXE, baeStateDir, compsOf, frameInPixels, locateBae, readEndpoint, runningPid } from './bae-paths.mjs';
 
-/* 一个一次性的临时「安装目录」：resources/bae/bae.exe 与 resources/bae-host 都造出来 */
+/* 一个一次性的临时「安装目录」：resources/motion-engine/hhai-motion-engine.exe */
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'bae-paths-'));
   const resourcesPath = join(root, 'resources');
-  mkdirSync(join(resourcesPath, 'bae'), { recursive: true });
-  mkdirSync(join(resourcesPath, 'bae-host'), { recursive: true });
+  mkdirSync(join(resourcesPath, 'motion-engine'), { recursive: true });
   const dataDir = join(root, 'userData');
   const localAppData = join(root, 'LocalAppData');
   mkdirSync(baeStateDir(localAppData), { recursive: true });
   return { root, resourcesPath, dataDir, localAppData, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
-test('locateBae：resources/bae 里没有 bae.exe 就不算找到，有就给路径', () => {
+test('locateBae：只认 motion-engine 下的引擎名；旧 resources/bae/bae.exe 不再被默认路径拾取', () => {
   const f = fixture();
   try {
-    // 只有目录、没有 exe —— 不能算找到（否则点了启动只会 spawn 失败）
-    assert.deepEqual(locateBae({ resourcesPath: f.resourcesPath, dataDir: f.dataDir }), {
-      dir: '', exe: '', helperDirs: [join(f.resourcesPath, 'bae-host')],
-    });
+    assert.deepEqual(locateBae({ resourcesPath: f.resourcesPath, dataDir: f.dataDir }), { dir: '', exe: '' });
+    // 旧版目录即使存在 bae.exe 也不算找到，避免再拉起任何旧名字的可执行文件
+    mkdirSync(join(f.resourcesPath, 'bae'), { recursive: true });
     writeFileSync(join(f.resourcesPath, 'bae', 'bae.exe'), 'x');
+    assert.equal(locateBae({ resourcesPath: f.resourcesPath, dataDir: f.dataDir }).dir, '');
+
+    writeFileSync(join(f.resourcesPath, 'motion-engine', MOTION_ENGINE_EXE), 'x');
     const found = locateBae({ resourcesPath: f.resourcesPath, dataDir: f.dataDir });
-    assert.equal(found.dir, join(f.resourcesPath, 'bae'));
-    assert.equal(found.exe, join(f.resourcesPath, 'bae', 'bae.exe'));
+    assert.equal(found.dir, join(f.resourcesPath, 'motion-engine'));
+    assert.equal(found.exe, join(f.resourcesPath, 'motion-engine', MOTION_ENGINE_EXE));
     assert.ok(existsSync(found.exe));
   } finally { f.done(); }
 });
 
-test('locateBae：HHAI_BAE_DIR 指名的那份优先于随包的', () => {
+test('locateBae：HHAI_BAE_DIR 指名的那份优先于随包的（开发目录兼容 bae.exe 文件名）', () => {
   const f = fixture();
   try {
-    writeFileSync(join(f.resourcesPath, 'bae', 'bae.exe'), 'x');
+    writeFileSync(join(f.resourcesPath, 'motion-engine', MOTION_ENGINE_EXE), 'x');
     const mine = join(f.root, 'my-bae');
     mkdirSync(mine);
     writeFileSync(join(mine, 'bae.exe'), 'x');
     const found = locateBae({ resourcesPath: f.resourcesPath, dataDir: f.dataDir, env: { HHAI_BAE_DIR: mine } });
     assert.equal(found.dir, mine, '显式指定的目录要先试');
+    assert.equal(found.exe, join(mine, 'bae.exe'));
     // 指到空目录就退回随包的那份，而不是报错
     const empty = join(f.root, 'empty');
     mkdirSync(empty);
-    assert.equal(locateBae({ resourcesPath: f.resourcesPath, dataDir: f.dataDir, env: { HHAI_BAE_DIR: empty } }).dir, join(f.resourcesPath, 'bae'));
+    assert.equal(locateBae({ resourcesPath: f.resourcesPath, dataDir: f.dataDir, env: { HHAI_BAE_DIR: empty } }).dir, join(f.resourcesPath, 'motion-engine'));
   } finally { f.done(); }
 });
 

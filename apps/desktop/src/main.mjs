@@ -50,7 +50,7 @@ import { pickScreenRegion } from './region-picker.mjs';
 import { openRecordBar } from './record-bar.mjs';
 import { barTitle, barView } from './record-bar-state.mjs';
 import { createUpdates, readUpdateFeed } from './updates.mjs';
-/* 动效页：BAE（betterAfterEffects，Apache-2.0）进程外真内嵌 + 引擎渲染 + MCP（src/bae.mjs） */
+/* 动效页：BAE 无窗口帧流内嵌 + MCP（src/bae.mjs） */
 import { createBaeService } from './bae.mjs';
 import { listWindows } from './window-list.mjs';
 import { registerLocalAgentIpc } from './local-agents-ipc.mjs';
@@ -134,9 +134,9 @@ const LOGS = join(DATA, 'logs');
 mkdirSync(LOGS, { recursive: true });
 const log = (line) => { try { const raw = String(line ?? '').replace(/\n+$/, ''); appendFileSync(join(LOGS, 'studio.log'), `[${new Date().toISOString()}] ${raw.replace(/\n/g, `\n[${new Date().toISOString()}] `)}\n`); } catch { /* no log */ } };
 
-/* 动效页（BAE）：拉起那个原生程序，把它的窗口挂进我们主窗口的那一块；引擎渲染与 MCP 也从这里走 */
+/* 动效页（动效引擎）：只起无窗口帧流子进程，画面与输入走本机 HTTP；引擎渲染与 MCP 也从这里走 */
 const bae = createBaeService({ dataDir: DATA, log, getWindow: () => win });
-/* 主进程 quit 前把它收干净：先把 BAE 还回桌面，再让 bae-host 退出（别留一个没爹的窗口） */
+/* 主进程退出前收掉无窗口帧流子进程（另有引擎侧 --parent-pid 守护兜底，强杀也会带走） */
 app.on('will-quit', () => bae.dispose());
 
 

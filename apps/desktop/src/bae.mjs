@@ -1,28 +1,15 @@
 /**
- * BAE（betterAfterEffects，Apache-2.0）在 HHAIStudio 里的那一页：**动效**。
+ * 动效页（BAE 内核，Apache-2.0）在 HHAIStudio 里的那一页：**动效**。
  *
- * 它不是一个网页，是一个原生程序（Rust + wgpu/D3D12 的 AE 替代品），所以这一页是「进程外真内嵌」：
- *   1. 我们拉起 bae.exe（随包的 resources/bae，或开发者机器上已经解出来的那份）；
- *   2. bae-host（native/bae-host/baeHost.cs 编出来的十 KB 小程序）用 SetParent 把 BAE 的主窗口
- *      变成我们主窗口的子窗口，按页面里那一块占位区的矩形摆好 —— 于是它看起来就是页面里的一块；
- *   3. 页面缩放/窗口改变时，页面把新的矩形发过来，bae-host 跟着 MoveWindow（并保持它压在 Chromium 上面）；
- *   4. 离开这一页就 deactivate（焦点还给网页 + SW_HIDE），回来就 activate（摆回原位 + 提到顶 + 焦点给它）——
- *      两条都是 bae-host 里一次做完的原子命令，进程与挂接一直在，所以来回切和画布一样是瞬时的；
- *   5. 关掉这一页是 close（先还给桌面，再 WM_CLOSE 让 BAE 自己问保存；等够时间才兜底结束）。
+ * 只使用无窗口帧流（--ui-stream），物理上没有任何窗口挂载/独立窗口模式：
+ *   1. 拉起随包的 `<resources>/motion-engine/hhai-motion-engine.exe --ui-stream`（无窗口后台进程，
+ *      离屏渲染，画面经本机 HTTP 推给页面 canvas，输入走 /ui/input）；
+ *   2. 引擎内部自带 MCP（219 个工具），写 `mcp-endpoint.json`，内置 AI 直接驱动这一份无窗口引擎；
+ *   3. 生命周期强绑：启动传 `--parent-pid <Electron 主进程 pid>`，Rust 侧守护线程监听父进程句柄，
+ *      主程序退出/崩溃/被任务管理器强杀都会立刻带走引擎；正常退出由 dispose() 收掉。
  *
- * 第二件事是**引擎模式**：`bae render` 无窗口渲染（PNG/TIFF/EXR 序列、h264/hevc/mov、wav），
- * 带 --json 的输出里有逐阶段耗时与失败的素材；产物交给页面导进工程，落在时间轴上。
- *
- * 第三件事是 **MCP**：BAE 每次启动都在 %LOCALAPPDATA%\BAE\State\mcp-endpoint.json 里写一个本地端点
- * （127.0.0.1 + 每次换新的 Bearer 口令），217 个工具（stage_describe、command_batch、render_frame…），
- * 页面与外面的 AI 都通过它在那份工程里搭动效。
- *
- * 实测记下的三个坑（都写进了代码里）：
- *   - **stdout 不能提前关**：BAE 打印时管道断了会 panic（os error 232），所以它的 stdout/stderr 整场都
- *     重定向进日志文件，进程活着就一直开着；
- *   - **MCP 端点每次启动都换端口与口令**，只能每次重读 mcp-endpoint.json，不能写死；
- *   - **单实例**：BAE 自己有 bae-gui.pid 锁。已经有一个在跑的时候我们接管那一个（attach 它的 pid），
- *     而不是再起一个（再起一个只会立刻退出）。
+ * 另有引擎模式：`hhai-motion-engine render` / `export-json` 无窗口命令行渲染与读合成，
+ * 产物交给页面导进工程，落在时间轴上。
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -32,8 +19,8 @@ import { replaceRenderedFile } from './replace-file.mjs';
 export { replaceRenderedFile } from './replace-file.mjs';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, dialog, screen } from 'electron';
-import { compsOf, frameInPixels, locateBae, readEndpoint, runningPid } from './bae-paths.mjs';
+import { app, dialog } from 'electron';
+import { compsOf, locateBae, readEndpoint, runningPid } from './bae-paths.mjs';
 
 /* BAE 的界面语言（它读 BAE_LANG）：软件说中文，动效引擎里也是中文；要临时换语言改这个环境变量即可 */
 const baeLang = () => String(process.env.HHAI_BAE_LANG ?? 'zh').trim() || 'zh';
@@ -57,27 +44,20 @@ export function createBaeService({ dataDir, log, getWindow }) {
     resourcesPath: process.resourcesPath,
     dataDir,
     env: process.env,
-    /* 开发者机器上已经解出来的那份（--depth 的参考包） */
-    extra: [here('../runtime/bae'), 'C:\\hhai-build\\ref\\bae-release\\extracted'],
+    /* 开发态目录（仓库 runtime/motion-engine） */
+    extra: [here('../runtime/motion-engine')],
   });
-  const helperDirs = [process.resourcesPath ? join(process.resourcesPath, 'bae-host') : '', here('../runtime/bae-host')].filter(Boolean);
-  const helperExe = helperDirs.map((one) => join(one, 'baeHost.exe')).find((one) => existsSync(one)) ?? '';
-  const ready = Boolean(found.exe) && Boolean(helperExe);
+  const ready = Boolean(found.exe);
 
   const logsDir = join(dataDir, 'logs');
   mkdirSync(logsDir, { recursive: true });
   const sessionLog = join(logsDir, 'bae.log');
 
-  /** 我们拉起的那一个：{ child|null, pid, stream }；接管别人跑的那一个时 child 为 null */
+  /** 无窗口帧流子进程：{ child, stream, url, width, height, fps }（不会有第二个窗口进程） */
   let current = null;
-  let helper = null;
-  let helperQueue = [];
-  let attached = false;
-  let visible = false;
   let lastFrame = null;
   let endpoint = null;
   let endpointTimer = null;
-  let topTimer = null;
   let notify = () => {};
   const mcpSessions = new Map();
 
@@ -87,7 +67,6 @@ export function createBaeService({ dataDir, log, getWindow }) {
   const toolbarActions = new Set(['create', 'import', 'render', 'sync', 'ai', 'start']);
   let bridgeServer = null;
   let bridgeUrl = '';
-  let bridgeEnvActive = false;
 
   async function ensureBridge() {
     if (bridgeServer?.listening && bridgeUrl) return;
@@ -124,59 +103,6 @@ export function createBaeService({ dataDir, log, getWindow }) {
 
   const say = (line) => log(`bae: ${line}\n`);
 
-  /* ── bae-host：一行一条命令，一条命令回一行 ── */
-  function helperStart() {
-    if (helper) return helper;
-    if (!helperExe) return null;
-    helper = spawn(helperExe, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    let buffer = '';
-    helper.stdout.setEncoding('utf8');
-    helper.stdout.on('data', (chunk) => {
-      buffer += chunk;
-      let cut;
-      while ((cut = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, cut).trim();
-        buffer = buffer.slice(cut + 1);
-        if (!line) continue;
-        /* `# ...` 是 helper 的旁路日志（环境/诊断），不算命令回话（实测一条多余的启动行会把回话整体错位） */
-        if (line.startsWith('#')) { say(`host ${line}`); continue; }
-        const wait = helperQueue.shift();
-        if (wait) wait(line);
-      }
-    });
-    helper.stderr.setEncoding('utf8');
-    helper.stderr.on('data', (chunk) => say(`host: ${String(chunk).trim()}`));
-    helper.on('exit', (code) => { say(`host exited ${code}`); helper = null; helperQueue = []; attached = false; });
-    return helper;
-  }
-
-  function helperSay(command, timeoutMs = 30000) {
-    const proc = helperStart();
-    if (!proc) return Promise.resolve('err no-host');
-    return new Promise((done) => {
-      let settled = false;
-      const finish = (line) => { if (settled) return; settled = true; clearTimeout(timer); done(line); };
-      const timer = setTimeout(() => finish('err timeout'), timeoutMs);
-      helperQueue.push(finish);
-      try { proc.stdin.write(`${command}\n`); } catch (error) { finish(`err ${error.message}`); }
-    });
-  }
-
-  function hostHandle() {
-    const win = getWindow();
-    if (!win || win.isDestroyed?.()) return '';
-    try {
-      const buffer = win.getNativeWindowHandle();
-      const value = buffer.length >= 8 ? buffer.readBigUInt64LE(0) : BigInt(buffer.readUInt32LE(0));
-      return `0x${value.toString(16)}`;
-    } catch { return ''; }
-  }
-
-  function scaleFactor() {
-    const win = getWindow();
-    try { return screen.getDisplayMatching(win.getBounds()).scaleFactor || 1; } catch { return 1; }
-  }
-
   function broadcast(event) { try { notify(event); } catch { /* 页面可能已经关了 */ } }
 
   /* BAE 启动后会写 mcp-endpoint.json：读到它就是「AI 可以接管了」 */
@@ -199,7 +125,7 @@ export function createBaeService({ dataDir, log, getWindow }) {
 
   function pidNow() {
     if (streamRun && !streamRun.child.killed) return streamRun.child.pid;
-    return current?.pid ?? runningPid(lad) ?? null;
+    return null;
   }
 
   function pidAlive(pid) {
@@ -220,166 +146,41 @@ export function createBaeService({ dataDir, log, getWindow }) {
       ready,
       dir: found.dir,
       exe: found.exe,
-      helper: helperExe,
+      helper: '',
       running: Boolean(pidNow()),
       pid: pidNow(),
-      attached: Boolean(attached),
-      visible: Boolean(visible),
+      attached: false,
+      visible: Boolean(streamRun && !streamRun.child.killed),
       frame: lastFrame,
       mcp: endpoint ? { url: endpoint.url, port: endpoint.port ?? null } : null,
       log: sessionLog,
-      nativeTools: existsSync(join(found.dir, '.hhai-native-toolbar')) && (!current || bridgeEnvActive),
+      nativeTools: existsSync(join(found.dir, '.hhai-native-toolbar')),
     };
   }
 
-  /** 拉起（或接管已经在跑的）BAE。 */
+  /** 打开动效：永远起无窗口帧流（没有任何窗口模式开关）。 */
   async function open() {
-    /* 默认绝不开独立窗口版 BAE：open 统一走无窗口帧流（调试窗口版须显式设 HHAI_BAE_ALLOW_WINDOW=1） */
-    if (process.env.HHAI_BAE_ALLOW_WINDOW !== '1') {
-      await streamOpen();
-      return state();
-    }
-    if (!ready) return { ...state(), error: found.exe ? 'no-helper' : 'no-bae' };
-    if (current?.child && !current.child.killed) return state();
-    const running = runningPid(lad);
-    if (running) {
-      /* 已经有一个在跑：接管它。BAE 的单实例锁不允许第二个，硬起也只会立刻退出。
-         接管的进程不是本轮用桥环境变量拉起的，原生工具条可能未挂桥，state.nativeTools 会如实反映。 */
-      bridgeEnvActive = false;
-      current = { child: null, pid: running, stream: null };
-      say(`adopted running pid ${running}`);
-      watchEndpoint(running);
-      return state();
-    }
-    try { await ensureBridge(); } catch (error) { say(`toolbar bridge failed ${error?.message ?? error}`); }
-    /* stdout/stderr 整场重定向进日志：管道被提前关掉 BAE 会 panic（实测 os error 232） */
-    const stream = createWriteStream(sessionLog, { flags: 'a' });
-    stream.write(`\n=== bae ${new Date().toISOString()} ===\n`);
-    const child = spawn(found.exe, [], {
-      cwd: dirname(found.exe),
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: false,
-      env: {
-        ...process.env,
-        BAE_LANG: baeLang(),
-        ...(bridgeUrl ? { HHAI_MOTION_BRIDGE_URL: bridgeUrl, HHAI_MOTION_BRIDGE_TOKEN: bridgeToken, HHAI_MOTION_BRIDGE_FILE: bridgeFile } : {}),
-      },
-    });
-    bridgeEnvActive = Boolean(bridgeUrl);
-    child.stdout.pipe(stream, { end: false });
-    child.stderr.pipe(stream, { end: false });
-    child.on('error', (error) => say(`spawn error ${error.message}`));
-    child.on('exit', (code) => {
-      say(`exited ${code}`);
-      if (current?.child === child) current = null;
-      bridgeEnvActive = false;
-      attached = false;
-      visible = false;
-      stopTop();
-      broadcast({ type: 'closed', code });
-    });
-    current = { child, pid: child.pid, stream };
-    say(`spawned pid ${child.pid} from ${found.exe}`);
-    watchEndpoint(child.pid);
+    await streamOpen();
     return state();
   }
 
-  /**
-   * 页面里那一块的位置变了（或者刚打开这一页）：把 BAE 挂上/挪过去。
-   * @param {{left:number,top:number,width:number,height:number}|null} rect CSS 像素，相对窗口内容左上角
-   */
-  async function frame(rect) {
-    if (streamRun || process.env.HHAI_BAE_ALLOW_WINDOW !== '1') return state();
-    const target = frameInPixels(rect, scaleFactor());
-    if (!target) return state();
-    lastFrame = target;
-    const pid = pidNow();
-    if (!pid) return state();
-    const host = hostHandle();
-    if (!host) { say('no host handle'); return state(); }
-    if (!attached) {
-      const answer = await helperSay(`attach ${pid} ${host} ${target.x} ${target.y} ${target.width} ${target.height} 25000`, 30000);
-      attached = answer.startsWith('ok');
-      visible = attached;
-      say(`attach ${answer}`);
-      if (!attached) return state();
-      watchTop();
-    } else {
-      /* move 在 bae-host 里会顺手把它重新提到 Chromium 上面（实测 Chromium 会自己跑上来） */
-      const answer = await helperSay(`move ${target.x} ${target.y} ${target.width} ${target.height}`, 5000);
-      if (!answer.startsWith('ok')) { attached = false; say(`move ${answer}`); }
-    }
-    broadcast({ type: 'frame', attached });
-    return state();
-  }
+  async function frame() { return state(); }
+  async function show() { return state(); }
+  async function hide() { return state(); }
 
-  /**
-   * Chromium 的渲染子窗口会在运行中跑到 BAE 上面（窗口重建/最大化/焦点切换），BAE 就再也收不到鼠标。
-   * 显示期间每 800ms 轻量提一次顶（一条 SetWindowPos，不激活、不动位置），一毫秒级，看不出闪。
-   */
-  function watchTop() {
-    if (topTimer) return;
-    topTimer = setInterval(() => {
-      if (!visible || !attached) return;
-      void helperSay('top', 3000).then((answer) => { if (!answer.startsWith('ok')) attached = false; });
-    }, 800);
-    topTimer.unref?.();
-  }
-
-  function stopTop() { if (topTimer) { clearInterval(topTimer); topTimer = null; } }
-
-  /** 进这一页：一次做完「摆回原位 + 提到顶 + 显示 + 焦点给它」（bae-host 的原子命令）。 */
-  async function show() {
-    if (streamRun || process.env.HHAI_BAE_ALLOW_WINDOW !== '1') return state();
-    if (!attached) return state();
-    const spot = lastFrame;
-    const answer = spot
-      ? await helperSay(`activate ${spot.x} ${spot.y} ${spot.width} ${spot.height}`, 5000)
-      : await helperSay('show', 5000);
-    visible = answer.startsWith('ok');
-    if (visible) watchTop();
-    say(`activate ${answer}`);
-    return state();
-  }
-
-  /** 离开这一页：焦点先还给网页再藏起来（否则回主界面敲快捷键会失灵）。 */
-  async function hide() {
-    if (!attached) { visible = false; stopTop(); return state(); }
-    const answer = await helperSay('deactivate', 5000);
-    visible = false;
-    stopTop();
-    say(`deactivate ${answer}`);
-    return state();
-  }
-
-  /** 预热：只把进程拉起来（不挂、不显示），回来点「动效」时省掉那 2~4 秒启动。 */
+  /** 空闲预热：不预拉起任何进程，进动效页再按需起帧流。 */
   async function prewarm() {
-    /* 空闲预热不再拉起无参窗口版 BAE（那是桌面弹出独立 BAE 窗口的根源） */
     return state();
   }
 
-  /** 关掉动效页：先把它还回桌面（免得卡在我们的窗口里），再让 BAE 自己收尾。 */
+  /** 关掉动效：收掉无窗口帧流子进程。 */
   async function close() {
-    stopTop();
-    if (attached) { await helperSay('deactivate', 3000); await helperSay('detach', 5000); attached = false; visible = false; }
-    const pid = pidNow();
-    const child = current?.child;
-    if (pid) {
-      await helperSay('close', 3000);
-      /* 让它自己问「要不要保存」：等最多 12 秒（4 秒不够，它弹保存框时会被硬杀，下次启动就弹崩溃恢复） */
-      for (let i = 0; i < 60; i++) {
-        await new Promise((done) => setTimeout(done, 200));
-        if (!runningPid(lad)) break;
-      }
-    }
-    try { if (child && !child.killed) child.kill(); } catch { /* 已经没了 */ }
-    current = null;
-    attached = false;
-    visible = false;
+    streamClose();
     endpoint = null;
     clearInterval(endpointTimer);
     endpointTimer = null;
     mcpSessions.clear();
+    current = null;
     broadcast({ type: 'closed', code: null });
     return state();
   }
@@ -651,18 +452,14 @@ export function createBaeService({ dataDir, log, getWindow }) {
    * @param {{ width?: number, height?: number, fps?: number }} opts 画面按物理像素给
    */
   async function streamOpen(opts = {}) {
-    if (!ready) return { ok: false, error: found.exe ? 'no-helper' : 'no-bae' };
+    if (!ready) return { ok: false, error: 'no-bae' };
     if (streamRun && !streamRun.child.killed) {
       return { ok: true, ...streamNow() };
     }
     const width = Math.max(320, Math.round(Number(opts.width) || 1600));
     const height = Math.max(240, Math.round(Number(opts.height) || 1000));
     const fps = Math.max(1, Math.round(Number(opts.fps) || 30));
-    /* 起帧流前先清掉残留的窗口版 BAE：否则独立窗口留在桌面，还占着状态目录与 mcp-endpoint.json */
-    if (current?.child && !current.child.killed) {
-      try { current.child.kill(); } catch { /* noop */ }
-      current = null;
-    }
+    /* 起帧流前清掉任何旧版本残留的窗口版进程，保证全局只有这一份无窗口引擎 */
     const staleGui = runningPid(lad);
     if (staleGui) {
       say(`closing leftover windowed BAE pid ${staleGui} before stream`);
@@ -670,8 +467,8 @@ export function createBaeService({ dataDir, log, getWindow }) {
       await new Promise((r) => setTimeout(r, 800));
     }
     const stream = createWriteStream(sessionLog, { flags: 'a' });
-    stream.write(`\n=== bae --ui-stream ${new Date().toISOString()} ===\n`);
-    const args = ['--ui-stream=0', '--ui-size', `${width}x${height}`, '--ui-fps', String(fps)];
+    stream.write(`\n=== motion engine --ui-stream ${new Date().toISOString()} ===\n`);
+    const args = ['--ui-stream=0', '--parent-pid', String(process.pid), '--ui-size', `${width}x${height}`, '--ui-fps', String(fps)];
     // 工作副本工程路径作为裸尾参：后端 options_from_args 解析成 project，启动即打开。
     if (opts.project) args.push(String(opts.project));
     const child = spawn(found.exe, args, {
@@ -774,12 +571,10 @@ export function createBaeService({ dataDir, log, getWindow }) {
 
   function streamClose() {
     if (!streamRun) return state();
-    const { child } = streamRun;
-    void fetch(`${streamRun.url}/ui/quit`, { method: 'POST' }).catch(() => {});
+    const { child, url } = streamRun;
+    void fetch(`${url}/ui/quit`, { method: 'POST' }).catch(() => {});
     setTimeout(() => { try { child.kill(); } catch { /* noop */ } }, 1500).unref?.();
     streamRun = null;
-    attached = false;
-    visible = false;
     return state();
   }
 
@@ -787,20 +582,15 @@ export function createBaeService({ dataDir, log, getWindow }) {
   function subscribe(listener) { notify = typeof listener === 'function' ? listener : () => {}; }
 
   function dispose() {
-    stopTop();
-    if (streamRun?.child) { try { streamRun.child.kill(); } catch { /* noop */ } streamRun = null; }
+    if (streamRun?.child) {
+      const child = streamRun.child;
+      try { child.kill(); } catch { /* noop */ }
+      streamRun = null;
+    }
     try { bridgeServer?.close(); } catch { /* noop */ }
     try { rmSync(bridgeFile, { force: true }); } catch { /* noop */ }
     clearInterval(endpointTimer);
     endpointTimer = null;
-    /* 退出时让它自己收尾（会问保存），再还回桌面：直接 kill 会留下崩溃标记，下次启动先弹「崩溃修复」 */
-    if (attached) { try { helper?.stdin.write('deactivate\n'); } catch { /* noop */ } }
-    if (pidNow()) { try { helper?.stdin.write('close\n'); } catch { /* noop */ } }
-    if (attached) { try { helper?.stdin.write('detach\n'); } catch { /* noop */ } }
-    try { helper?.stdin.end(); } catch { /* noop */ }
-    try { helper?.kill(); } catch { /* noop */ }
-    helper = null;
-    attached = false;
   }
 
   return { state, open, prewarm, frame, show, hide, close, pickRenders, pickProject, listComps, render, syncTo, activeProject, stamp, sync, mcp, mcpTools, mcpConfig, mcpEndpoint, writeMcpConfig, subscribe, dispose, ready, logPath: sessionLog, streamOpen, streamState: streamNow, streamInput, streamResize, streamCommand, streamMenu, streamClose };

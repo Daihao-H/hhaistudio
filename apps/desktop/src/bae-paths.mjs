@@ -8,23 +8,27 @@ import { join } from 'node:path';
 /** BAE 自己的状态目录（端点、pid、日志都在它下面，是它写的）。 */
 export const baeStateDir = (localAppData) => join(localAppData, 'BAE', 'State');
 
+/** 动效页引擎二进制名（纯无窗口帧流模式，物理上没有窗口入口；原名 bae.exe 仅允许显式 HHAI_BAE_DIR 开发目录兼容）。 */
+export const MOTION_ENGINE_EXE = 'hhai-motion-engine.exe';
+
 /**
- * 找 bae.exe 与 bae-host.exe（两边都要有才算能用）。
- * @param {{ resourcesPath?: string, dataDir: string, localAppData: string, env?: Record<string,string|undefined>, extra?: string[] }} where
+ * 找无窗口动效引擎程序（不再需要任何窗口挂载 helper）。
+ * @param {{ resourcesPath?: string, dataDir: string, localAppData?: string, env?: Record<string,string|undefined>, extra?: string[] }} where
  */
 export function locateBae({ resourcesPath = '', dataDir, env = {}, extra = [] }) {
   const asked = String(env.HHAI_BAE_DIR ?? '').trim();
+  if (asked) {
+    for (const name of [MOTION_ENGINE_EXE, 'bae.exe']) {
+      if (existsSync(join(asked, name))) return { dir: asked, exe: join(asked, name) };
+    }
+  }
   const dirs = [
-    asked,
-    resourcesPath ? join(resourcesPath, 'bae') : '',
-    join(dataDir, 'bae'),
+    resourcesPath ? join(resourcesPath, 'motion-engine') : '',
+    join(dataDir, 'motion-engine'),
     ...extra,
   ].filter(Boolean);
-  const dir = dirs.find((one) => existsSync(join(one, 'bae.exe'))) ?? '';
-  const helperDirs = [
-    resourcesPath ? join(resourcesPath, 'bae-host') : '',
-  ].filter(Boolean);
-  return { dir, exe: dir ? join(dir, 'bae.exe') : '', helperDirs };
+  const dir = dirs.find((one) => existsSync(join(one, MOTION_ENGINE_EXE))) ?? '';
+  return { dir, exe: dir ? join(dir, MOTION_ENGINE_EXE) : '' };
 }
 
 /** 把页面给的 CSS 矩形（相对窗口内容左上角）换成 BAE 那个子窗口要的物理像素矩形。 */
