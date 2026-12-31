@@ -35,12 +35,6 @@ asar-extract-tmp/
 library/models/
 projects/
 
-# 随包带的免费字体本体：公开可重下的二进制（约 200 MB），由
-# apps/desktop/scripts/fetch-fonts.mjs 取齐；清单 fonts.json、锁 fonts.lock.json、
-# manifest.json 与许可正文（licenses/，OFL 要求随字体发）都入库
-apps/desktop/assets/fonts/*.ttf
-apps/desktop/assets/fonts/*.otf
-
 # 验收证据里的本机 Studio key：那些是这台机器上真能用的钥匙（能直连本机
 # Studio），不入库；证据文件本身留在这台机器上（qa\stage1\ 下）
 qa/stage1/.d16-*.txt

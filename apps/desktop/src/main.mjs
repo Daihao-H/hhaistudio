@@ -75,9 +75,6 @@ import { createRuntimeManager } from './runtime/manager.mjs';
 import { RUNTIME_STATE, registerRuntimeIpc } from './runtime/ipc.mjs';
 import { locateCudaRuntime, probeRuntime, withCudaRuntime } from './runtime/cuda.mjs';
 import { runtimeConfig } from './runtime/config.mjs';
-/* 随包带的免费字体（assets/fonts，见 scripts/fetch-fonts.mjs）：启动时装进当前用户的字体目录，
-   Studio 原有的系统字体扫描才认得到，画布预览与导出成片才用的是同一份字 */
-import { installBundledFonts } from './bundled-fonts.mjs';
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const mac = process.platform === 'darwin';
@@ -2935,16 +2932,7 @@ async function start() {
   } else {
     win.show();
   }
-  /* 随包带的字体在窗口显示之后装：首次装 200 MB 级的复制在 SSD 上几秒，别让它挡在窗口出来之前。
-     装不上不拦启动（最坏是按系统原有字体用），耗时与结果都进 studio.log；下一次启动字体就是齐的。 */
-  {
-    const fontsInstalling = installBundledFonts({
-      resources: app.isPackaged ? process.resourcesPath : null,
-      dataDir: DATA,
-      log,
-    });
-    void fontsInstalling.catch((error) => log(`bundled fonts did not install: ${error instanceof Error ? error.message : String(error)}\n`));
-  }
+  /* 不再随包分发、也不往系统字体目录装第三方字体：字体菜单只扫系统已装字体与工程自带字体。 */
   if (needFfmpeg) {
     ffmpegFetching = true;
     let shownAt = 0;
